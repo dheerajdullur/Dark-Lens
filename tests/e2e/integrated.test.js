@@ -106,7 +106,7 @@ function clock(ms) {
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 4", { skip: skipReason(), timeout: 300000 }, async () => {
+test("Side panel end to end in Chrome for Testing: checkout, countdown and local deal history", { skip: skipReason(), timeout: 300000 }, async () => {
   fs.rmSync(SHOTS, { recursive: true, force: true });
   fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -388,6 +388,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     assert.ok(text.includes("₹1,447 today, ₹1,048 without the extras"), "the totals are still shown");
     assert.equal(await findingsCount(), 0, "no finding cards when Gemini failed");
     await shot("08-checkout-gemini-failed");
+    assert.ok(text.includes("Compare Before & After"), "verified totals still allow comparison");
 
     // ---- Backend unreachable ----
     await setMode("down");
@@ -462,6 +463,8 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     let sale = log.at(-1).body;
     assert.equal(sale.page_type, "sale");
     assert.equal(sale.use_gemini, false);
+    assert.deepEqual(sale.controls, []);
+    assert.deepEqual(sale.lines, []);
     assert.equal(sale.screenshot, null, "sale pages need no screenshot");
     assertFreshCountdown(sale);
     assert.equal(sale.price, "₹499");
@@ -530,6 +533,34 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     sale = (await requests()).at(-1).body;
     assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false }, "compared with the scan made after the reopen");
     await shot("19-panel-reopened");
+
+    const requestsBefore = await sent();
+    await goTo(demo.url + "/offers.html?shop=bars");
+    const sample = async (expected) => {
+      await clickPanel("Check deal locally");
+      await waitPanel(expected);
+    };
+    await sample("Online total ₹89");
+    await page.clickSelector("#cod");
+    await sample("COD is ₹119 more");
+    await waitPanel("COD 7 vs online 1");
+    await page.clickSelector("#skip");
+    await sample("Deadline moved later");
+    for (let day = 2; day <= 4; day++) {
+      await page.clickSelector("#next");
+      await sample(day + " sampled days");
+    }
+    await waitPanel("Today is the same");
+    await waitPanel("Same price observed after");
+    await shot("20-deal-history");
+    await goTo(demo.url + "/offers.html?shop=honest");
+    await sample("Online total ₹89");
+    await page.clickSelector("#next");
+    await sample("Online total ₹225");
+    assert.ok(!(await panelText()).includes("Same price observed after"));
+    await goTo(demo.url + "/offers.html?shop=shipping");
+    await sample("Several delivery estimates");
+    assert.equal(await sent(), requestsBefore, "local deal checks never post to the backend");
 
     assert.equal(panelWidth >= 320 && panelWidth <= 480, true, "the side panel has Chrome's default width (" + panelWidth + " px)");
   } catch (err) {

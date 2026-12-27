@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>June Market · Local deal simulator</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body {background:#f5f3eb;color:#173e38}
+    main.offer {max-width:720px;margin:4vh auto;padding:0 20px}
+    .offer section {background:white;padding:24px;border-radius:18px;margin:14px 0}
+    .offer h1 {font-size:clamp(25px,5vw,36px);letter-spacing:-1px;margin:6px 0}
+    .offer .product-price {font-size:32px;font-weight:750}
+    .offer label, .offer button {display:inline-block;padding:10px 14px;border:1px solid #acc6bd;border-radius:10px;margin:3px;cursor:pointer}
+    .offer button {font:inherit;background:#124c42;color:white}
+    .offer #promo {background:#ffe3b0;color:#793508;padding:10px;border-radius:8px;font-weight:600}
+    .offer footer {font-size:14px;padding:12px}
+    .offer .bill {display:flex;justify-content:space-between;font-size:20px;border-top:1px solid #eee;padding-top:12px}
+  </style>
+</head>
+<body>
+  <main class="offer">
+    <a href="/">← Demo shops</a> · Fictional storefront · No orders
+    <footer>
+      <strong id="time"></strong>
+      <br>
+      <button id="skip">+ 6 minutes</button>
+      <button id="next">+ 1 day</button>
+      <button id="reset">Reset clock</button>
+    </footer>
+    <section>
+      <strong>JUNE MARKET &nbsp; / &nbsp; HYDERABAD</strong>
+      <h1 id="item"></h1>
+      <span class="product-price"></span> <del></del>
+      <p id="promo"></p>
+      <p id="stock"></p>
+      <p id="terms"></p>
+    </section>
+    <section>
+      <strong>Payment method</strong><br>
+      <label><input type="radio" name="payment" id="online" checked> Pay online</label>
+      <label><input type="radio" name="payment" id="cod"> Cash on delivery</label>
+      <p id="eta"></p>
+      <p id="fees"></p>
+      <div class="bill"><strong>Total due today</strong><strong id="total"></strong></div>
+    </section>
+
+  </main>
+  <script src="offers.js"></script>
+</body>
+</html>

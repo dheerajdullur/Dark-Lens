@@ -1,4 +1,6 @@
-# DarkLens — Product & Engineering Plan (Current Build)
+# DarkLens — Product & Engineering Plan
+
+The sections below describe the main branch baseline. For feat/deal-intelligence, start with [the deal history guide](docs/deal-history.md) and the current README. The separate embedded-carts branch is not required.
 
 > **Full historical archive** (3,399 lines: chronology, 21-company evidence register, 66 inline `DL01`–`DL22` decision fixtures, Appendix A Neon prompt, and Appendix B Deep Research dump) is preserved untouched at [`docs/archive/plan-full-archive.md`](docs/archive/plan-full-archive.md).
 

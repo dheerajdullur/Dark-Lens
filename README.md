@@ -2,10 +2,32 @@
 
 A Chrome side panel and a small Python backend that point out dark patterns on a checkout or sale page, in plain words and with the real numbers.
 
-How one check works:
+## Try deal history without an API key
+
+Use Python 3.12+ to run the fictional shops from a checkout of this branch.
+
+~~~powershell
+git clone --branch feat/deal-intelligence https://github.com/dheerajdullur/Dark-Lens.git
+cd Dark-Lens
+python -m demo.server
+~~~
+
+Load the folder containing manifest.json as an unpacked extension in Chrome developer mode. Open [the two-bar simulation](http://127.0.0.1:8080/offers.html?shop=bars), click the extension toolbar icon and use **Check deal locally** in the side panel. This button never calls the backend.
+
+1. Check the initial ₹89 online total. Select Cash on delivery yourself and check again. The COD total is ₹208, with a seven-day estimate versus one day online.
+2. Click **+ 6 minutes** and check again. The shop restarted the 15-minute clock. The panel reports that the deadline moved.
+3. Click **+ 1 day** and check again. Repeat twice more. The same ₹89 was available after three deadlines. The median of the three previous daily samples is ₹89 even though the reference price is ₹225.
+4. Compare [the genuine sale](http://127.0.0.1:8080/offers.html?shop=honest) before and after advancing a day. It rises to ₹225. The [reading lamp](http://127.0.0.1:8080/offers.html?shop=shipping) displays two conflicting delivery estimates.
+5. For a clean rehearsal use **Clear all scan history** and reset the demo clock. This clears the extension's saved samples for all sites and the old countdown history.
+
+All shops and timestamps in this walkthrough are simulations. The demo controls only affect the local offers.html fixture. [More on evidence and limitations](docs/deal-history.md).
+
+## Review this offer
+
+The original checkout review is a separate workflow. It uses the Python backend.
 
 1. The extension reads the open page (including web components and split prices) and paints over every form input, frame, and detected email, phone, UPI ID, OTP/PIN, card number, Aadhaar, PAN, GSTIN, and labelled address. Unlabelled plain-text names outside inputs may remain visible — review the picture before sending.
-2. On a checkout you see that picture and decide whether to send it. A sale page skips the picture preview and sends the countdown, the price and the visible page text (no picture).
+2. On a checkout you see that picture and decide whether to send it. A sale page skips the picture preview and sends timing and price information without the visible page text or picture.
 3. On a checkout, Gemini (`gemini-helium`) points at tricks and must quote the page. Quotes that are not on the page are thrown away.
 4. Python does the rupee and countdown maths. Gemini never calculates.
 
@@ -16,7 +38,7 @@ You need Python 3.12 or newer, Git, Chrome, and a Gemini API key from https://ai
 **1. Get the code** (PowerShell)
 
 ```powershell
-git clone https://github.com/dheerajdullur/Dark-Lens.git
+git clone --branch feat/deal-intelligence https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
@@ -37,7 +59,7 @@ Open http://127.0.0.1:8000/healthz. It should say `"status":"ok"` and `"gemini":
 .venv\Scripts\python -m demo.server
 ```
 
-Open http://127.0.0.1:8080/. You should see a list of five demo pages.
+Open http://127.0.0.1:8080/. You should see the checkout demos and six local offer simulations.
 
 **4. Load the extension**
 
@@ -87,7 +109,7 @@ node --test                            # extension; needs Node 22 or newer
 | `extension/core/` | reads and masks the page |
 | `extension/adapters/` | connects the page reader and backend to the panel |
 | `backend/` | FastAPI, Gemini, money and timer checks |
-| `demo/` | the five invented shop pages |
+| `demo/` | the invented shops and offer simulator |
 | `docs/archive/` | archived historical plan, evidence register, and 66 text fixtures |
 | `plan.md` | concise current build status and test results |
 
