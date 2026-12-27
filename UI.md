@@ -45,7 +45,7 @@ ui/                           # Pure presentation layer — zero API, DOM-scrapi
 | 6 | **Nothing Found** (`nothing-found`) | Calm empty state showing **what was checked** and **what was NOT covered** (never overstates silence as a legal guarantee), plus **Rescan page** and **Back to Start**. | `clean-store.local` · `Starter Kit — Checkout (Clean Control)`, `₹999.00` balanced, 0 preselected add-ons, 0 timers. Notes skipped iframe & no prior history. |
 | 7 | **Errors** (`errors`) | Clear inline selector for **3 error types**, privacy status confirmation, expandable technical ref (`code`, `scan_id`, `revision` — zero page text), **Copy error ID**, and retry / Local-Only fallback actions. | **Permission:** `TAB_ACCESS_DENIED` (`activeTab` revoked). **Network:** `BACKEND_TIMEOUT_8S` (offers **Use Local-Only Mode**). **Unexpected:** `STALE_OR_INVALID_RESPONSE` (rev 7 dropped vs rev 8). |
 
-*Note:* The top-right **`EN | हिं | తె`** switch tests script fallbacks and key uncertainty-calibrated phrases locally. Hindi and Telugu strings are draft beta translations pending fluent review.
+*Note:* The top-right **`EN | हिं | తె`** switch and the `Standard M1 / Lost ₹51` scenario toggles are shown in **mock/preview mode only**, until live finding sentences are translated. Hindi and Telugu strings are draft beta translations pending fluent review.
 
 ---
 

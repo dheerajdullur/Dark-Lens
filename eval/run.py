@@ -190,7 +190,10 @@ def main(argv: list[str] | None = None) -> int:
 
     results = asyncio.run(run_all())
     _report(results, args.repeat)
-    return 0
+    all_runs = [run for r in results for run in r["runs"]]
+    failed_checks = sum(1 for run in all_runs if run["problems"])
+    failed_gemini = sum(1 for run in all_runs if run["gemini"] is GeminiStatus.FAILED)
+    return 1 if (failed_checks or failed_gemini) else 0
 
 
 if __name__ == "__main__":

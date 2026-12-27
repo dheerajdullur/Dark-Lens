@@ -4,8 +4,8 @@ A Chrome side panel and a small Python backend that point out dark patterns on a
 
 How one check works:
 
-1. The extension reads the open page and paints over every field you typed in.
-2. On a checkout you see that picture and decide whether to send it. A sale page sends no picture, only the countdown, the price and the page text.
+1. The extension reads the open page and paints over every form input, frame, and detected email, phone, UPI ID, OTP, or card number. Plain-text names or street addresses on a page may remain visible — review the picture before sending.
+2. On a checkout you see that picture and decide whether to send it. A sale page skips the picture preview and sends only the countdown, the price and the visible page text.
 3. On a checkout, Gemini (`gemini-helium`) points at tricks and must quote the page. Quotes that are not on the page are thrown away.
 4. Python does the rupee and countdown maths. Gemini never calculates.
 
@@ -55,7 +55,7 @@ Open a demo page, then click the DarkLens icon while that page is in front. That
 |---|---|---|
 | Checkout | **Review this offer**, look at the masked picture, **Send redacted check** | ₹1,447 today, ₹1,048 without the add-on, three notes |
 | Checkout | untick Protect+ on the page, then **Compare Before & After** | the total went down by ₹399 |
-| Checkout with a bundle price | the same | only ₹348 less, because a ₹51 discount was dropped |
+| Checkout with a bundle price | untick Protect+, then **Compare Before & After** | ₹1,447 → ₹1,099 (only ₹348 less, because a ₹51 bundle discount was dropped; no faint fee or upsell on this variant) |
 | Checkout, plain | the same | nothing flagged |
 | Sale A | Review, **Skip 6 minutes**, reload, Review, **Skip past the end**, Review | the end time holds, and the price goes up to ₹699 |
 | Sale B | the same steps | the end time moves, and the price is still ₹499 after the end |
@@ -89,6 +89,8 @@ node --test                            # extension; needs Node 22 or newer
 | `backend/` | FastAPI, Gemini, money and timer checks |
 | `demo/` | the five invented shop pages |
 
-The backend address is `backendUrl` in `extension/core/config.js`. For Cloud Run later, change it there and in `host_permissions` in `manifest.json`.
+The backend address is `backendUrl` in `extension/core/config.js`. For Cloud Run later, change it there and in `host_permissions` in `manifest.json`, and set `ALLOWED_EXTENSION_ID` and `RATE_LIMIT_PER_MIN` on the service.
+
+Note: `google-genai` 1.x does not expose `store=False` on `generate_content`; verify zero-retention/logging settings in Google AI Studio or upgrade to `google-genai>=2.33.0` before sending real shopper pages.
 
 DarkLens never clicks anything on the page, and nothing it says is a legal judgement.

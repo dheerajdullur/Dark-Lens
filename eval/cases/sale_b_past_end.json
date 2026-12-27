@@ -4,7 +4,7 @@
   "request": {
     "page_type": "sale",
     "use_gemini": false,
-    "time_ms": 1798436705000,
+    "time_ms": 1798436720000,
     "previous": {
       "time_ms": 1798435800000,
       "timer_seconds": 900,
