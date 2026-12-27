@@ -91,6 +91,6 @@ node --test                            # extension; needs Node 22 or newer
 
 The backend address is `backendUrl` in `extension/core/config.js`. For Cloud Run later, change it there and in `host_permissions` in `manifest.json`, and set `ALLOWED_EXTENSION_ID` and `RATE_LIMIT_PER_MIN` on the service.
 
-Note: `google-genai` 1.x does not expose `store=False` on `generate_content`; verify zero-retention/logging settings in Google AI Studio or upgrade to `google-genai>=2.33.0` before sending real shopper pages.
+`google-genai>=2.33.0` sets `store=False` on every `generate_content` call (confirm zero stored request rows in Google AI Studio Logs before sending real shopper pages).
 
 DarkLens never clicks anything on the page, and nothing it says is a legal judgement.
