@@ -24,24 +24,27 @@
           el("div", { className: "dl-brand-sub", text: t.appSub }),
         ]),
       ]),
-      el(
-        "div",
-        {
-          className: "dl-lang-switch",
-          role: "group",
-          "aria-label": "Display language",
-        },
-        LOCALE_LABELS.map((loc) =>
-          el("button", {
-            type: "button",
-            className: "dl-lang-btn",
-            "aria-pressed": state.locale === loc.code ? "true" : "false",
-            "aria-label": loc.aria,
-            text: loc.short,
-            onclick: () => actions.setLocale(loc.code),
-          }),
-        ),
-      ),
+      // Language toggle is shown only in mock/preview mode until live finding sentences are translated.
+      state.isMock
+        ? el(
+            "div",
+            {
+              className: "dl-lang-switch",
+              role: "group",
+              "aria-label": "Display language",
+            },
+            LOCALE_LABELS.map((loc) =>
+              el("button", {
+                type: "button",
+                className: "dl-lang-btn",
+                "aria-pressed": state.locale === loc.code ? "true" : "false",
+                "aria-label": loc.aria,
+                text: loc.short,
+                onclick: () => actions.setLocale(loc.code),
+              }),
+            ),
+          )
+        : null,
     ]);
   }
 

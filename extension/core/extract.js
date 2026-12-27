@@ -90,7 +90,19 @@
     }
 
     // 2. Price rows: every amount before the total, inside the box that holds the total.
-    const summaryRoot = total ? total.el.parentElement : null;
+    // Walk up up to 3 ancestors if the total sits inside a wrapper div/tfoot with no sibling prices.
+    let summaryRoot = total ? total.el.parentElement : null;
+    if (total && summaryRoot) {
+      for (let depth = 0; depth < 3 && summaryRoot && summaryRoot !== document.body; depth++) {
+        const hasSiblingPrice = occurrences.some(
+          (occ) => !occ.struck && !isAfter(occ.el, total.el) && summaryRoot.contains(occ.el) && !total.el.contains(occ.el)
+        );
+        if (hasSiblingPrice) {
+          break;
+        }
+        summaryRoot = summaryRoot.parentElement;
+      }
+    }
     let totalEntry = null;
     if (total) {
       const totalStyle = mainStyle(total.el, Math.max);
@@ -561,7 +573,8 @@
       const rect = el.getBoundingClientRect();
       if (inViewport(rect)) {
         const frame = el.tagName === "IFRAME";
-        const label = frame ? "Embedded frame" : P.cleanText(textOf(labelFor(el) || el)).slice(0, 40) || "Field";
+        const rawLabel = frame ? "Embedded frame" : P.cleanText(textOf(labelFor(el) || el)).slice(0, 40) || "Field";
+        const label = frame ? rawLabel : P.maskSensitiveText(rawLabel) || "Field";
         regions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
       }
     }

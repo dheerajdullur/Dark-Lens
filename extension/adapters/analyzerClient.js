@@ -141,13 +141,18 @@
   }
 
   /* What the scan covered and what it left out, from what was sent and what answered. */
-  function coverageAndLimitations({ request, money, timer, gemini }) {
+  function coverageAndLimitations({ request, money, timer, gemini, usedScreenshot }) {
     const coverage = ["visible_dom"];
     const limitations = [];
     if (gemini === "failed") {
       limitations.push("Gemini could not read this page, so the wording was not checked.");
     } else if (gemini === "used") {
-      coverage.push("wording_and_picture");
+      if (usedScreenshot === false) {
+        coverage.push("wording_only");
+        limitations.push("The screenshot check timed out; Gemini read the visible page text only.");
+      } else {
+        coverage.push("wording_and_picture");
+      }
     } else {
       limitations.push("No picture was sent, so the wording was not checked.");
     }
@@ -189,7 +194,13 @@
     const money = answer.money || null;
     const verified = Boolean(money && money.status === "verified");
     const timer = request.page_type === "sale" ? answer.timer || null : null;
-    const { coverage, limitations } = coverageAndLimitations({ request, money, timer, gemini: answer.gemini });
+    const { coverage, limitations } = coverageAndLimitations({
+      request,
+      money,
+      timer,
+      gemini: answer.gemini,
+      usedScreenshot: answer.used_screenshot
+    });
     return Object.assign({}, scan, {
       mode,
       gemini: answer.gemini || "not_asked",

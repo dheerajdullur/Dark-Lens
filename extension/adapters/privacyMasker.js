@@ -23,7 +23,7 @@
   const CATEGORY = { email: "Contact", upi: "Payment", code: "Payment", phone: "Contact", card: "Payment" };
   const INPUT_CATEGORY = { email: "Contact", tel: "Contact", password: "Payment", number: "Payment", text: "Form input" };
   const DISCLOSURE =
-    "Sent only when you press Send: this painted-over picture and the page's visible text. Gemini reads it for DarkLens; Google keeps API data for a limited time for abuse monitoring. Stay local to send nothing.";
+    "Sent only when you press Send: this painted-over picture and visible page text. Typed fields and frames stay black; plain-text names or street addresses on a page may remain visible. Stay local to send nothing.";
 
   function create(session) {
     const { chrome } = session;

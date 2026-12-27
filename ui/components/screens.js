@@ -644,13 +644,36 @@
         }),
       ]);
 
-    const outcomeCard = el("section", { className: "dl-card dl-card-positive" }, [
+    const isIncrease = cmp.observed_reduction_paise < 0;
+    const isZeroOrEmpty = cmp.badge === "NO CHANGE" || cmp.badge === "NO BEFORE SCAN";
+    const cardClass = isIncrease
+      ? "dl-card dl-card-danger"
+      : isZeroOrEmpty
+        ? "dl-card dl-card-muted"
+        : "dl-card dl-card-positive";
+    const badgeClass = isIncrease
+      ? "dl-badge dl-badge-danger"
+      : isZeroOrEmpty
+        ? "dl-badge dl-badge-neutral"
+        : "dl-badge dl-badge-ok";
+    const badgeText = isIncrease
+      ? `▲ ${cmp.badge}`
+      : isZeroOrEmpty
+        ? cmp.badge
+        : `✓ ${cmp.badge}`;
+    const headlineText = isZeroOrEmpty
+      ? cmp.badge
+      : isIncrease
+        ? `+${formatINR(Math.abs(cmp.observed_reduction_paise))} today`
+        : `−${formatINR(cmp.observed_reduction_paise)} today`;
+
+    const outcomeCard = el("section", { className: cardClass }, [
       el("div", { className: "dl-badge-row", style: { marginBottom: "6px" } }, [
-        el("span", { className: "dl-badge dl-badge-ok", text: `✓ ${cmp.badge}` }),
+        el("span", { className: badgeClass, text: badgeText }),
       ]),
       el("div", {
         className: "dl-money-v",
-        text: cmp.badge === "NO CHANGE" || cmp.badge === "NO BEFORE SCAN" ? cmp.badge : `−${formatINR(cmp.observed_reduction_paise)} today`,
+        text: headlineText,
       }),
       el("p", {
         className: "dl-subtitle",
@@ -671,22 +694,25 @@
       }),
     ]);
 
-    const variantToggle = el("div", { className: "dl-segmented", role: "group", "aria-label": "Sample scenario" }, [
-      el("button", {
-        type: "button",
-        className: "dl-seg-btn",
-        "aria-pressed": variant === "standard" ? "true" : "false",
-        text: "Standard M1 (−₹399)",
-        onclick: () => actions.openBeforeAfter("checkout", "standard"),
-      }),
-      el("button", {
-        type: "button",
-        className: "dl-seg-btn",
-        "aria-pressed": variant === "coupled" ? "true" : "false",
-        text: "Lost ₹51 disc. (−₹348)",
-        onclick: () => actions.openBeforeAfter("checkout", "coupled"),
-      }),
-    ]);
+    // Sample scenario toggles belong strictly to mock/preview mode, never live checkouts.
+    const variantToggle = state.isMock
+      ? el("div", { className: "dl-segmented", role: "group", "aria-label": "Sample scenario" }, [
+          el("button", {
+            type: "button",
+            className: "dl-seg-btn",
+            "aria-pressed": variant === "standard" ? "true" : "false",
+            text: "Standard M1 (−₹399)",
+            onclick: () => actions.openBeforeAfter("checkout", "standard"),
+          }),
+          el("button", {
+            type: "button",
+            className: "dl-seg-btn",
+            "aria-pressed": variant === "coupled" ? "true" : "false",
+            text: "Lost ₹51 disc. (−₹348)",
+            onclick: () => actions.openBeforeAfter("checkout", "coupled"),
+          }),
+        ])
+      : null;
 
     const diffBody =
       layout === "toggle"

@@ -87,9 +87,9 @@
 
       // Two readings of the countdown, 4 seconds apart: a real one only goes down.
       if (page.timer_seconds > 0 || page.timer_control) {
-        await new Promise((resolve) => setTimeout(resolve, session.timerGapMs));
         checkAborted(signal);
-        session.timerSamples = await TabReader.timerSamples(chrome, tab.id, 0).catch(() => null);
+        session.timerSamples = await TabReader.timerSamples(chrome, tab.id, session.timerGapMs).catch(() => null);
+        checkAborted(signal);
       }
       checkAborted(signal);
       return {

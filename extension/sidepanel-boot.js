@@ -48,13 +48,26 @@
 
   controller.init();
 
-  // A different tab, or the same tab reloaded: back to Start with the new page's context.
+  // A different active tab, or the active tab reloaded: back to Start with the new page's context.
+  // Background tab updates are ignored so they never wipe an active review or demo.
   if (isChromeExt) {
-    const follow = () => controller.actions.goToScreen("start");
-    chrome.tabs.onActivated.addListener(follow);
+    let activeTabId = null;
+    const syncActiveTab = () => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        activeTabId = tabs && tabs[0] ? tabs[0].id : null;
+      });
+    };
+    syncActiveTab();
+    chrome.tabs.onActivated.addListener((info) => {
+      activeTabId = info && typeof info.tabId === "number" ? info.tabId : null;
+      controller.actions.goToScreen("start");
+    });
     chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (activeTabId !== null && tabId !== activeTabId) {
+        return;
+      }
       if (changeInfo.status === "complete" || changeInfo.url) {
-        follow();
+        controller.actions.goToScreen("start");
       }
     });
   }

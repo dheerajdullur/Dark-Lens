@@ -7,7 +7,12 @@
   const KEEP = 40;
 
   function key(url) {
-    return PREFIX + String(url).split("#")[0];
+    try {
+      const parsed = new URL(String(url));
+      return PREFIX + parsed.origin + parsed.pathname;
+    } catch (_) {
+      return PREFIX + String(url).split(/[?#]/)[0];
+    }
   }
 
   function createStore(storage) {

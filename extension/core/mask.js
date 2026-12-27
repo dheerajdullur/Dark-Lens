@@ -49,23 +49,34 @@
     }
   }
 
-  /* dataUrl: the tab screenshot as a data URL. Resolves to a PNG data URL with every box painted over. */
+  const MAX_WIDTH = 1440; // keeps HiDPI/4K screenshots safely below the 4 MB backend cap
+  const MAX_PNG_BYTES = 2 * 1024 * 1024;
+
+  /* dataUrl: the tab screenshot as a data URL. Resolves to a PNG (or JPEG when very large) data URL with every box painted over. */
   function mask(dataUrl, boxes, viewport) {
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => {
+        const downscale = image.naturalWidth > MAX_WIDTH ? MAX_WIDTH / image.naturalWidth : 1;
+        const outW = Math.max(1, Math.round(image.naturalWidth * downscale));
+        const outH = Math.max(1, Math.round(image.naturalHeight * downscale));
         const canvas = document.createElement("canvas");
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
+        canvas.width = outW;
+        canvas.height = outH;
         const context = canvas.getContext("2d");
-        context.drawImage(image, 0, 0);
+        context.drawImage(image, 0, 0, outW, outH);
         paint(
           context,
           paintable(boxes, viewport),
-          image.naturalWidth / viewport.width,
-          image.naturalHeight / viewport.height
+          outW / viewport.width,
+          outH / viewport.height
         );
-        resolve(canvas.toDataURL("image/png"));
+        const png = canvas.toDataURL("image/png");
+        if (png.length * 0.75 > MAX_PNG_BYTES) {
+          resolve(canvas.toDataURL("image/jpeg", 0.88));
+        } else {
+          resolve(png);
+        }
       };
       image.onerror = () => reject(new Error("The tab picture could not be read."));
       image.src = dataUrl;

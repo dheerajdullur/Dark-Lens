@@ -226,7 +226,6 @@
         } catch (err) {
           if (err && err.name === "AbortError") return;
           clearTimers();
-          window.__dlLastError = err;
           state.errorKind = (err && err.kind) || ERROR_KINDS.PERMISSION;
           state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
           if (!(err && err.kind) && err && err.message) {
