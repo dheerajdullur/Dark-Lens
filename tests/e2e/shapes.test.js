@@ -46,6 +46,9 @@ const PAGES = {
   // A Shopflo cart: the saving and the old price sit in the total's own row.
   saved: `<div><p>Biscoff ₹89</p><p>Truffle ₹89</p><p><span>Estimated total</span> <span><s>₹675</s> <b>₹178</b></span> <span>You saved ₹497!</span></p></div>`,
   savedFirst: `<div><p>Lamp ₹900</p><p><span>Savings ₹100</span> <span>Total</span> <s>₹1,000</s> <b>₹900</b></p></div>`,
+  // The same, in the boxes Shopflo uses: the price and the saving share one box under the row.
+  savedBoxed: `<div><p>Biscoff ₹89</p><p>Truffle ₹89</p>
+    <p><span><span>Estimated total</span></span> <span><span><span><s>₹675</s></span><span><span></span><span>₹178</span></span></span><span><span>You saved</span> <span>₹497!</span></span></span></span></p></div>`,
   onlySavings: `<div><p>Lamp ₹900</p><p>Total <s>₹1,000</s> <span>You saved ₹100</span></p></div>`
 };
 
@@ -132,6 +135,13 @@ test("page shapes real shops use", { skip, timeout: 90000 }, async (t) => {
     assert.equal(page.displayed_total, "₹178");
     assert.deepEqual(amounts(page), ["₹89", "₹89"], "the two items, each once; the struck price and the saving are no lines");
   });
+  await t.test("the total is still found when the price and the saving share a box", async () => {
+    const page = await read("savedBoxed");
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹178");
+    assert.deepEqual(amounts(page), ["₹89", "₹89"]);
+  });
+
   await t.test("a saving printed before the total is not the total either", async () => {
     const page = await read("savedFirst");
     assert.equal(page.displayed_total, "₹900");

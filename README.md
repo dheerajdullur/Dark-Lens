@@ -51,6 +51,8 @@ After changing extension code, press the reload arrow on its card and reopen the
 
 Open a demo page, then click the DarkLens icon while that page is in front. That click is what allows it to read the page.
 
+When the cart sits in a frame from another site (Shopflo shops do), pressing **Review this offer** makes Chrome ask once whether DarkLens may read that site, and only that site; answer No and the panel asks you to click the DarkLens icon on that tab.
+
 | Page | Do this | You should see |
 |---|---|---|
 | Checkout | **Review this offer**, look at the masked picture, **Send redacted check** | ₹1,447 today, ₹1,048 without the add-on, three notes |

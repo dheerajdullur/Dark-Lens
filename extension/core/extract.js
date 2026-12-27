@@ -508,10 +508,18 @@
     return best;
   }
 
-  /* Whether an amount sits in a box under `stop` whose own words call it a saving. */
+  /* Whether an amount sits in a box under `stop` whose own words call it a saving. A box that
+   * holds other amounts as well ("₹675 ₹178 You saved ₹497!") says nothing about this one. */
   function isInsideSaving(node, stop) {
     for (; node && node !== stop; node = parentOf(node)) {
-      if (node.nodeType === Node.ELEMENT_NODE && SAVING_RE.test(textOf(node))) {
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        continue;
+      }
+      const text = P.cleanText(textOf(node));
+      if (P.findAmounts(text).length > 1) {
+        return false;
+      }
+      if (SAVING_RE.test(text)) {
         return true;
       }
     }
