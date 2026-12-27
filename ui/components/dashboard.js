@@ -33,7 +33,10 @@
     });
     return el("section",{className:"dl-card ds-chart"},[
       label("Last price per sampled day · IST"),svg,
-      el("div",{className:"ds-split"},[fmt(rows[0][0]),fmt(rows.at(-1)[0])]),
+      el("div",{className:"ds-split"},[
+        el("span",{text:fmt(rows[0][0])}),
+        rows.length > 1 ? el("span",{text:fmt(rows.at(-1)[0])}) : null
+      ]),
       note("Low "+formatINR(low)+" · High "+formatINR(high)+" · "+rows.length+" samples"),
       el("details",{},[el("summary",{text:"Daily observations"}),...rows.slice().reverse().map(([at,p])=>note(fmt(at)+" · "+formatINR(p)))])
     ]);

@@ -263,6 +263,9 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     const extensionId = await browser.extensionId(extensionName);
     const panelUrl = "chrome-extension://" + extensionId + "/extension/sidepanel.html";
     page = await browser.openTab(demo.url + "/checkout.html");
+    // Chrome may clamp startup dimensions to the runner desktop.
+    const {windowId} = await browser.conn.send("Browser.getWindowForTarget",{targetId:page.targetId});
+    await browser.conn.send("Browser.setWindowBounds",{windowId,bounds:{width:1380,height:880,left:0,top:0}});
 
     // Open the side panel the way the toolbar button does. Chrome only allows it from a user gesture,
     // which DevTools can lend to a script call; a scripted .click() does not count.
@@ -286,11 +289,24 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     await waitPanel("Paid extra selected");
     await waitFor(hasLayer,{what:"checkout markers"});
     await waitFor(async()=>Number(await badgeText())>=1,{what:"tab badge"});
-    await clickPanel("Evidence");
+    // Read the extension's own closed shadow root from its isolated world and click like a shopper.
+    const alertButton = await panel.evaluate(`(async()=>{
+      const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+      const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+        const shadow = chrome.dom.openOrClosedShadowRoot(document.querySelector("darklens-notice"));
+        const rect = shadow.querySelector("aside button").getBoundingClientRect();
+        return [rect.left+rect.width/2,rect.top+rect.height/2];
+      }});
+      return frame.result;
+    })()`);
+    await shot("23-auto-alert");
+    await page.click(...alertButton);
+    await waitFor(()=>panel.evaluate("document.querySelector('.ds-nav [aria-pressed=true]').textContent === 'Evidence'"), {what:"alert opens evidence"});
     await waitPanel("Hard-to-read fee");
     await assertReadable("auto evidence");
     await shot("21-auto-evidence");
     await page.clickSelector("#protect");
+    assert.equal(await page.evaluate("document.querySelector('#protect').checked"),false,"the shopper clicked the checkbox");
     await waitFor(async()=>!(await panelText()).includes("Paid extra selected"),{what:"updated checkboxes"});
     await clickPanel("Overview");
     await clickPanel("Floating alerts");
@@ -311,6 +327,7 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     assert.equal((await requests()).length,0,"automatic checks are local");
     await page.reload();
     await waitPanel(START);
+    await page.evaluate("window.scrollTo(0,0)");
     await sleep(800);
     assert.equal(await hasLayer(),false);
 

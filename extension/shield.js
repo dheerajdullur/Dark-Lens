@@ -8,6 +8,7 @@
   const parse = globalThis.DarkLensParse;
   let prefs = {}, report = null, targets = [], host, layer, toast, timer, hideTimer;
   let lastKey, lastEnd, lastUrl, busy, pending, suspended = false, generation = 0;
+  let openUntil = 0;
   const seen = new Set();
   const send = msg => chrome.runtime.sendMessage(msg).catch(()=>false);
   const badge = (level,count=0) => send({dl:"badge",level,count});
@@ -118,6 +119,7 @@
       const dismiss = make("button","Dismiss");
       open.onclick = async event=>{
         if (!event.isTrusted) return;
+        openUntil = Date.now()+5000;
         const opened = await send({dl:"open"});
         if (opened) { toast?.remove(); send({dl:"evidence"}); }
         else open.textContent = "Open the DarkLens toolbar icon";
@@ -202,6 +204,7 @@
     }
   }
   function reset() {
+    openUntil=0; seen.clear();
     generation++;
     report = lastKey = lastEnd = null;
     targets = [];
@@ -225,7 +228,10 @@
   addEventListener("scroll",locate,true);
   addEventListener("resize",locate);
   chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
-    if (msg.dl==="status") respond(report);
+    if (msg.dl==="status") {
+      respond(report && {...report, openEvidence:Date.now()<openUntil});
+      openUntil = 0;
+    }
     if (msg.dl==="scan" || msg.dl==="enable") {
       scan(msg.dl==="scan").then(respond,()=>respond(null));
       return true;
@@ -236,7 +242,7 @@
       respond(true);
     }
     if (msg.dl==="pause") { generation++; suspended=true; removeLayer(); respond(true); }
-    if (msg.dl==="resume") { suspended=false; schedule(); draw(); respond(true); }
+    if (msg.dl==="resume") { if (suspended) { suspended=false; schedule(); draw(); } respond(true); }
     if (msg.dl==="clear") { reset(); respond(true); }
   });
 })();

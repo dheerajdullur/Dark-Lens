@@ -201,6 +201,8 @@ class Session {
   }
 
   async clickSelector(selector) {
+    // On smaller runner desktops Chrome may stack the checkout below the form.
+    await this.evaluate("document.querySelector(" + JSON.stringify(selector) + ")?.scrollIntoView({block:'nearest',behavior:'instant'})");
     const c = await this.centre(selector);
     if (!c) {
       throw new Error("No clickable box for " + selector);

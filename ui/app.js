@@ -209,7 +209,7 @@
         if (revision !== dealRevision || state.screen !== SCREENS.START || (tabId && tabId !== next.tabId)) return;
         state.site = next;
         state.deal = next.report;
-        if (evidence) state.dealTab = "Evidence";
+        if (evidence || next.report?.openEvidence) state.dealTab = "Evidence";
         render();
       },
 
@@ -277,6 +277,7 @@
       cancelActiveTask() {
         clearTimers();
         state.screen = SCREENS.START;
+        adapters.shield?.send("resume");
         showNotice("Scan cancelled");
       },
 

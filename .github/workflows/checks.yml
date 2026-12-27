@@ -30,4 +30,8 @@ jobs:
           if (!$browser) { throw "Chrome for Testing missing" }
           $env:DARKLENS_CHROME = $browser.FullName
           node --test --test-reporter=tap | Tee-Object -Variable results
-          if ($LASTEXITCODE -ne 0 -or ($results -match '# SKIP')) { throw "Failed or skipped tests" }
+          if ($LASTEXITCODE -ne 0) { throw "Node tests failed" }
+          # TAP also prints "# skipped 0". Require that exact summary, not a substring.
+          if (!($results -cmatch '^# skipped 0\s*$') -or ($results -cmatch '# SKIP(?:\s|$)')) {
+            throw "Skipped tests or missing TAP summary"
+          }
