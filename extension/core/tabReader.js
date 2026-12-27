@@ -20,8 +20,6 @@
   // A frame a shopper could read a checkout in is at least this big, in CSS pixels. An empty iframe
   // is 300 by 150.
   const MIN_FRAME = { width: 250, height: 200 };
-  const PING_KEY = "__darklens_frame__";
-  const PING_WAIT_MS = 600;
 
   /* The scripting target of a tab's top frame, or of one frame of it. */
   function targetOf(tabId, frameId) {
@@ -136,7 +134,8 @@
     }
   }
 
-  // ---- Frames, each injected into a page's isolated world ----
+  // ---- Frames. Every function below is injected into a page's isolated world and must stand
+  // alone: nothing else from this file is there with it. ----
 
   /* In every frame: listens for the top page's message telling this frame which iframe it sits in. */
   function listenForPing() {
@@ -152,26 +151,24 @@
     });
   }
 
-  /* The box a frame's content takes in its page, inside its border, plus whether anything scales it. */
-  function boxOf(el) {
-    const rect = el.getBoundingClientRect();
-    return {
-      x: rect.left + el.clientLeft,
-      y: rect.top + el.clientTop,
-      width: el.clientWidth,
-      height: el.clientHeight,
-      // Equal to the box above unless a transform scales the element.
-      offsetWidth: el.offsetWidth,
-      offsetHeight: el.offsetHeight,
-      outerWidth: rect.width,
-      outerHeight: rect.height,
-      src: el.src
-    };
-  }
-
   /* In the top page: numbers every iframe a shopper could read a checkout in, keeps them, and
-   * tells each its number. Answers where each lies. */
+   * tells each its number. Answers where each lies: the box its content takes in the page, inside
+   * its border, with the sizes that show whether anything scales it. */
   function pingFrames(min, nonce) {
+    const box = (el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        x: rect.left + el.clientLeft,
+        y: rect.top + el.clientTop,
+        width: el.clientWidth,
+        height: el.clientHeight,
+        outerWidth: rect.width,
+        outerHeight: rect.height,
+        offsetWidth: el.offsetWidth,
+        offsetHeight: el.offsetHeight,
+        src: el.src
+      };
+    };
     const shown = (el) => {
       const rect = el.getBoundingClientRect();
       if (rect.width < min.width || rect.height < min.height) {
@@ -188,7 +185,7 @@
     const frames = Array.from(document.querySelectorAll("iframe")).filter(shown);
     globalThis.__darklensFrames = frames;
     frames.forEach((el, index) => el.contentWindow.postMessage({ __darklens_frame__: index, n: nonce }, "*"));
-    return frames.map(boxOf);
+    return frames.map(box);
   }
 
   /* In a frame: the number the top page gave it for this ping, or null when none came. */
@@ -210,11 +207,27 @@
   }
 
   /* In the top page: the private regions without frame number index's own, that one apart, with
-   * its place and the viewport of the whole tab. index -1: every region, as usual. */
+   * its place and the viewport of the whole tab. index -1: every region, as usual. Measured in
+   * one go, so the place is the one the regions were measured in. */
   function framePlace(index) {
+    const box = (el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        x: rect.left + el.clientLeft,
+        y: rect.top + el.clientTop,
+        width: el.clientWidth,
+        height: el.clientHeight,
+        outerWidth: rect.width,
+        outerHeight: rect.height,
+        offsetWidth: el.offsetWidth,
+        offsetHeight: el.offsetHeight,
+        src: el.src
+      };
+    };
     const el = index >= 0 && globalThis.__darklensFrames ? globalThis.__darklensFrames[index] : null;
-    const measured = globalThis.darklens.regions(el && el.isConnected ? [el] : []);
-    return { regions: measured.regions, frame: el && el.isConnected ? measured.skipped[0] : null, box: el ? boxOf(el) : null, viewport: measured.viewport };
+    const shown = Boolean(el && el.isConnected);
+    const measured = globalThis.darklens.regions(shown ? [el] : []);
+    return { regions: measured.regions, frame: shown ? measured.skipped[0] : null, box: shown ? box(el) : null, viewport: measured.viewport };
   }
 
   /* One ping to every visible frame; which element frameId sits in: { index, box }, or null when
