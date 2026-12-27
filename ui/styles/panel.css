@@ -1055,3 +1055,7 @@ a:focus-visible {
   word-break: normal;
   overflow-wrap: normal;
 }
+
+.dl-deal { display:grid; gap:10px; }
+.dl-deal .dl-deal-note { margin:0; font-size:14px; border-left:3px solid var(--dl-action); padding-left:10px; }
+.dl-deal summary { font-size:13px; cursor:pointer; color:var(--dl-action); }

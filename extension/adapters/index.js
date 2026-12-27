@@ -38,6 +38,7 @@
 
     const bundle = {
       isMock: false,
+      deals: root.DarkLensDeals?.create(session),
       adapterLabel: "DarkLens live adapters",
       pageReader: root.DarkLensPageReader.create(session),
       privacyMasker: root.DarkLensPrivacyMasker.create(session),

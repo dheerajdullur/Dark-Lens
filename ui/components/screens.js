@@ -33,6 +33,27 @@
   /* --------------------------------------------------------------------------
    * 1. START (initial / idle state ready for user action)
    * ------------------------------------------------------------------------ */
+  function dealCard(state, actions) {
+    const report = state.deal;
+    return el("section", {className:"dl-card dl-deal"}, [
+      el("span", {className:"dl-section-label",text:"Deal history · on this device"}),
+      el("h2", {className:"dl-title",text:report?.heading || "Is this price unusual?"}),
+      el("p", {className:"dl-subtitle",text:"Save a local sample of this product, its offer and selected payment terms. No upload."}),
+      el("button",{type:"button",className:"dl-btn dl-btn-primary",disabled:state.dealBusy,
+        text:state.dealBusy ? "Checking…" : "Check deal locally",onclick:()=>actions.checkDeal()}),
+      ...(report?.notes || []).map(text => el("p",{className:"dl-deal-note",text})),
+      report?.rows.length ? el("details",{},[
+        el("summary",{text:"Recent daily prices · IST"}),
+        ...report.rows.map(text => el("p",{className:"dl-subtitle",text})),
+        el("p",{className:"dl-subtitle",text:"Check the variant and quantity. These samples cannot establish intent or fulfilment."})
+      ]) : null,
+      el("button",{type:"button",className:"dl-btn dl-btn-secondary",disabled:state.dealBusy,
+        text:"Clear all scan history",onclick:()=> {
+          if (global.confirm("Delete all saved product and countdown history on this device?")) actions.checkDeal(true);
+        }})
+    ]);
+  }
+
   function renderStart(state, actions) {
     const t = getStrings(state.locale);
     const ctx = state.context;
@@ -41,7 +62,7 @@
       el("section", { className: "dl-card" }, [
         el("div", { className: "dl-badge-row", style: { marginBottom: "8px" } }, [
           el("span", { className: "dl-badge dl-badge-ok", text: "✓ Local-First" }),
-          el("span", { className: "dl-badge dl-badge-neutral", text: ctx.stage }),
+          el("span", { className: "dl-badge dl-badge-neutral", text: state.deal ? "LOCAL CHECK" : ctx.stage }),
         ]),
         el("h1", { className: "dl-title", text: t.startTitle }),
         el("p", { className: "dl-subtitle", text: t.startBody }),
@@ -52,6 +73,15 @@
         ]),
       ]),
 
+      el("div", { className: "dl-actions" }, [
+        el("button", {
+          type: "button",
+          className: "dl-btn dl-btn-primary",
+          text: t.reviewBtn,
+          onclick: () => actions.startLocalScan(),
+        }),
+      ]),
+      ...(!state.isMock ? [dealCard(state, actions)] : []),
       el("section", { className: "dl-card" }, [
         el("p", { className: "dl-section-label", text: "What this check covers" }),
         el(
@@ -79,12 +109,6 @@
       ]),
 
       el("div", { className: "dl-actions" }, [
-        el("button", {
-          type: "button",
-          className: "dl-btn dl-btn-primary",
-          text: t.reviewBtn,
-          onclick: () => actions.startLocalScan(),
-        }),
         el("button", {
           type: "button",
           className: "dl-btn dl-btn-secondary",
@@ -382,7 +406,7 @@
           : null,
         // Comparing totals is for a checkout that went through the checking service: a sale page has
         // no bill, and local-only promised to send nothing.
-        res.mode !== "local-only" && (!res.page_facts || res.page_facts.page_type !== "sale")
+        res.mode !== "local-only" && (state.isMock || money?.status === "verified") && (!res.page_facts || res.page_facts.page_type !== "sale")
           ? el("div", { className: "dl-actions-row", style: { marginTop: "10px" } }, [
               el("button", {
                 type: "button",
@@ -640,7 +664,7 @@
         el("div", {
           className: "dl-subtitle",
           style: { marginTop: "6px", fontSize: "11px" },
-          text: `Renewal: ${formatINR(col.renewal_paise)}/yr`,
+          text: col.renewal_paise == null ? "Renewal unverified" : `Renewal: ${formatINR(col.renewal_paise)}/yr`,
         }),
       ]);
 
@@ -680,11 +704,11 @@
         style: { marginTop: "4px", color: "var(--dl-ink)" },
         text: cmp.userAction,
       }),
-      cmp.coupled_discount_delta_paise
+      cmp.observed_reduction_paise && cmp.predicted_reduction_paise > 0
         ? el("p", {
             className: "dl-subtitle",
             style: { marginTop: "4px", fontWeight: "600", color: "var(--dl-warn-text)" },
-            text: `Predicted ${formatINR(cmp.predicted_reduction_paise)} → Observed ${formatINR(cmp.observed_reduction_paise)} (${formatINR(cmp.coupled_discount_delta_paise)} discount dropped).`,
+            text: `Predicted ${formatINR(cmp.predicted_reduction_paise)} → Observed ${formatINR(cmp.observed_reduction_paise)}.`,
           })
         : null,
       el("p", {
@@ -781,7 +805,9 @@
     // page is not a clean bill of health, and the totals it did check are still worth showing.
     const geminiFailed = Boolean(empty && empty.gemini === "failed");
     const money = empty && empty.money && empty.money.status === "verified" ? empty.money : null;
-    const title = geminiFailed ? "Couldn't check the wording on this page" : t.nothingTitle;
+    const uncertain = empty?.money?.status === "uncertain";
+    const warning = uncertain || geminiFailed;
+    const title = uncertain ? "Couldn’t verify the total" : geminiFailed ? "Couldn't check the wording on this page" : t.nothingTitle;
     // The sentence about the countdown says more on a sale page than the one about the picture.
     const limitations = (empty && empty.limitations) || [];
     const body = geminiFailed ? limitations[0] || t.nothingBody : limitations[limitations.length - 1] || t.nothingBody;
@@ -790,12 +816,16 @@
       : null;
 
     return [
-      el("section", { className: geminiFailed ? "dl-card" : "dl-card dl-card-positive" }, [
+      el("section", { className: warning ? "dl-card" : "dl-card dl-card-positive" }, [
         el("div", { className: "dl-state-hero" }, [
-          el("span", { className: geminiFailed ? "dl-state-icon is-warn" : "dl-state-icon is-ok", "aria-hidden": "true", text: geminiFailed ? "!" : "✓" }),
+          el("span", { className: warning ? "dl-state-icon is-warn" : "dl-state-icon is-ok", "aria-hidden": "true", text: warning ? "!" : "✓" }),
           el("div", { style: { minWidth: 0 } }, [
             el("h1", { className: "dl-title", text: title }),
             el("p", { className: "dl-subtitle", text: body }),
+            money && !state.isMock ? el("button", {
+              type:"button", className:"dl-btn dl-btn-primary", text:"Compare Before & After",
+              onclick:()=>actions.openBeforeAfter("checkout","standard")
+            }) : null,
             totals ? el("p", { className: "dl-subtitle", style: { fontWeight: "600", color: "var(--dl-text)" }, text: totals }) : null,
           ]),
         ]),

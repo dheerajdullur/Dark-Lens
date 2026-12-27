@@ -20,6 +20,7 @@
     const onStateChange =
       typeof options.onStateChange === "function" ? options.onStateChange : () => {};
 
+    let dealRevision = 0;
     let activeAbort = null;
     let stepTimer = null;
     let toastTimer = null;
@@ -169,6 +170,26 @@
         showNotice(`Ref: ${text}`);
       },
 
+      async checkDeal(clear = false) {
+        if (state.dealBusy) return;
+        const revision = ++dealRevision;
+        state.dealBusy = true;
+        render();
+        try {
+          const result = clear
+            ? await adapters.deals.clear().then(() => ({heading:"History cleared",notes:[],rows:[]}))
+            : await adapters.deals.scan();
+          if (revision === dealRevision) state.deal = result;
+        } catch (_) {
+          if (revision === dealRevision) showNotice(clear ? "Could not clear history" : "Open a product and click the extension icon again");
+        } finally {
+          if (revision === dealRevision) {
+            state.dealBusy = false;
+            render();
+          }
+        }
+      },
+
       async goToScreen(screenId, opts) {
         clearTimers();
         const o = opts || {};
@@ -177,6 +198,9 @@
         state.screen = screens[screenId] ? screenId : SCREENS.START;
 
         if (state.screen === SCREENS.START) {
+          dealRevision++;
+          state.deal = null;
+          state.dealBusy = false;
           // A fresh look at the active tab: new context, and nothing left over from the last page.
           state.context = await adapters.pageReader.getContext();
           state.preview = null;
@@ -328,9 +352,12 @@
         clearTimers();
         state.compareMode = mode || "checkout";
         state.compareVariant = variant || state.compareVariant || "standard";
-        state.comparison = await adapters.comparisonProvider.getCheckoutRecheck(
-          state.compareVariant,
-        );
+        try {
+          state.comparison = await adapters.comparisonProvider.getCheckoutRecheck(state.compareVariant);
+        } catch (_) {
+          showNotice("Couldn’t verify the same checkout. Review the page again.");
+          return;
+        }
         state.redactionDiff = await adapters.comparisonProvider.getRedactionDiff();
         state.screen = SCREENS.BEFORE_AFTER;
         render();
