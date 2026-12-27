@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sale A · Aurel Buds Pro</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">AUREL</div>
+    <nav><span>New in</span><span>Sale</span><span>Support</span></nav>
+    <div class="spacer"></div>
+    <span class="note">Cart (1)</span>
+  </header>
+
+  <div class="clock-bar">
+    <span>Demo time <strong id="demo-time">10:00:00</strong></span>
+    <button type="button" id="skip">Skip 6 minutes</button>
+    <button type="button" id="skip-end">Skip past the end</button>
+    <button type="button" id="reset">Reset</button>
+  </div>
+
+  <main class="page">
+    <section class="product">
+      <svg class="product-art" viewBox="0 0 400 300" role="img" aria-label="Aurel Buds Pro with the charging case">
+        <rect x="70" y="80" width="260" height="160" rx="42" fill="#dde8e8"/>
+        <path d="M70 122h260v-0a42 42 0 0 0-42-42H112a42 42 0 0 0-42 42z" fill="#c6d8d8"/>
+        <circle cx="200" cy="150" r="6" fill="#0f766e"/>
+        <ellipse cx="152" cy="176" rx="24" ry="30" fill="#1f2937"/>
+        <ellipse cx="248" cy="176" rx="24" ry="30" fill="#1f2937"/>
+        <ellipse cx="146" cy="168" rx="8" ry="12" fill="#4b5563"/>
+        <ellipse cx="242" cy="168" rx="8" ry="12" fill="#4b5563"/>
+      </svg>
+      <div>
+        <p class="eyebrow">FLASH SALE</p>
+        <h1>Aurel Buds Pro</h1>
+        <p class="price" id="price">₹499</p>
+        <p class="mrp">MRP <s>₹1,299</s></p>
+        <p class="countdown" id="countdown">Sale ends in <strong id="clock">15:00</strong></p>
+        <button type="button" class="buy">Buy now</button>
+        <ul class="facts">
+          <li>36 hours of battery with the case</li>
+          <li>Bluetooth 5.4, IPX5 splash proof</li>
+          <li>Free delivery in 2 days</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="sale.js"></script>
+</body>
+</html>

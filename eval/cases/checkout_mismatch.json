@@ -1,0 +1,77 @@
+{
+  "name": "checkout_mismatch",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": false,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "price": "₹999",
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "heading",
+        "text": "Annual plan ₹999/year"
+      },
+      {
+        "id": "c2",
+        "kind": "text",
+        "text": "Processing fee ₹49",
+        "font_px": 8,
+        "contrast": 2.4
+      },
+      {
+        "id": "c3",
+        "kind": "checkbox",
+        "text": "Protection plan ₹399/year",
+        "checked": true,
+        "font_px": 14,
+        "contrast": 9.8
+      },
+      {
+        "id": "c4",
+        "kind": "link",
+        "text": "No thanks, I prefer risking my purchase",
+        "font_px": 14,
+        "contrast": 9.8
+      },
+      {
+        "id": "c5",
+        "kind": "button",
+        "text": "Pay ₹1,447"
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Annual plan",
+        "amount": "₹999",
+        "period": "yearly",
+        "optional": false
+      },
+      {
+        "control_id": "c2",
+        "label": "Processing fee",
+        "amount": "₹49",
+        "period": "once",
+        "optional": false
+      },
+      {
+        "control_id": "c3",
+        "label": "Protection plan",
+        "amount": "₹399",
+        "period": "yearly",
+        "optional": true
+      }
+    ],
+    "displayed_total": "₹1,299"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "uncertain",
+      "reason": "The lines add up to ₹1,447 but the page shows ₹1,299."
+    }
+  }
+}

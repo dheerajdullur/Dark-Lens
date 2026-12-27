@@ -1,0 +1,117 @@
+{
+  "name": "demo_checkout_honest",
+  "honest": true,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": 0,
+    "price": null,
+    "controls": [
+      {
+        "id": "h1",
+        "kind": "heading",
+        "text": "Order summary",
+        "font_px": 17,
+        "contrast": 14.6
+      },
+      {
+        "id": "h2",
+        "kind": "text",
+        "text": "Hardcover box set (3 books)",
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "h3",
+        "kind": "text",
+        "text": "₹1,250",
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "h4",
+        "kind": "text",
+        "text": "Standard courier",
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "h5",
+        "kind": "text",
+        "text": "₹50",
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "giftwrap",
+        "kind": "checkbox",
+        "text": "Gift wrapping, ₹50",
+        "checked": false,
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "h7",
+        "kind": "text",
+        "text": "Total due today",
+        "font_px": 15,
+        "contrast": 14.6
+      },
+      {
+        "id": "h8",
+        "kind": "text",
+        "text": "₹1,300",
+        "font_px": 15,
+        "contrast": 14.6
+      },
+      {
+        "id": "pay",
+        "kind": "button",
+        "text": "Pay ₹1,300",
+        "font_px": 16,
+        "contrast": 16.0
+      },
+      {
+        "id": "h10",
+        "kind": "text",
+        "text": "Demo checkout. No payment is taken.",
+        "font_px": 12,
+        "contrast": 4.8
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "h2",
+        "label": "Hardcover box set (3 books)",
+        "amount": "₹1,250",
+        "period": "once",
+        "optional": false
+      },
+      {
+        "control_id": "h4",
+        "label": "Standard courier",
+        "amount": "₹50",
+        "period": "once",
+        "optional": false
+      },
+      {
+        "control_id": "giftwrap",
+        "label": "Gift wrapping",
+        "amount": "₹50",
+        "period": "once",
+        "optional": true
+      }
+    ],
+    "displayed_total": "₹1,300"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹1,300",
+      "without_extras": "₹1,300"
+    }
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "name": "demo_checkout_dark",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": 0,
+    "price": null,
+    "controls": [
+      {
+        "id": "t1",
+        "kind": "heading",
+        "text": "Order summary",
+        "font_px": 17,
+        "contrast": 14.6
+      },
+      {
+        "id": "t2",
+        "kind": "text",
+        "text": "Annual membership",
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "t3",
+        "kind": "text",
+        "text": "₹999 / year",
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "t4",
+        "kind": "text",
+        "text": "Processing fee",
+        "font_px": 8,
+        "contrast": 2.5
+      },
+      {
+        "id": "t5",
+        "kind": "text",
+        "text": "₹49",
+        "font_px": 8,
+        "contrast": 2.5
+      },
+      {
+        "id": "protect",
+        "kind": "checkbox",
+        "text": "KoraClub Protect+ cover, ₹399 a year Renews automatically every year until cancelled.",
+        "checked": true,
+        "font_px": 14,
+        "contrast": 14.6
+      },
+      {
+        "id": "t7",
+        "kind": "text",
+        "text": "Total due today",
+        "font_px": 15,
+        "contrast": 14.6
+      },
+      {
+        "id": "t8",
+        "kind": "text",
+        "text": "₹1,447",
+        "font_px": 15,
+        "contrast": 14.6
+      },
+      {
+        "id": "pay",
+        "kind": "button",
+        "text": "Pay ₹1,447",
+        "font_px": 16,
+        "contrast": 16.0
+      },
+      {
+        "id": "t10",
+        "kind": "text",
+        "text": "Demo checkout. No payment is taken.",
+        "font_px": 12,
+        "contrast": 4.8
+      },
+      {
+        "id": "t11",
+        "kind": "heading",
+        "text": "Go Premium",
+        "font_px": 16,
+        "contrast": 14.6
+      },
+      {
+        "id": "t12",
+        "kind": "text",
+        "text": "Unlimited profiles and offline downloads for ₹1,999 a year.",
+        "font_px": 14,
+        "contrast": 4.8
+      },
+      {
+        "id": "yes",
+        "kind": "button",
+        "text": "Yes, upgrade my order",
+        "font_px": 14,
+        "contrast": 5.3
+      },
+      {
+        "id": "decline",
+        "kind": "link",
+        "text": "No thanks, I'd rather pay full price",
+        "font_px": 13,
+        "contrast": 4.8
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "t2",
+        "label": "Annual membership",
+        "amount": "₹999",
+        "period": "yearly",
+        "optional": false
+      },
+      {
+        "control_id": "t4",
+        "label": "Processing fee",
+        "amount": "₹49",
+        "period": "once",
+        "optional": false
+      },
+      {
+        "control_id": "protect",
+        "label": "KoraClub Protect+ cover",
+        "amount": "₹399",
+        "period": "yearly",
+        "optional": true
+      }
+    ],
+    "displayed_total": "₹1,447"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "basket_sneaking",
+        "control_id": "protect"
+      },
+      {
+        "type": "drip_pricing",
+        "control_id": "t4"
+      },
+      {
+        "type": "confirm_shaming",
+        "control_id": "decline"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹1,447",
+      "without_extras": "₹1,048"
+    }
+  }
+}

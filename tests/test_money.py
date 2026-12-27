@@ -1,0 +1,111 @@
+"""Money in whole paise: the plan's example before and after unticking, mismatches, odd amounts."""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.money import check_money, format_paise, parse_amount
+from backend.schemas import Control, Line, MoneyStatus
+
+PLAN = Line(control_id="c1", label="Annual plan", amount="₹999", period="yearly")
+FEE = Line(control_id="c2", label="Processing fee", amount="₹49", period="once")
+PROTECTION = Line(control_id="c3", label="Protection plan", amount="₹399", period="yearly", optional=True)
+
+
+def _checkout_controls(protection_checked: bool) -> list[Control]:
+    return [
+        Control(id="c1", text="Annual plan ₹999/year"),
+        Control(id="c2", text="Processing fee ₹49", font_px=8, contrast=2.4),
+        Control(id="c3", kind="checkbox", text="Protection plan ₹399/year", checked=protection_checked),
+        Control(id="c4", kind="link", text="Pay ₹1,447"),
+    ]
+
+
+def _amounts(money) -> tuple[str | None, str | None, str | None, str | None]:
+    return money.today, money.without_extras, money.next_year, money.next_year_without_extras
+
+
+def test_plan_example_with_the_add_on_ticked() -> None:
+    money = check_money([PLAN, FEE, PROTECTION], _checkout_controls(True), "₹1,447")
+    assert money.status is MoneyStatus.VERIFIED
+    assert money.reason == ""
+    assert _amounts(money) == ("₹1,447", "₹1,048", "₹1,398", "₹999")
+
+
+def test_plan_example_after_unticking_the_add_on() -> None:
+    money = check_money([PLAN, FEE, PROTECTION], _checkout_controls(False), "₹1,048")
+    assert money.status is MoneyStatus.VERIFIED
+    assert _amounts(money) == ("₹1,048", "₹1,048", "₹999", "₹999")
+
+
+def test_lines_that_do_not_match_the_total_are_uncertain_with_a_reason() -> None:
+    money = check_money([PLAN, FEE, PROTECTION], _checkout_controls(True), "₹1,299")
+    assert money.status is MoneyStatus.UNCERTAIN
+    assert money.reason == "The lines add up to ₹1,447 but the page shows ₹1,299."
+    assert _amounts(money) == (None, None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("lines", "total", "reason"),
+    [
+        ([PLAN, Line(control_id="c2", label="Handling", amount="₹TBC", period="once")], "₹999", 'Could not read the amount "₹TBC" on the line "Handling".'),
+        ([], "₹999", "No price lines were found on the page."),
+        ([PLAN], None, "The total shown by the page could not be read."),
+        ([PLAN], "1,499+", "The total shown by the page could not be read."),
+    ],
+)
+def test_unreadable_pages_are_uncertain_with_a_reason(lines, total, reason) -> None:
+    money = check_money(lines, [], total)
+    assert money.status is MoneyStatus.UNCERTAIN
+    assert money.reason == reason
+    assert _amounts(money) == (None, None, None, None)
+
+
+def test_optional_line_without_a_control_is_counted_as_shown() -> None:
+    # Nothing on the page says the line is unticked, so the page's own total decides.
+    shown = check_money([PLAN, PROTECTION], [], "₹1,398")
+    assert shown.status is MoneyStatus.VERIFIED
+    assert _amounts(shown) == ("₹1,398", "₹999", "₹1,398", "₹999")
+
+
+def test_monthly_lines_count_twelve_times_next_year() -> None:
+    lines = [Line(control_id="m", label="Pro membership", amount="₹199", period="monthly", optional=True)]
+    money = check_money(lines, [Control(id="m", kind="checkbox", text="Pro membership", checked=True)], "₹199")
+    assert _amounts(money) == ("₹199", "₹0", "₹2,388", "₹0")
+
+
+def test_once_lines_add_nothing_to_next_year() -> None:
+    money = check_money([FEE], [], "₹49")
+    assert _amounts(money) == ("₹49", "₹49", "₹0", "₹0")
+
+
+@pytest.mark.parametrize(
+    ("text", "paise"),
+    [
+        ("₹1,447", 144700),
+        ("₹ 49", 4900),
+        ("+₹399", 39900),
+        ("Rs. 1,048", 104800),
+        ("INR 999", 99900),
+        ("₹1,25,000.50", 12500050),
+        ("1447", 144700),
+        ("₹0", 0),
+        ("₹TBC", None),
+        ("₹1,499+", None),
+        ("₹999.999", None),
+        ("₹1,23", None),
+        ("-₹49", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_amounts_parse_to_whole_paise_or_nothing(text, paise) -> None:
+    assert parse_amount(text) == paise
+
+
+@pytest.mark.parametrize(
+    ("paise", "text"),
+    [(104800, "₹1,048"), (144700, "₹1,447"), (12500050, "₹1,25,000.50"), (0, "₹0"), (4905, "₹49.05")],
+)
+def test_paise_format_with_indian_grouping(paise, text) -> None:
+    assert format_paise(paise) == text

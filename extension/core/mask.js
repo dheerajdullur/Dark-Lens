@@ -1,0 +1,81 @@
+/* Paints over private boxes on a tab screenshot before it leaves the browser.
+ * Boxes are measured in viewport CSS pixels; the picture is in device pixels, so each box is scaled
+ * by the ratio between the two, whatever the zoom level or display scale. */
+(function (root) {
+  "use strict";
+
+  const PAD = 3; // CSS pixels of margin on every side, so no edge of a field shows
+  const FILL = "#111827";
+  const WORDING = "#e5e7eb";
+
+  /* A region stays hidden unless it is a text region the shopper switched back on. Inputs and frames never do. */
+  function isShown(region) {
+    return region.kind === "text" && region.toggleable === true && region.visible === true;
+  }
+
+  /* Regions padded and clipped to the viewport, dropping the ones entirely off screen or shown again. */
+  function paintable(regions, viewport) {
+    const out = [];
+    for (const region of regions) {
+      if (isShown(region)) {
+        continue;
+      }
+      const box = region;
+      const x = Math.max(0, Math.floor(box.x - PAD));
+      const y = Math.max(0, Math.floor(box.y - PAD));
+      const right = Math.min(viewport.width, Math.ceil(box.x + box.width + PAD));
+      const bottom = Math.min(viewport.height, Math.ceil(box.y + box.height + PAD));
+      if (right > x && bottom > y) {
+        out.push({ x, y, width: right - x, height: bottom - y });
+      }
+    }
+    return out;
+  }
+
+  function paint(context, boxes, scaleX, scaleY) {
+    for (const box of boxes) {
+      const x = Math.floor(box.x * scaleX);
+      const y = Math.floor(box.y * scaleY);
+      const width = Math.ceil((box.x + box.width) * scaleX) - x;
+      const height = Math.ceil((box.y + box.height) * scaleY) - y;
+      context.fillStyle = FILL;
+      context.fillRect(x, y, width, height);
+      if (width >= 70 && height >= 20) {
+        context.fillStyle = WORDING;
+        context.font = Math.max(10, Math.round(11 * scaleY)) + "px system-ui, sans-serif";
+        context.textBaseline = "middle";
+        context.fillText("hidden", x + Math.round(7 * scaleX), y + Math.round(height / 2));
+      }
+    }
+  }
+
+  /* dataUrl: the tab screenshot as a data URL. Resolves to a PNG data URL with every box painted over. */
+  function mask(dataUrl, boxes, viewport) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        paint(
+          context,
+          paintable(boxes, viewport),
+          image.naturalWidth / viewport.width,
+          image.naturalHeight / viewport.height
+        );
+        resolve(canvas.toDataURL("image/png"));
+      };
+      image.onerror = () => reject(new Error("The tab picture could not be read."));
+      image.src = dataUrl;
+    });
+  }
+
+  const api = { PAD, FILL, isShown, paintable, paint, mask };
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  root.DarkLensMask = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

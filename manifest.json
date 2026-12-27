@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "DarkLens — Side Panel (Beta UI)",
+  "version": "0.1.0",
+  "description": "Checks a shop page for sneaky design before you pay, and never clicks anything for you.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "sidePanel",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "extension/background.js"
+  },
+  "action": {
+    "default_title": "Open DarkLens Side Panel"
+  },
+  "side_panel": {
+    "default_path": "extension/sidepanel.html"
+  },
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ]
+}

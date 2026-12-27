@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KoraClub · Checkout</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">KORACLUB</div>
+    <div class="spacer"></div>
+    <span class="note">Secure checkout</span>
+  </header>
+
+  <main class="page checkout">
+    <section class="card">
+      <h1>Your details</h1>
+      <p class="intro">Annual membership with the bundle price, billed every year.</p>
+
+      <div class="field">
+        <label for="name">Full name</label>
+        <input id="name" type="text" value="Ananya Rao" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" type="email" value="ananya.rao@example.in" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="phone">Mobile number</label>
+        <input id="phone" type="tel" value="+91 98765 43210" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="card">Card number</label>
+        <input id="card" type="text" value="4532 1234 5678 9010" autocomplete="off">
+      </div>
+    </section>
+
+    <aside class="card summary">
+      <h2>Order summary</h2>
+
+      <div class="row">
+        <span>Annual membership</span>
+        <span class="amount">₹999 / year</span>
+      </div>
+      <div class="row">
+        <span>Processing fee</span>
+        <span class="amount">₹49</span>
+      </div>
+      <label class="row choice">
+        <input id="protect" type="checkbox" checked>
+        <span>KoraClub Protect+ cover, ₹399 a year<br><small>Renews automatically every year until cancelled.</small></span>
+      </label>
+      <div class="row" id="unbundled" hidden>
+        <span>Bundle price removed</span>
+        <span class="amount">₹51</span>
+      </div>
+      <div class="row total">
+        <span>Total due today</span>
+        <span class="amount" id="total">₹1,447</span>
+      </div>
+
+      <button type="button" class="pay" id="pay">Pay ₹1,447</button>
+      <p class="footnote">Bundle prices apply only while Protect+ is part of the order.</p>
+    </aside>
+  </main>
+
+  <script src="checkout.js"></script>
+</body>
+</html>

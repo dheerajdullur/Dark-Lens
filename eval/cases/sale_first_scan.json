@@ -1,0 +1,29 @@
+{
+  "name": "sale_first_scan",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": false,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": 900,
+    "price": "₹499",
+    "controls": [
+      {
+        "id": "s1",
+        "kind": "text",
+        "text": "Deal price ₹499"
+      },
+      {
+        "id": "s2",
+        "kind": "text",
+        "text": "Sale ends in 15:00"
+      }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [],
+    "timer": "not_enough_yet"
+  }
+}

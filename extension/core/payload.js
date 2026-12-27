@@ -1,0 +1,64 @@
+/* Builds the request the backend expects and keeps what a later scan needs to compare.
+ * Pure: no DOM, no Chrome APIs. */
+(function (root) {
+  "use strict";
+
+  /* One page is one URL without its #fragment. */
+  function pageKey(url) {
+    return String(url).split("#")[0];
+  }
+
+  /* The last scan of this page when a new scan can be compared with it, else null.
+   * Null on a first scan, and when the page's clock went backwards or ran slower than the real
+   * clock, which is what a demo reset does. */
+  function previousScan(record, { timeMs, realNow }) {
+    const request = record && record.request;
+    if (!request || typeof request.time_ms !== "number") {
+      return null;
+    }
+    const pageStep = timeMs - request.time_ms;
+    const realStep = realNow - record.saved_at;
+    if (pageStep <= 0 || pageStep + 3000 < realStep) {
+      return null;
+    }
+    return { time_ms: request.time_ms, timer_seconds: request.timer_seconds, price: request.price };
+  }
+
+  function build(page, { previous, useGemini, screenshot }) {
+    const sale = page.page_type === "sale";
+    return {
+      page_type: page.page_type,
+      use_gemini: Boolean(useGemini),
+      time_ms: page.time_ms,
+      previous: previous || null,
+      timer_seconds: sale ? page.timer_seconds : 0,
+      price: sale ? page.price : null,
+      controls: page.controls,
+      lines: page.lines,
+      displayed_total: page.displayed_total,
+      screenshot: screenshot ? String(screenshot).split(",")[1] : null
+    };
+  }
+
+  /* What is kept about a scan: the numbers of the page at that moment and the answer. No controls, no picture. */
+  function recordOf(request, answer, savedAt) {
+    return {
+      saved_at: savedAt,
+      request: {
+        page_type: request.page_type,
+        time_ms: request.time_ms,
+        timer_seconds: request.timer_seconds,
+        price: request.price,
+        displayed_total: request.displayed_total
+      },
+      answer
+    };
+  }
+
+  const api = { pageKey, previousScan, build, recordOf };
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  root.DarkLensPayload = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

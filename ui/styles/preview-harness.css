@@ -1,0 +1,144 @@
+/* DarkLens Dev State Switcher & Standalone Browser Tab Preview Harness
+ * Sleek dark slate chrome that frames the white/slate panel cleanly.
+ * Automatically hidden when running inside Chrome's native Side Panel.
+ */
+
+body.dl-tab-preview {
+  background: #e9eef4;
+  min-height: 100vh;
+}
+
+.dl-harness {
+  background: #020617;
+  color: #e2e8f0;
+  border-bottom: 1px solid #1e293b;
+  padding: 9px 14px;
+  font-family: var(--dl-font);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dl-harness-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dl-harness-title {
+  font-weight: 700;
+  color: #ffffff;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: -0.01em;
+}
+
+.dl-harness-widths {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.dl-harness-label {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-right: 2px;
+}
+
+.dl-harness-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dl-h-btn {
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-family: var(--dl-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  min-height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.dl-h-btn:hover {
+  background: #1e293b;
+  color: #ffffff;
+}
+
+.dl-h-btn[aria-pressed="true"] {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
+
+.dl-preview-stage {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 20px 12px 32px;
+}
+
+.dl-preview-frame {
+  width: 380px;
+  max-width: 100%;
+  min-height: 640px;
+  background: var(--dl-bg);
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  box-shadow: var(--dl-shadow-md);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dl-preview-frame .dl-panel {
+  min-height: 640px;
+}
+
+/* Native Chrome Side Panel mode: zero frame chrome */
+body.dl-in-sidepanel .dl-harness {
+  display: none;
+}
+
+body.dl-in-sidepanel .dl-preview-stage {
+  padding: 0;
+  display: block;
+}
+
+body.dl-in-sidepanel .dl-preview-frame {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.dl-inline-harness {
+  border-bottom: 1px solid #1e293b;
+}
+
+@media (max-width: 440px) {
+  .dl-preview-stage {
+    padding: 0;
+  }
+
+  .dl-preview-frame {
+    width: 100% !important;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    box-shadow: none;
+  }
+}

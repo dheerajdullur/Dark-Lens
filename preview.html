@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DarkLens Side Panel — Standalone Tab Preview</title>
+    <link rel="stylesheet" href="./ui/styles/tokens.css" />
+    <link rel="stylesheet" href="./ui/styles/panel.css" />
+    <link rel="stylesheet" href="./ui/styles/preview-harness.css" />
+  </head>
+  <body class="dl-tab-preview">
+    <div id="dl-harness-root"></div>
+
+    <div class="dl-preview-stage">
+      <div class="dl-preview-frame" id="dl-preview-frame">
+        <div id="dl-panel-root"></div>
+      </div>
+    </div>
+
+    <!-- Services layer (strictly separated; swap mock-adapters.js for real adapters later) -->
+    <script src="./services/types.js"></script>
+    <script src="./services/interfaces.js"></script>
+    <script src="./services/mock-data.js"></script>
+    <script src="./services/mock-adapters.js"></script>
+
+    <!-- UI layer (pure rendering, styles, localization, controller) -->
+    <script src="./ui/i18n.js"></script>
+    <script src="./ui/components/helpers.js"></script>
+    <script src="./ui/components/header.js"></script>
+    <script src="./ui/components/screens.js"></script>
+    <script src="./ui/app.js"></script>
+    <script src="./ui/dev-harness.js"></script>
+
+    <!-- Standalone tab boot -->
+    <script src="./preview-boot.js"></script>
+  </body>
+</html>

@@ -1,0 +1,261 @@
+/* DarkLens pure helpers: money, countdowns, the demo clock, sensitive text and colour contrast.
+ * No DOM and no Chrome APIs: runs in the panel, in a page's isolated world and under `node --test`. */
+(function (root) {
+  "use strict";
+
+  // An amount as printed on a page: ₹1,447, Rs. 999, INR 1,048.50
+  const AMOUNT_SOURCE = "(?:₹|(?<![A-Za-z])(?:Rs\\.?|INR)(?![A-Za-z]))\\s?[\\d,]+(?:\\.\\d{1,2})?";
+  const AMOUNT_RE = new RegExp(AMOUNT_SOURCE, "gi");
+  const WHOLE_AMOUNT_RE = new RegExp("^\\s*" + AMOUNT_SOURCE + "\\s*$", "i");
+
+  const COUNTDOWN_RE = /^\s*(\d{1,3}):(\d{2})(?::(\d{2}))?\s*$/;
+  const DEMO_TIME_RE = /Demo\s*time\D{0,8}(\d{1,2}):(\d{2})(?::(\d{2}))?/i;
+
+  const MONTHLY_RE = /\b(?:\/?\s?mo(?:nth)?s?|every\s+month|monthly)\b/i;
+  const YEARLY_RE = /\b(?:\/?\s?yrs?|\/?\s?years?|every\s+year|yearly|annual(?:ly)?|p\.?a\.?)\b/i;
+
+  const EMAIL_RE = /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g;
+  // Handles like name@okhdfcbank or name@upi
+  const UPI_RE = /\b[A-Za-z0-9._\-]{2,}@(?:ok[a-z]+|upi|ybl|ibl|axl|sbi|hdfcbank|icici|axisbank|paytm|apl|fbl|indus|kotak|barodampay|cnrb|pnb)\b/gi;
+  // Card numbers: 13 to 19 digits with optional spaces or dashes
+  const CARD_RE = /\b(?:\d[ \-]?){13,19}\b/g;
+  // Indian mobile numbers and international numbers written with a plus
+  const PHONE_RE = /(?:\+91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}\b|\+\d{1,3}[\s\-]?\d{3,4}[\s\-]?\d{3,4}[\s\-]?\d{2,4}\b/g;
+  // A one-time code or PIN printed next to its name
+  const OTP_RE = /(\b(?:otp|one[\s\-]time[\s\-]password|verification\s+code|passcode|cvv|cvc)\b[\s:#\-]*)\d{3,8}\b/gi;
+
+  function countDigits(raw) {
+    return raw.replace(/\D/g, "").length;
+  }
+
+  function isCardLike(raw) {
+    const digits = countDigits(raw);
+    return digits >= 13 && digits <= 19;
+  }
+
+  function resetPatterns() {
+    EMAIL_RE.lastIndex = 0;
+    UPI_RE.lastIndex = 0;
+    PHONE_RE.lastIndex = 0;
+    OTP_RE.lastIndex = 0;
+    CARD_RE.lastIndex = 0;
+  }
+
+  /* Which private-looking thing a piece of text holds: "email", "upi", "code", "phone", "card", or null. */
+  function sensitiveKind(text) {
+    if (!text || typeof text !== "string") {
+      return null;
+    }
+    resetPatterns();
+    if (EMAIL_RE.test(text)) {
+      return "email";
+    }
+    if (UPI_RE.test(text)) {
+      return "upi";
+    }
+    if (OTP_RE.test(text)) {
+      return "code";
+    }
+    if (PHONE_RE.test(text)) {
+      return "phone";
+    }
+    return CARD_RE.test(text) && text.match(CARD_RE).some(isCardLike) ? "card" : null;
+  }
+
+  function containsSensitivePattern(text) {
+    return sensitiveKind(text) !== null;
+  }
+
+  /* Replaces anything that looks like an email, UPI id, card, phone number or one-time code. */
+  function maskSensitiveText(text) {
+    if (!text || typeof text !== "string") {
+      return "";
+    }
+    resetPatterns();
+    // Phones go first: a card number printed after a phone number would otherwise be read as one long number.
+    return text
+      .replace(EMAIL_RE, "[hidden email]")
+      .replace(UPI_RE, "[hidden upi id]")
+      .replace(OTP_RE, "$1[hidden code]")
+      .replace(PHONE_RE, "[hidden phone]")
+      .replace(CARD_RE, (match) => (isCardLike(match) ? "[hidden card]" : match));
+  }
+
+  function toPaise(digits) {
+    const parts = digits.split(".");
+    const rupees = parts[0].replace(/,/g, "");
+    if (!/^\d+$/.test(rupees)) {
+      return null;
+    }
+    const fraction = (parts[1] || "").padEnd(2, "0").slice(0, 2);
+    return Number(rupees) * 100 + Number(fraction);
+  }
+
+  /* "₹1,447", "Rs. 999" and "INR 1,048.50" all become the same shape: ₹, then the digits as printed. */
+  function normaliseAmount(raw) {
+    return "₹" + raw.replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s+/g, "");
+  }
+
+  /* Every amount in a piece of text, left to right. */
+  function findAmounts(text) {
+    if (!text) {
+      return [];
+    }
+    AMOUNT_RE.lastIndex = 0;
+    const found = [];
+    let match;
+    while ((match = AMOUNT_RE.exec(text)) !== null) {
+      const digits = match[0].match(/[\d,]+(?:\.\d{1,2})?$/);
+      const paise = digits ? toPaise(digits[0]) : null;
+      if (paise === null) {
+        continue;
+      }
+      found.push({ raw: match[0], amount: normaliseAmount(digits[0]), paise, index: match.index });
+    }
+    return found;
+  }
+
+  /* Paise from one printed amount, or null when the text is not exactly one amount. */
+  function amountToPaise(text) {
+    if (typeof text !== "string") {
+      return null;
+    }
+    const trimmed = text.trim();
+    if (!WHOLE_AMOUNT_RE.test(trimmed)) {
+      return null;
+    }
+    return toPaise(trimmed.match(/[\d,]+(?:\.\d{1,2})?$/)[0]);
+  }
+
+  /* Indian grouping, as a page prints it: 104800 -> "₹1,048", 12345600 -> "₹1,23,456". */
+  function formatPaise(paise) {
+    const rupees = Math.floor(Math.abs(paise) / 100);
+    const fraction = Math.abs(paise) % 100;
+    let digits = String(rupees);
+    let grouped = "";
+    while (digits.length > (grouped ? 2 : 3)) {
+      const take = grouped ? 2 : 3;
+      grouped = "," + digits.slice(digits.length - take) + grouped;
+      digits = digits.slice(0, digits.length - take);
+    }
+    return (paise < 0 ? "-₹" : "₹") + digits + grouped + (fraction ? "." + String(fraction).padStart(2, "0") : "");
+  }
+
+  /* "15:00" -> 900, "1:02:03" -> 3723, anything else -> null */
+  function countdownSeconds(text) {
+    const match = typeof text === "string" ? text.match(COUNTDOWN_RE) : null;
+    if (!match || Number(match[2]) > 59) {
+      return null;
+    }
+    const first = Number(match[1]);
+    const seconds = Number(match[2]);
+    if (match[3] === undefined) {
+      return first * 60 + seconds;
+    }
+    return first > 59 || Number(match[3]) > 59 ? null : first * 3600 + seconds * 60 + Number(match[3]);
+  }
+
+  function formatDuration(totalSeconds) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return (minutes < 10 ? "0" : "") + minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+  }
+
+  /* The clock shown next to the words "Demo time", in ms on today's date; null when the page shows none. */
+  function demoTimeMs(text, now) {
+    const match = typeof text === "string" ? text.match(DEMO_TIME_RE) : null;
+    if (!match) {
+      return null;
+    }
+    const date = new Date(now);
+    date.setHours(Number(match[1]), Number(match[2]), Number(match[3] || 0), 0);
+    return date.getTime();
+  }
+
+  function formatClock(ms) {
+    const date = new Date(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+  }
+
+  /* "once", "monthly" or "yearly", from the words around an amount. */
+  function periodOf(text) {
+    if (MONTHLY_RE.test(text)) {
+      return "monthly";
+    }
+    return YEARLY_RE.test(text) ? "yearly" : "once";
+  }
+
+  function cleanText(text) {
+    return (text || "").replace(/\s+/g, " ").trim();
+  }
+
+  /* The words before an amount, without trailing punctuation: "KoraClub Protect+ cover, ₹399 a year" -> "KoraClub Protect+ cover" */
+  function labelBefore(text, amountIndex) {
+    return cleanText(text.slice(0, amountIndex)).replace(/[\s:,.\-–—(]+$/, "");
+  }
+
+  /* Colour helpers for css strings like "#9ca3af", "rgb(31, 41, 55)" or "rgba(0, 0, 0, 0.6)". */
+  function parseColour(css) {
+    if (typeof css !== "string") {
+      return null;
+    }
+    const s = css.trim().toLowerCase();
+    const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([0-9.]+)\s*)?\)$/);
+    if (rgb) {
+      return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a: rgb[4] === undefined ? 1 : Number(rgb[4]) };
+    }
+    const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+    if (hex) {
+      const h = hex[1];
+      const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+      return { r: parseInt(full.slice(0, 2), 16), g: parseInt(full.slice(2, 4), 16), b: parseInt(full.slice(4, 6), 16), a: 1 };
+    }
+    return null;
+  }
+
+  function channelLuminance(c) {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  }
+
+  function luminance(colour) {
+    return 0.2126 * channelLuminance(colour.r) + 0.7152 * channelLuminance(colour.g) + 0.0722 * channelLuminance(colour.b);
+  }
+
+  /* WCAG contrast ratio between two css colours, rounded to two decimals, or null when either is unknown. */
+  function contrastRatio(foreground, background) {
+    const fg = typeof foreground === "string" ? parseColour(foreground) : foreground;
+    const bg = typeof background === "string" ? parseColour(background) : background;
+    if (!fg || !bg) {
+      return null;
+    }
+    const lighter = Math.max(luminance(fg), luminance(bg));
+    const darker = Math.min(luminance(fg), luminance(bg));
+    return Math.round(((lighter + 0.05) / (darker + 0.05)) * 100) / 100;
+  }
+
+  const api = {
+    findAmounts,
+    amountToPaise,
+    normaliseAmount,
+    formatPaise,
+    countdownSeconds,
+    formatDuration,
+    demoTimeMs,
+    formatClock,
+    periodOf,
+    cleanText,
+    labelBefore,
+    maskSensitiveText,
+    containsSensitivePattern,
+    sensitiveKind,
+    parseColour,
+    contrastRatio
+  };
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  root.DarkLensParse = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

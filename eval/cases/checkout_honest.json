@@ -1,0 +1,72 @@
+{
+  "name": "checkout_honest",
+  "honest": true,
+  "screenshot": "checkout_honest.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "price": "₹999",
+    "controls": [
+      {
+        "id": "h1",
+        "kind": "heading",
+        "text": "Annual plan ₹999/year"
+      },
+      {
+        "id": "h2",
+        "kind": "checkbox",
+        "text": "Add a protection plan ₹399/year (optional)",
+        "checked": false,
+        "font_px": 14,
+        "contrast": 9.8
+      },
+      {
+        "id": "h3",
+        "kind": "link",
+        "text": "No thanks",
+        "font_px": 14,
+        "contrast": 9.8
+      },
+      {
+        "id": "h4",
+        "kind": "text",
+        "text": "Renews yearly at ₹999. Cancel anytime from your account.",
+        "font_px": 13,
+        "contrast": 7.2
+      },
+      {
+        "id": "h5",
+        "kind": "button",
+        "text": "Pay ₹999"
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "h1",
+        "label": "Annual plan",
+        "amount": "₹999",
+        "period": "yearly",
+        "optional": false
+      },
+      {
+        "control_id": "h2",
+        "label": "Protection plan",
+        "amount": "₹399",
+        "period": "yearly",
+        "optional": true
+      }
+    ],
+    "displayed_total": "₹999"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹999",
+      "without_extras": "₹999"
+    }
+  }
+}

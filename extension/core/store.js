@@ -1,0 +1,43 @@
+/* Keeps the last scan of each page in chrome.storage.local.
+ * storage: chrome.storage.local, or anything with the same get(key), get(null), set(object) and remove(keys). */
+(function (root) {
+  "use strict";
+
+  const PREFIX = "scan:";
+  const KEEP = 40;
+
+  function key(url) {
+    return PREFIX + String(url).split("#")[0];
+  }
+
+  function createStore(storage) {
+    async function get(url) {
+      const stored = await storage.get(key(url));
+      return stored[key(url)] || null;
+    }
+
+    async function prune() {
+      const all = await storage.get(null);
+      const keys = Object.keys(all).filter((name) => name.startsWith(PREFIX));
+      if (keys.length <= KEEP) {
+        return;
+      }
+      keys.sort((a, b) => all[a].saved_at - all[b].saved_at);
+      await storage.remove(keys.slice(0, keys.length - KEEP));
+    }
+
+    async function put(url, record) {
+      await storage.set({ [key(url)]: record });
+      await prune();
+    }
+
+    return { get, put };
+  }
+
+  const api = { createStore, PREFIX, KEEP };
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  root.DarkLensStore = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

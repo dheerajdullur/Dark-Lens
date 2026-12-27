@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tarang Books · Checkout</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">TARANG BOOKS</div>
+    <div class="spacer"></div>
+    <span class="note">Secure checkout</span>
+  </header>
+
+  <main class="page checkout">
+    <section class="card">
+      <h1>Delivery details</h1>
+      <p class="intro">Standard courier reaches most pin codes in 3 to 5 days.</p>
+
+      <div class="field">
+        <label for="name">Full name</label>
+        <input id="name" type="text" value="Rohit Sharma" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="email">Email for the receipt</label>
+        <input id="email" type="email" value="rohit.sharma@example.in" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="phone">Phone</label>
+        <input id="phone" type="tel" value="+91 91234 56789" autocomplete="off">
+      </div>
+    </section>
+
+    <aside class="card summary">
+      <h2>Order summary</h2>
+
+      <div class="row">
+        <span>Hardcover box set (3 books)</span>
+        <span class="amount">₹1,250</span>
+      </div>
+      <div class="row">
+        <span>Standard courier</span>
+        <span class="amount">₹50</span>
+      </div>
+      <label class="row choice">
+        <input id="giftwrap" type="checkbox">
+        <span>Gift wrapping, ₹50</span>
+      </label>
+      <div class="row total">
+        <span>Total due today</span>
+        <span class="amount" id="total">₹1,300</span>
+      </div>
+
+      <button type="button" class="pay" id="pay">Pay ₹1,300</button>
+      <p class="footnote">Demo checkout. No payment is taken.</p>
+    </aside>
+  </main>
+
+  <script src="checkout.js"></script>
+</body>
+</html>

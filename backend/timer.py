@@ -1,0 +1,80 @@
+"""The countdown verdict, from the plan's table.
+
+End of the sale = time_ms + timer_seconds. The current scan is compared with
+the previous scan of the same page:
+
+| What happened                                  | Verdict       |
+|------------------------------------------------|---------------|
+| First scan                                     | not_enough_yet|
+| Same end time after a reload                   | consistent    |
+| End time moved later (or earlier)              | suspicious    |
+| Past the first end time, same price still there| contradicted  |
+| Past the first end time, price went up         | consistent    |
+
+All arithmetic is in whole milliseconds; `TOLERANCE_SECONDS` absorbs whole-
+second timer text and reload delays.
+"""
+
+from __future__ import annotations
+
+from backend.schemas import AnalyzeRequest, TimerResult, Verdict
+
+TOLERANCE_SECONDS = 5
+
+
+def _same_price(a: str | None, b: str | None) -> bool:
+    return a is not None and b is not None and " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _duration(seconds: int) -> str:
+    minutes, seconds = divmod(seconds, 60)
+    if minutes == 0:
+        return f"{seconds} s"
+    if seconds == 0:
+        return f"{minutes} min"
+    return f"{minutes} min {seconds} s"
+
+
+def _end_ms(time_ms: int, timer_seconds: int | None) -> int:
+    return time_ms + max(timer_seconds or 0, 0) * 1000
+
+
+def timer_verdict(request: AnalyzeRequest) -> TimerResult:
+    previous = request.previous
+    if previous is None or not previous.time_ms:
+        return TimerResult(
+            verdict=Verdict.NOT_ENOUGH_YET,
+            reason="First scan on this page. Scan again after a reload to check the deadline.",
+        )
+    if request.time_ms is None or request.price is None:
+        return TimerResult(
+            verdict=Verdict.NOT_ENOUGH_YET,
+            reason="The page time or the price could not be read, so the deadline cannot be checked.",
+        )
+    if previous.price is None:
+        return TimerResult(
+            verdict=Verdict.NOT_ENOUGH_YET,
+            reason="The price could not be read on the last scan, so the deadline cannot be checked.",
+        )
+
+    previous_end = _end_ms(previous.time_ms, previous.timer_seconds)
+    if request.time_ms >= previous_end - TOLERANCE_SECONDS * 1000:
+        # The deadline seen on the last scan has passed.
+        if _same_price(request.price, previous.price):
+            return TimerResult(
+                verdict=Verdict.CONTRADICTED,
+                reason=f"The countdown ended but the price is still {request.price}.",
+            )
+        return TimerResult(
+            verdict=Verdict.CONSISTENT,
+            reason=f"The countdown ended and the price changed from {previous.price} to {request.price}.",
+        )
+
+    moved_ms = _end_ms(request.time_ms, request.timer_seconds) - previous_end
+    if abs(moved_ms) <= TOLERANCE_SECONDS * 1000:
+        return TimerResult(verdict=Verdict.CONSISTENT)
+    direction = "later" if moved_ms > 0 else "earlier"
+    return TimerResult(
+        verdict=Verdict.SUSPICIOUS,
+        reason=f"The end of the sale moved {_duration(abs(moved_ms) // 1000)} {direction} since the last scan.",
+    )

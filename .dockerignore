@@ -1,0 +1,12 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+demo
+extension
+eval
+tests
+*.md
+.env
+.env.*

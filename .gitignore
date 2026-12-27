@@ -1,0 +1,19 @@
+# Secrets and local settings (the key is set in the shell, never written here)
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / end-to-end screenshots
+tests/e2e/shots/
+chrome/
+
+# OS and editors
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,66 @@
+/* DarkLens Side Panel — High-Contrast Design Tokens
+ * Modern, presentation-grade neutral slate + cobalt palette.
+ * Every text/surface pair verified for WCAG AA/AAA readability.
+ */
+
+:root {
+  /* Core neutrals */
+  --dl-ink: #0f172a;          /* Primary chrome & headings (17.9:1 on white) */
+  --dl-ink-soft: #1e293b;     /* Deep slate accent */
+  --dl-bg: #f6f8fb;           /* Crisp cool canvas */
+  --dl-surface: #ffffff;      /* Pure white cards */
+  --dl-surface-muted: #f1f5f9;/* Subtle recessed area */
+  --dl-border: #e2e8f0;       /* Clean hairline border */
+  --dl-border-strong: #cbd5e1;/* Interactive control border */
+
+  /* Primary action (vivid royal cobalt) */
+  --dl-action: #1d4ed8;       /* 6.7:1 with white text */
+  --dl-action-hover: #1e40af;
+  --dl-action-soft: #eff6ff;
+  --dl-action-border: #bfdbfe;
+
+  /* Semantic — Verified / Savings / Consistent */
+  --dl-ok: #047857;           /* 5.5:1 on white */
+  --dl-ok-text: #065f46;
+  --dl-ok-soft: #ecfdf5;
+  --dl-ok-border: #a7f3d0;
+
+  /* Semantic — Observed / Suspected / Caution */
+  --dl-warn: #b45309;         /* 5.0:1 on white */
+  --dl-warn-text: #92400e;
+  --dl-warn-soft: #fffbeb;
+  --dl-warn-border: #fde68a;
+
+  /* Semantic — Error / High Impact / Contradicted */
+  --dl-danger: #b91c1c;       /* 6.5:1 on white */
+  --dl-danger-text: #991b1b;
+  --dl-danger-soft: #fef2f2;
+  --dl-danger-border: #fecaca;
+
+  /* Text hierarchy */
+  --dl-text: #1e293b;         /* 13.7:1 on white */
+  --dl-text-muted: #475569;   /* 7.5:1 on white */
+  --dl-text-subtle: #64748b;  /* 4.7:1 on white */
+  --dl-text-on-dark: #f8fafc;
+
+  /* Typography — crisp system stack with Devanagari & Telugu fallbacks */
+  --dl-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans",
+    "Noto Sans Devanagari", "Noto Sans Telugu", "Nirmala UI", sans-serif;
+  --dl-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Elevation */
+  --dl-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --dl-shadow-md: 0 12px 32px rgba(15, 23, 42, 0.14);
+
+  /* Spacing & radii */
+  --dl-space-1: 4px;
+  --dl-space-2: 8px;
+  --dl-space-3: 12px;
+  --dl-space-4: 16px;
+  --dl-radius-sm: 7px;
+  --dl-radius-md: 10px;
+  --dl-radius-pill: 999px;
+
+  /* Side panel sizing */
+  --dl-tap-min: 44px;
+}
