@@ -4,8 +4,8 @@ A Chrome side panel and a small Python backend that point out dark patterns on a
 
 How one check works:
 
-1. The extension reads the open page and paints over every form input, frame, and detected email, phone, UPI ID, OTP, or card number. Plain-text names or street addresses on a page may remain visible — review the picture before sending.
-2. On a checkout you see that picture and decide whether to send it. A sale page skips the picture preview and sends only the countdown, the price and the visible page text.
+1. The extension reads the open page (including web components and split prices) and paints over every form input, frame, and detected email, phone, UPI ID, OTP/PIN, card number, Aadhaar, PAN, GSTIN, and labelled address. Unlabelled plain-text names outside inputs may remain visible — review the picture before sending.
+2. On a checkout you see that picture and decide whether to send it. A sale page skips the picture preview and sends the countdown, the price and the visible page text (no picture).
 3. On a checkout, Gemini (`gemini-helium`) points at tricks and must quote the page. Quotes that are not on the page are thrown away.
 4. Python does the rupee and countdown maths. Gemini never calculates.
 
@@ -16,7 +16,7 @@ You need Python 3.12 or newer, Git, Chrome, and a Gemini API key from https://ai
 **1. Get the code** (PowerShell)
 
 ```powershell
-git clone -b feat/integrated https://github.com/dheerajdullur/Dark-Lens.git
+git clone https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
@@ -88,6 +88,8 @@ node --test                            # extension; needs Node 22 or newer
 | `extension/adapters/` | connects the page reader and backend to the panel |
 | `backend/` | FastAPI, Gemini, money and timer checks |
 | `demo/` | the five invented shop pages |
+| `docs/archive/` | archived historical plan, evidence register, and 66 text fixtures |
+| `plan.md` | concise current build status and test results |
 
 The backend address is `backendUrl` in `extension/core/config.js`. For Cloud Run later, change it there and in `host_permissions` in `manifest.json`, and set `ALLOWED_EXTENSION_ID` and `RATE_LIMIT_PER_MIN` on the service.
 
