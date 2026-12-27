@@ -63,15 +63,17 @@
 
   const paise = (text) => (text ? P.amountToPaise(text) : null);
 
-  /* The one-time charge on the bill that is not the main item: what the panel calls the fee. */
+  const FEE = /\b(fees?|charges?|delivery|shipping|handling|packing|packaging|convenience|tax(es)?|gst)\b/i;
+
+  /* One-time lines that call themselves a fee. Null without one, so a book is never shown as a fee. */
   function feeOf(request) {
     const counted = (id) => {
       const control = request.controls.find((own) => own.id === id);
       return Boolean(control) && control.checked !== false;
     };
     return request.lines
-      .filter((line) => !line.optional && line.period === "once" && counted(line.control_id))
-      .reduce((sum, line) => sum + (paise(line.amount) || 0), 0);
+      .filter((line) => !line.optional && line.period === "once" && FEE.test(line.label) && counted(line.control_id))
+      .reduce((sum, line) => sum + (paise(line.amount) || 0), 0) || null;
   }
 
   /* MoneySummary. When the backend could not check the total, every amount stays null and the reason

@@ -121,6 +121,15 @@ def _get_client(api_key: str) -> Any:
     return _client
 
 
+def load() -> None:
+    """Load Google's library at start. On the first check it took so long that the panel gave up."""
+    from google.genai import types  # noqa: F401
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        _get_client(api_key)
+
+
 async def _generate(api_key: str, model: str, contents: list[Any], config: Any) -> GeminiAnswer:
     """One call to Gemini. The caller sets the time limit."""
     response = await _get_client(api_key).aio.models.generate_content(model=model, contents=contents, config=config)

@@ -5,8 +5,8 @@ A Chrome side panel and a small Python backend that point out dark patterns on a
 How one check works:
 
 1. The extension reads the open page and paints over every field you typed in.
-2. You see that picture and decide whether to send it.
-3. Gemini (`gemini-helium`) points at tricks and must quote the page. Quotes that are not on the page are thrown away.
+2. On a checkout you see that picture and decide whether to send it. A sale page sends no picture, only the countdown, the price and the page text.
+3. On a checkout, Gemini (`gemini-helium`) points at tricks and must quote the page. Quotes that are not on the page are thrown away.
 4. Python does the rupee and countdown maths. Gemini never calculates.
 
 ## Run it on Windows

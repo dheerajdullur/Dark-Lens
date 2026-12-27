@@ -4,18 +4,27 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.analyze import analyze
-from backend.gemini_client import get_model
+from backend.gemini_client import get_model, load
 from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
-app = FastAPI(title="DarkLens backend", docs_url="/docs", redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    load()
+    yield
+
+
+app = FastAPI(title="DarkLens backend", docs_url="/docs", redoc_url=None, lifespan=lifespan)
 
 
 @app.middleware("http")

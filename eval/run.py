@@ -10,7 +10,7 @@ the route calls. With --url they are posted to a running backend (the laptop
 or Cloud Run), which also exercises CORS, the body limit and the JSON.
 
 A case is a JSON file: the exact /analyze request, whether the page is honest,
-and what the answer should contain (see README, "Adding a case"). The runner
+and what the answer should contain (copy an existing one to start). The runner
 prints, per finding type, what Gemini and the rules found; false alarms on
 honest pages; money and timer answers against the expected ones; latency.
 Every run with use_gemini true costs one real Gemini call.

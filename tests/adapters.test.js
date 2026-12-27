@@ -247,6 +247,19 @@ test("cloud scan: the answer is converted to the panel's fields, with honest bad
   assert.deepEqual(result.limitations, []);
 });
 
+test("only a line that calls itself a fee counts as one, never the item being bought", async () => {
+  const feeWith = async (label) => {
+    const page = checkoutPage();
+    page.lines.find((line) => line.period === "once").label = label;
+    const { bundle } = bundleFor(page, jsonFetch(planAnswer(true)));
+    await bundle.pageReader.readSnapshot({});
+    await bundle.privacyMasker.buildMaskedPreview({});
+    return (await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" })).money.remaining_fee_paise;
+  };
+  assert.equal(await feeWith("Delivery"), 4900);
+  assert.equal(await feeWith("Paperback novel"), null);
+});
+
 test("uncertain money and a failed Gemini become nulls and limitations", async () => {
   const page = checkoutPage();
   const answer = { ...planAnswer(true), findings: [], gemini: "failed", money: { status: "uncertain", today: null, without_extras: null, next_year: null, next_year_without_extras: null, reason: "Lines add up to ₹1,447, page shows ₹1,500" } };
