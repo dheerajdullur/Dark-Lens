@@ -117,6 +117,33 @@ def test_negative_displayed_total_is_uncertain() -> None:
     assert money.status is MoneyStatus.UNCERTAIN
 
 
+def test_intro_rate_avoids_13_month_double_count() -> None:
+    ott = Line(
+        control_id="s1",
+        label="OTT Pro",
+        amount="₹799",
+        period="monthly",
+        intro_amount="₹99",
+        intro_months=1,
+    )
+    money = check_money([ott], [], "₹99")
+    assert money.status is MoneyStatus.VERIFIED
+    assert _amounts(money) == ("₹99", "₹99", "₹8,888", "₹8,888")
+
+    spotify = Line(
+        control_id="s2",
+        label="Music Plan",
+        amount="₹139",
+        period="monthly",
+        intro_amount="₹99",
+        intro_months=3,
+        intro_is_total=True,
+    )
+    money2 = check_money([spotify], [], "₹99")
+    assert money2.status is MoneyStatus.VERIFIED
+    assert _amounts(money2) == ("₹99", "₹99", "₹1,350", "₹1,350")
+
+
 @pytest.mark.parametrize(
     ("paise", "text"),
     [(104800, "₹1,048"), (144700, "₹1,447"), (12500050, "₹1,25,000.50"), (0, "₹0"), (4905, "₹49.05")],

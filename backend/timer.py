@@ -42,12 +42,36 @@ def _end_ms(time_ms: int, timer_seconds: int | None) -> int:
     return time_ms + max(timer_seconds or 0, 0) * 1000
 
 
+def _currency_of(price: str | None) -> str | None:
+    if not price:
+        return None
+    s = price.strip().upper()
+    if s.startswith(("₹", "RS", "INR")):
+        return "INR"
+    if s.startswith(("USD", "US$")):
+        return "USD"
+    if s.startswith(("AUD", "A$")):
+        return "AUD"
+    if s.startswith(("EUR", "€")):
+        return "EUR"
+    if s.startswith(("GBP", "£")):
+        return "GBP"
+    if s.startswith("$"):
+        return "$"
+    return None
+
+
 def timer_verdict(request: AnalyzeRequest) -> TimerResult:
     previous = request.previous
     if previous is None or not previous.time_ms:
         return TimerResult(
             verdict=Verdict.NOT_ENOUGH_YET,
             reason="First scan on this page. Scan again after a reload to check the deadline.",
+        )
+    if request.tab_hidden or previous.tab_hidden:
+        return TimerResult(
+            verdict=Verdict.NOT_ENOUGH_YET,
+            reason="The tab was hidden during one of the scans, so the countdown could not be verified.",
         )
     if request.time_ms is None or request.price is None:
         return TimerResult(
@@ -59,9 +83,22 @@ def timer_verdict(request: AnalyzeRequest) -> TimerResult:
             verdict=Verdict.NOT_ENOUGH_YET,
             reason="The price could not be read on the last scan, so the deadline cannot be checked.",
         )
+    if request.time_ms < previous.time_ms:
+        return TimerResult(
+            verdict=Verdict.NOT_ENOUGH_YET,
+            reason="The clock went backwards between scans, so the deadline cannot be compared.",
+        )
+    prev_cur = (previous.currency or _currency_of(previous.price))
+    curr_cur = (request.currency or _currency_of(request.price))
+    if prev_cur and curr_cur and prev_cur.upper() != curr_cur.upper():
+        return TimerResult(
+            verdict=Verdict.NOT_ENOUGH_YET,
+            reason=f"The currency changed from {prev_cur} to {curr_cur}, so the prices cannot be compared.",
+        )
 
+    grace_seconds = EXPIRY_GRACE_SECONDS if request.grace_seconds is None else request.grace_seconds
     previous_end = _end_ms(previous.time_ms, previous.timer_seconds)
-    if request.time_ms >= previous_end + EXPIRY_GRACE_SECONDS * 1000:
+    if request.time_ms >= previous_end + grace_seconds * 1000:
         # The deadline seen on the last scan has passed beyond the grace buffer.
         if _same_price(request.price, previous.price):
             return TimerResult(

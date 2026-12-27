@@ -137,14 +137,34 @@ def _report(results: list[dict], repeat: int) -> None:
         )
 
     print(f"\nPer finding type (the {len(asked)} cases that ask Gemini, {runs_word})")
-    print(f"  {'type':<22}{'expected':>9}{'gemini found':>14}{'gemini extra':>14}{'rules found':>13}{'rules extra':>13}")
+    print(f"  {'type':<22}{'exp':>5}{'g_tp':>6}{'g_fp':>6}{'g_f1':>7}{'r_tp':>6}{'r_fp':>6}{'r_f1':>7}")
+    g_f1s: list[float] = []
+    r_f1s: list[float] = []
+
+    def _f1(tp: int, fp: int, fn: int) -> float | None:
+        denom = 2 * tp + fp + fn
+        return (2 * tp / denom) if denom > 0 else None
+
     for kind in FindingType:
-        expected = [key for r in asked for key in r["expected"] if key[0] == kind.value]
-        found = sum(1 for run in gemini_runs for key in expected if key in run["found"])
-        extra = sum(1 for run in gemini_runs for key in run["extra"] if key[0] == kind.value)
-        rules = [key for r in asked for key in r["rules"] if key[0] == kind.value]
-        rules_found = sum(1 for r in asked for key in r["expected"] if key[0] == kind.value and key in r["rules"])
-        print(f"  {kind.value:<22}{len(expected):>9}{found:>14}{extra:>14}{rules_found:>13}{len(rules) - rules_found:>13}")
+        expected_keys = [key for r in asked for key in r["expected"] if key[0] == kind.value]
+        g_tp = sum(1 for run in gemini_runs for key in expected_keys if key in run["found"])
+        g_fp = sum(1 for run in gemini_runs for key in run["extra"] if key[0] == kind.value)
+        g_fn = len(expected_keys) * max(repeat, 1) - g_tp
+        r_rules = [key for r in asked for key in r["rules"] if key[0] == kind.value]
+        r_tp = sum(1 for r in asked for key in r["expected"] if key[0] == kind.value and key in r["rules"])
+        r_fp = len(r_rules) - r_tp
+        r_fn = len(expected_keys) - r_tp
+        gf1 = _f1(g_tp, g_fp, g_fn)
+        rf1 = _f1(r_tp, r_fp, r_fn)
+        if gf1 is not None and len(expected_keys) > 0:
+            g_f1s.append(gf1)
+        if rf1 is not None and len(expected_keys) > 0:
+            r_f1s.append(rf1)
+        gf1_s = f"{gf1:.2f}" if gf1 is not None else "-"
+        rf1_s = f"{rf1:.2f}" if rf1 is not None else "-"
+        print(f"  {kind.value:<22}{len(expected_keys):>5}{g_tp:>6}{g_fp:>6}{gf1_s:>7}{r_tp:>6}{r_fp:>6}{rf1_s:>7}")
+    if g_f1s:
+        print(f"  {'macro F1':<22}{'':>5}{'':>6}{'':>6}{statistics.mean(g_f1s):>7.2f}{'':>6}{'':>6}{statistics.mean(r_f1s) if r_f1s else 0:>7.2f}")
 
     honest_runs = [run for r in asked if r["honest"] for run in r["runs"]]
     honest_cases = [r for r in results if r["honest"]]

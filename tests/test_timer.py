@@ -85,6 +85,16 @@ def test_unreadable_price_or_time_is_not_enough_yet() -> None:
     assert _verdict(time_ms=T0 + 60_000, timer_seconds=840, price="₹499", previous=unreadable_before)[0] == "not_enough_yet"
 
 
+def test_hidden_tab_backwards_clock_and_currency_change_abstain() -> None:
+    assert _verdict(time_ms=T0 + 60_000, timer_seconds=840, price="₹499", previous=FIRST_SCAN, tab_hidden=True)[0] == "not_enough_yet"
+    hidden_prev = PreviousScan(time_ms=T0, timer_seconds=900, price="₹499", tab_hidden=True)
+    assert _verdict(time_ms=T0 + 60_000, timer_seconds=840, price="₹499", previous=hidden_prev)[0] == "not_enough_yet"
+    assert _verdict(time_ms=T0 - 5_000, timer_seconds=905, price="₹499", previous=FIRST_SCAN)[0] == "not_enough_yet"
+    assert _verdict(time_ms=T0 + 60_000, timer_seconds=840, price="USD 499", previous=FIRST_SCAN)[0] == "not_enough_yet"
+    assert _verdict(time_ms=T0 + 900_000 + 20_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN, grace_seconds=60)[0] == "consistent"
+    assert _verdict(time_ms=T0 + 900_000 + 65_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN, grace_seconds=60)[0] == "contradicted"
+
+
 class _SalePage:
     """The two demo sales from the plan: A keeps its deadline, B restarts at 15:00 on every reload."""
 

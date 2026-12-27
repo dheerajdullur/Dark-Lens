@@ -1,0 +1,33 @@
+{
+  "name": "checkout_coupon_discount",
+  "honest": true,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": false,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "price": "₹999",
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Annual plan ₹999/year" },
+      { "id": "c2", "kind": "text", "text": "Processing fee ₹49" },
+      { "id": "c3", "kind": "text", "text": "Coupon SAVE51 -₹51" }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Annual plan", "amount": "₹999", "period": "yearly", "optional": false },
+      { "control_id": "c2", "label": "Processing fee", "amount": "₹49", "period": "once", "optional": false },
+      { "control_id": "c3", "label": "Coupon SAVE51", "amount": "-₹51", "period": "once", "optional": false }
+    ],
+    "displayed_total": "₹997"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹997",
+      "without_extras": "₹997",
+      "next_year": "₹999",
+      "next_year_without_extras": "₹999"
+    }
+  }
+}

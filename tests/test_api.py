@@ -314,3 +314,28 @@ def test_fair_rules_baseline_catches_demo_guilt_phrase() -> None:
     })
     found = [(f.type.value, f.control_id) for f in find_by_rules(req)]
     assert ("confirm_shaming", "d1") in found
+
+
+def test_gemini_config_sets_store_false_when_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _use_gemini(monkeypatch, answer=GeminiAnswer(findings=[]))
+    client.post("/analyze", json=CHECKOUT)
+    cfg = fake.calls[0]["config"]
+    assert getattr(cfg, "store", None) is False
+
+
+def test_cors_locks_to_allowed_extension_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend import app as app_mod
+
+    monkeypatch.setenv("ALLOWED_EXTENSION_ID", "b" * 32)
+    assert app_mod._cors_origin_regex() == rf"^chrome-extension://{'b' * 32}$"
+
+
+def test_rate_limiter_returns_429_when_exceeded(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend import app as app_mod
+
+    app_mod._hits.clear()
+    monkeypatch.setattr(app_mod, "_RATE_LIMIT_PER_MIN", 2)
+    assert client.post("/analyze", json=SALE).status_code == 200
+    assert client.post("/analyze", json=SALE).status_code == 200
+    assert client.post("/analyze", json=SALE).status_code == 429
+    app_mod._hits.clear()

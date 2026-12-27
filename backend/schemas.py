@@ -68,6 +68,8 @@ class PreviousScan(BaseModel):
     time_ms: int | None = None
     timer_seconds: int | None = None
     price: str | None = None
+    tab_hidden: bool = False
+    currency: str | None = Field(default=None, max_length=10)
 
 
 class Control(BaseModel):
@@ -91,6 +93,9 @@ class Line(BaseModel):
     amount: str = Field(min_length=1, max_length=40)
     period: Period
     optional: bool = False
+    intro_amount: str | None = Field(default=None, max_length=40)
+    intro_months: int | None = Field(default=None, ge=1, le=11)
+    intro_is_total: bool = False  # True when intro_amount covers all intro_months upfront (e.g. ₹99 for 3 months)
 
 
 class AnalyzeRequest(BaseModel):
@@ -99,6 +104,9 @@ class AnalyzeRequest(BaseModel):
     page_type: PageType
     use_gemini: bool = False
     time_ms: int | None = None
+    tab_hidden: bool = False
+    currency: str | None = Field(default=None, max_length=10)
+    grace_seconds: int | None = Field(default=None, ge=0, le=900)
     previous: PreviousScan | None = None
     timer_seconds: int | None = Field(default=None, ge=0, le=366 * 86400)
     price: str | None = Field(default=None, max_length=40)

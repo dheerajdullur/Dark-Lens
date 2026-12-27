@@ -72,7 +72,7 @@ def check_money(
     displayed_total: str | None,
 ) -> MoneyResult:
     by_id = {control.id: control for control in controls}
-    counted: list[tuple[Line, int]] = []
+    counted: list[tuple[Line, int, int]] = []  # (line, due_today_paise, first_year_paise)
     for line in lines:
         if _is_unticked(line, by_id):
             continue
@@ -82,7 +82,22 @@ def check_money(
                 status=MoneyStatus.UNCERTAIN,
                 reason=f'Could not read the amount "{line.amount}" on the line "{line.label}".',
             )
-        counted.append((line, paise))
+        # Handle introductory monthly rates without the 13-month double-count bug
+        # (e.g., ₹99 Month 1 + 11 × ₹799 = ₹8,888, NOT ₹99 + 12 × ₹799).
+        if line.period is Period.MONTHLY and line.intro_amount is not None and line.intro_months is not None:
+            intro_paise = parse_amount(line.intro_amount)
+            if intro_paise is None or intro_paise < 0:
+                return MoneyResult(
+                    status=MoneyStatus.UNCERTAIN,
+                    reason=f'Could not read the intro amount "{line.intro_amount}" on the line "{line.label}".',
+                )
+            due_today = intro_paise
+            intro_total = intro_paise if line.intro_is_total else intro_paise * line.intro_months
+            first_year = intro_total + paise * (12 - line.intro_months)
+        else:
+            due_today = paise
+            first_year = paise * _PERIODS_PER_YEAR[line.period]
+        counted.append((line, due_today, first_year))
 
     if not counted:
         return MoneyResult(status=MoneyStatus.UNCERTAIN, reason="No price lines were found on the page.")
@@ -93,12 +108,10 @@ def check_money(
             reason="The total shown by the page could not be read.",
         )
 
-    today = sum(paise for _, paise in counted)
-    extras = sum(paise for line, paise in counted if line.optional)
-    next_year = sum(paise * _PERIODS_PER_YEAR[line.period] for line, paise in counted)
-    next_year_extras = sum(
-        paise * _PERIODS_PER_YEAR[line.period] for line, paise in counted if line.optional
-    )
+    today = sum(due for _, due, _ in counted)
+    extras = sum(due for line, due, _ in counted if line.optional)
+    next_year = sum(yr for _, _, yr in counted)
+    next_year_extras = sum(yr for line, _, yr in counted if line.optional)
     if today != total:
         return MoneyResult(
             status=MoneyStatus.UNCERTAIN,

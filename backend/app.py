@@ -53,6 +53,11 @@ async def body_limit_and_rate_limit(request: Request, call_next):
     if _RATE_LIMIT_PER_MIN > 0 and request.url.path == "/analyze":
         client_ip = request.client.host if request.client else "unknown"
         now = time.monotonic()
+        # Periodically prune stale empty IP buckets so memory stays bounded on long-lived instances.
+        if len(_hits) > 256:
+            stale_ips = [ip for ip, b in _hits.items() if not b or now - b[-1] > _WINDOW_SECONDS]
+            for ip in stale_ips:
+                _hits.pop(ip, None)
         bucket = _hits[client_ip]
         while bucket and now - bucket[0] > _WINDOW_SECONDS:
             bucket.popleft()
