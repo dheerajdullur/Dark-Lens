@@ -23,7 +23,10 @@ A Chrome Manifest V3 side panel (`ui/`, `services/`, `extension/`) paired with a
 - **Free-form names/unlabelled addresses:** Heuristic masking covers labelled Indian addresses, PINs, Aadhaar, PAN, and GSTIN; an unlabelled plain-text person name outside an `<input>` may still remain visible — review the masked preview before sending.
 - **Closed Shadow DOM & cross-origin iframes:** Inaccessible by design under `activeTab` (always masked as opaque frames in screenshots).
 - **Live Hindi / Telugu findings:** Button/label drafts exist in mock/preview mode (`state.isMock === true`); live mode displays English until finding sentences are translated and reviewed by fluent speakers.
-- **Real shopping sites & Cloud Run:** Tested on 5 controlled demo pages and pytest/offline eval fixtures; live testing on real Indian checkouts, `node --test` (requires Node 22+), and Cloud Run deployment remain next steps.
+- **Tested on 27 December 2026:** `pytest` (69) and `node --test` (34, including the demo in Chrome with a stand-in backend) pass. With real Gemini, the last three demo runs gave two passes and one stop: a Gemini call took over 7 s, so the panel showed the totals without the wording check. Send it again when that happens.
+- **Orders written inside the screenshot:** in 10 real calls, none changed the findings (9 answers, 1 timeout).
+- **Real shopping sites:** the page reader ran without errors on 7 public Indian shop pages (listings and home pages). Five others refused the test browser. No real checkout has been tested.
+- **Cloud Run:** not deployed.
 - **In-memory rate limiter:** Per-instance only (adequate for a single-instance sprint demo; use Cloud Armor / Redis for multi-instance production).
 - **Out of scope:** Auto-clicking/purchasing, warehouse stock verification, fake-review scoring, legal verdicts, accounts, and crowdsourced price ledgers.
 

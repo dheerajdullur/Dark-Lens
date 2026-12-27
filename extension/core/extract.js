@@ -92,16 +92,16 @@
 
     // 2. Price rows: every amount before the total, inside the box that holds the total.
     // Walk up up to 3 ancestors if the total sits inside a wrapper div/tfoot with no sibling prices.
-    let summaryRoot = total ? total.el.parentElement : null;
+    let summaryRoot = total ? parentOf(total.el) : null;
     if (total && summaryRoot) {
       for (let depth = 0; depth < 3 && summaryRoot && summaryRoot !== document.body; depth++) {
         const hasSiblingPrice = occurrences.some(
-          (occ) => !occ.struck && !isAfter(occ.el, total.el) && summaryRoot.contains(occ.el) && !total.el.contains(occ.el)
+          (occ) => !occ.struck && !isAfter(occ.el, total.el) && holds(summaryRoot, occ.el) && !holds(total.el, occ.el)
         );
         if (hasSiblingPrice) {
           break;
         }
-        summaryRoot = summaryRoot.parentElement;
+        summaryRoot = parentOf(summaryRoot);
       }
     }
     let totalEntry = null;
@@ -115,10 +115,10 @@
       });
       const rows = new Map();
       for (const occ of occurrences) {
-        if (occ.struck || isAfter(occ.el, total.el) || !summaryRoot.contains(occ.el) || occ.el === summaryRoot) {
+        if (occ.struck || isAfter(occ.el, total.el) || holds(total.el, occ.el) || !holds(summaryRoot, occ.el) || occ.el === summaryRoot) {
           continue;
         }
-        if (occ.el.closest("a, button") || isInsideAny(occ.el, tickables.map((t) => t.labelEl || t.el))) {
+        if (isInLink(occ.el) || isInsideAny(occ.el, tickables.map((t) => t.labelEl || t.el))) {
           continue;
         }
         const row = rowOf(occ.el, summaryRoot);
@@ -131,6 +131,9 @@
         const text = P.cleanText(textOf(rowEl));
         const rowAmounts = P.findAmounts(text);
         const first = rowAmounts[0];
+        if (!first) {
+          continue;
+        }
         const last = rowAmounts[rowAmounts.length - 1];
         const style = mainStyle(rowEl, Math.min);
         const entry = addEntry(rowEl, {
@@ -141,7 +144,7 @@
         });
         lines.push({
           entry,
-          label: P.labelBefore(text, first.index) || P.cleanText(text.slice(last.index + last.raw.length)),
+          label: P.maskSensitiveText(P.labelBefore(text, first.index) || P.cleanText(text.slice(last.index + last.raw.length))),
           amount: members[members.length - 1].amount,
           period: P.periodOf(text),
           optional: false
@@ -153,14 +156,14 @@
     for (const tickable of tickables) {
       const labelEl = tickable.labelEl || tickable.el;
       const text = P.cleanText(textOf(labelEl));
-      const amounts = occurrences.filter((occ) => !occ.struck && labelEl.contains(occ.el));
-      if (!amounts.length || !total || isAfter(labelEl, total.el) || !summaryRoot.contains(labelEl)) {
+      const amounts = occurrences.filter((occ) => !occ.struck && holds(labelEl, occ.el));
+      const shown = P.findAmounts(text);
+      if (!amounts.length || !shown.length || !total || isAfter(labelEl, total.el) || !holds(summaryRoot, labelEl)) {
         continue;
       }
-      const shown = P.findAmounts(text);
       lines.push({
         entry: tickable.entry,
-        label: P.labelBefore(text, shown[0].index) || text,
+        label: P.maskSensitiveText(P.labelBefore(text, shown[0].index) || text),
         amount: shown[shown.length - 1].amount,
         period: P.periodOf(text),
         optional: true
@@ -266,15 +269,43 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  /* Walks document.body and any open Shadow DOM roots (closed roots are skipped safely). */
-  function collectElements(rootNode, out) {
-    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (isVisible(node)) {
-        out.push(node);
-        if (node.shadowRoot && node.shadowRoot.mode === "open") {
-          collectElements(node.shadowRoot, out);
+  /* Web components: the panel's isolated world may open closed shadow roots too. */
+  function shadowOf(el) {
+    const dom = root.chrome && root.chrome.dom;
+    return dom && dom.openOrClosedShadowRoot && el instanceof HTMLElement ? dom.openOrClosedShadowRoot(el) : el.shadowRoot || null;
+  }
+
+  /* The parent on screen: out of a shadow root it is the component that holds it. */
+  function parentOf(node) {
+    return node.parentElement || (node.parentNode && node.parentNode.host) || null;
+  }
+
+  function holds(container, node) {
+    for (let probe = node; probe; probe = parentOf(probe)) {
+      if (probe === container) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isInLink(el) {
+    for (let node = el; node; node = parentOf(node)) {
+      if (node.matches("a, button")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /* Calls visit(node) for every element and text node below start, shadow roots included. */
+  function walk(start, visit) {
+    const shadow = start.nodeType === Node.ELEMENT_NODE ? shadowOf(start) : null;
+    for (const parent of shadow ? [shadow, start] : [start]) {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.ELEMENT_NODE || child.nodeType === Node.TEXT_NODE) {
+          visit(child);
+          walk(child, visit);
         }
       }
     }
@@ -282,33 +313,55 @@
 
   function visibleElements() {
     const out = [];
-    collectElements(document.body, out);
+    walk(document.body, (node) => {
+      if (node.nodeType === Node.ELEMENT_NODE && isVisible(node)) {
+        out.push(node);
+      }
+    });
     return out;
   }
 
-  function collectTextNodes(rootNode, out) {
-    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (node.nodeType === Node.TEXT_NODE) {
-        const el = node.parentElement;
-        if (/\S/.test(node.data) && isVisible(el)) {
+  function visibleTextNodes(start) {
+    const out = [];
+    walk(start || document.body, (node) => {
+      if (node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)) {
+        const el = parentOf(node);
+        if (isVisible(el)) {
           out.push({ node, el });
         }
-      } else if (node.shadowRoot && node.shadowRoot.mode === "open" && isVisible(node)) {
-        collectTextNodes(node.shadowRoot, out);
       }
-    }
-  }
-
-  function visibleTextNodes() {
-    const out = [];
-    collectTextNodes(document.body, out);
+    });
     return out;
   }
 
+  function findAll(selector) {
+    const out = [];
+    walk(document.body, (node) => {
+      if (node.nodeType === Node.ELEMENT_NODE && node.matches(selector)) {
+        out.push(node);
+      }
+    });
+    return out;
+  }
+
+  /* Whether a comes after b. Nodes in different shadow roots are compared where their components meet. */
   function isAfter(a, b) {
-    return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING);
+    const up = (node) => {
+      const path = [node];
+      while (node.getRootNode().host) {
+        node = node.getRootNode().host;
+        path.push(node);
+      }
+      return path;
+    };
+    const others = up(b);
+    for (const own of up(a)) {
+      const other = others.find((node) => node.getRootNode() === own.getRootNode());
+      if (other) {
+        return own === other ? own !== a : Boolean(own.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_PRECEDING);
+      }
+    }
+    return false;
   }
 
   function inDocumentOrder(a, b) {
@@ -316,11 +369,11 @@
   }
 
   function isInsideAny(el, containers) {
-    return containers.some((container) => container && container.contains(el));
+    return containers.some((container) => container && holds(container, el));
   }
 
   function isCarried(el) {
-    for (let node = el; node && node !== document.body; node = node.parentElement) {
+    for (let node = el; node && node !== document.body; node = parentOf(node)) {
       if (carried.has(node)) {
         return true;
       }
@@ -328,10 +381,14 @@
     return false;
   }
 
-  /* The element's text as a reader sees it: a line break counts as a space. */
+  /* The element's text as a reader sees it: a line break counts as a space, a component shows its shadow root. */
   function textOf(el) {
     let text = "";
-    for (const child of el.childNodes) {
+    if (/^(?:SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName)) {
+      return text;
+    }
+    const slotted = el.tagName === "SLOT" ? el.assignedNodes() : [];
+    for (const child of slotted.length ? slotted : (shadowOf(el) || el).childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
         text += child.data;
       } else if (child.nodeType === Node.ELEMENT_NODE) {
@@ -375,7 +432,7 @@
   /* Walks up to the first opaque background; partly transparent layers are blended into it. */
   function effectiveBackground(el) {
     const layers = [];
-    for (let node = el; node; node = node.parentElement) {
+    for (let node = el; node; node = parentOf(node)) {
       const colour = P.parseColour(getComputedStyle(node).backgroundColor);
       if (colour && colour.a > 0) {
         layers.push(colour);
@@ -411,23 +468,15 @@
 
   function textParts(el) {
     const parts = [];
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (!/\S/.test(node.data) || !isVisible(node.parentElement)) {
-        continue;
-      }
-      const style = getComputedStyle(node.parentElement);
-      parts.push({
-        font: parseFloat(style.fontSize),
-        contrast: P.contrastRatio(style.color, effectiveBackground(node.parentElement))
-      });
+    for (const { el: holder } of visibleTextNodes(el)) {
+      const style = getComputedStyle(holder);
+      parts.push({ font: parseFloat(style.fontSize), contrast: P.contrastRatio(style.color, effectiveBackground(holder)) });
     }
     return parts;
   }
 
   function isStruck(el) {
-    for (let node = el; node && node !== document.body; node = node.parentElement) {
+    for (let node = el; node && node !== document.body; node = parentOf(node)) {
       if (getComputedStyle(node).textDecorationLine.indexOf("line-through") !== -1) {
         return true;
       }
@@ -440,14 +489,14 @@
     let best = null;
     for (const el of elements) {
       const text = P.cleanText(textOf(el));
-      if (text.length > 80 || !TOTAL_LABEL_RE.test(text) || SUBTOTAL_RE.test(text) || el.closest("a, button") || isStruck(el)) {
+      if (text.length > 80 || !TOTAL_LABEL_RE.test(text) || SUBTOTAL_RE.test(text) || isInLink(el) || isStruck(el)) {
         continue;
       }
       const amounts = P.findAmounts(text);
       if (!amounts.length) {
         continue;
       }
-      const others = occurrences.filter((occ) => el.parentElement.contains(occ.el) && !el.contains(occ.el)).length;
+      const others = occurrences.filter((occ) => holds(parentOf(el), occ.el) && !holds(el, occ.el)).length;
       if (!best || others > best.others) {
         best = { el, amount: amounts[amounts.length - 1].amount, others };
       }
@@ -455,43 +504,43 @@
     return best;
   }
 
-  const BARE_CURRENCY_RE = /^\s*(?:₹|rs\.?|inr)\s*$/i;
+  const ENDS_IN_CURRENCY_RE = /(?:₹|\b(?:rs\.?|inr))\s*$/i;
   const BARE_NUMBER_RE = /^\s*[\d,]+(?:\.\d{1,2})?\s*$/;
   const BARE_PAISE_RE = /^\s*\.\d{1,2}\s*$/;
 
+  // "Coupon <b>−</b><b>₹51</b>": a minus sign that ends the text right before an amount. "Plan - ₹999" is a dash.
+  const TRAILING_MINUS_RE = /(?:^|\s)[-−–]$/;
+
+  /* Every amount on the page. Shops cut one price into pieces (₹ | 1,447 | .50): those are joined, and
+   * the amount then belongs to the smallest element that holds all of them. */
   function amountOccurrences(textNodes) {
     const out = [];
-    for (let i = 0; i < textNodes.length; i++) {
-      const { node, el } = textNodes[i];
-      const matches = P.findAmounts(node.data);
-      if (matches.length) {
-        for (const found of matches) {
-          let amount = found.amount;
-          let raw = found.raw;
-          let paise = found.paise;
-          // Merge split fractional span: <span>₹1,447</span><span>.50</span>
-          if (!raw.includes(".") && i + 1 < textNodes.length && BARE_PAISE_RE.test(textNodes[i + 1].node.data)) {
-            const nextParent = textNodes[i + 1].el;
-            if (el.parentElement === nextParent.parentElement) {
-              const frac = textNodes[i + 1].node.data.trim();
-              raw = raw + frac;
-              amount = P.normaliseAmount(raw.replace(/^(?:₹|rs\.?|inr)\s*/i, ""));
-              paise = P.amountToPaise(amount) ?? paise;
-            }
-          }
-          out.push({ el, raw, amount, paise, index: found.index, struck: isStruck(el) });
-        }
-      } else if (BARE_CURRENCY_RE.test(node.data) && i + 1 < textNodes.length && BARE_NUMBER_RE.test(textNodes[i + 1].node.data)) {
-        // Merge split symbol + digits: <span>₹</span><span>1,447</span>
-        const next = textNodes[i + 1];
-        if (el.parentElement === next.el.parentElement) {
-          const combined = node.data.trim() + next.node.data.trim();
-          const joined = P.findAmounts(combined);
-          if (joined.length) {
-            out.push({ el: next.el, raw: combined, amount: joined[0].amount, paise: joined[0].paise, index: 0, struck: isStruck(next.el) });
-          }
-        }
+    const near = (a, b) => a && b && [a.el, parentOf(a.el)].some((el) => el && holds(el, b.el) && (el === b.el || el === parentOf(b.el)));
+    const around = (el, other) => {
+      while (!holds(el, other)) {
+        el = parentOf(el);
       }
+      return el;
+    };
+    for (let i = 0; i < textNodes.length; i++) {
+      const before = textNodes[i - 1];
+      let { node, el } = textNodes[i];
+      const textEl = el;
+      let text = node.data;
+      if (ENDS_IN_CURRENCY_RE.test(text) && near(textNodes[i], textNodes[i + 1]) && BARE_NUMBER_RE.test(textNodes[i + 1].node.data)) {
+        i++;
+        text = text.trimEnd() + textNodes[i].node.data.trim();
+        el = around(el, textNodes[i].el);
+      }
+      if (/\d\s*$/.test(text) && !/\.\d{1,2}\s*$/.test(text) && P.findAmounts(text).length && near(textNodes[i], textNodes[i + 1]) && BARE_PAISE_RE.test(textNodes[i + 1].node.data)) {
+        i++;
+        text = text.trimEnd() + textNodes[i].node.data.trim();
+        el = around(el, textNodes[i].el);
+      }
+      P.findAmounts(text).forEach((found, k) => {
+        const cut = k === 0 && found.paise > 0 && !text.slice(0, found.index).trim() && near(before, { el: textEl }) && TRAILING_MINUS_RE.test(before.node.data);
+        out.push({ el, textEl, raw: found.raw, amount: (cut ? "-" : "") + found.amount, paise: cut ? -found.paise : found.paise, index: found.index, struck: isStruck(textEl) });
+      });
     }
     return out;
   }
@@ -499,8 +548,8 @@
   /* The biggest box around an amount that is still one row of the summary. */
   function rowOf(el, summaryRoot) {
     let row = el;
-    for (let node = el.parentElement; node && node !== summaryRoot && summaryRoot.contains(node); node = node.parentElement) {
-      if (P.cleanText(node.textContent).length > MAX_ROW_TEXT) {
+    for (let node = parentOf(el); node && node !== summaryRoot && holds(summaryRoot, node); node = parentOf(node)) {
+      if (P.cleanText(textOf(node)).length > MAX_ROW_TEXT) {
         break;
       }
       row = node;
@@ -510,7 +559,7 @@
 
   function collectTickables() {
     const out = [];
-    const nodes = document.body.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]');
+    const nodes = findAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]');
     for (const el of nodes) {
       const labelEl = labelFor(el);
       if (!isVisible(el) && !(labelEl && isVisible(labelEl))) {
@@ -545,11 +594,11 @@
     }
     const labelledBy = el.getAttribute("aria-labelledby");
     if (labelledBy) {
-      return document.getElementById(labelledBy.split(" ")[0]);
+      return el.getRootNode().getElementById(labelledBy.split(" ")[0]);
     }
-    let node = el.parentElement;
-    while (node && node !== document.body && P.cleanText(node.textContent).length > MAX_TEXT) {
-      node = node.parentElement;
+    let node = parentOf(el);
+    while (node && node !== document.body && P.cleanText(textOf(node)).length > MAX_TEXT) {
+      node = parentOf(node);
     }
     return node && node !== document.body ? node : null;
   }
@@ -579,10 +628,10 @@
   function pickPrice(occurrences) {
     let best = null;
     for (const occ of occurrences) {
-      if (occ.struck) {
+      if (occ.struck || occ.paise < 0) {
         continue;
       }
-      const font = parseFloat(getComputedStyle(occ.el).fontSize);
+      const font = parseFloat(getComputedStyle(occ.textEl).fontSize);
       if (!best || font > best.font) {
         best = { amount: occ.amount, font };
       }
@@ -595,8 +644,8 @@
       if (!DEMO_TIME_RE.test(node.data)) {
         continue;
       }
-      for (let probe = el, level = 0; probe && level < 3; probe = probe.parentElement, level++) {
-        const ms = P.demoTimeMs(probe.textContent, now);
+      for (let probe = el, level = 0; probe && level < 3; probe = parentOf(probe), level++) {
+        const ms = P.demoTimeMs(textOf(probe), now);
         if (ms !== null) {
           return ms;
         }
@@ -615,7 +664,7 @@
    * A label names the region (its field label, or the kind of detail) and never holds the detail itself. */
   function privateRegions() {
     const regions = [];
-    for (const el of document.body.querySelectorAll(FIELD_SELECTOR)) {
+    for (const el of findAll(FIELD_SELECTOR)) {
       if (!isVisible(el)) {
         continue;
       }
@@ -627,12 +676,9 @@
         regions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
       }
     }
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const el = node.parentElement;
+    for (const { node } of visibleTextNodes()) {
       const pattern = P.sensitiveKind(node.data);
-      if (!pattern || !isVisible(el)) {
+      if (!pattern) {
         continue;
       }
       const range = document.createRange();

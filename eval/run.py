@@ -147,7 +147,8 @@ def _report(results: list[dict], repeat: int) -> None:
 
     for kind in FindingType:
         expected_keys = [key for r in asked for key in r["expected"] if key[0] == kind.value]
-        g_tp = sum(1 for run in gemini_runs for key in expected_keys if key in run["found"])
+        # Control ids repeat between cases, so a run is only counted against its own case.
+        g_tp = sum(1 for run in gemini_runs for key in run["found"] if key[0] == kind.value)
         g_fp = sum(1 for run in gemini_runs for key in run["extra"] if key[0] == kind.value)
         g_fn = len(expected_keys) * max(repeat, 1) - g_tp
         r_rules = [key for r in asked for key in r["rules"] if key[0] == kind.value]

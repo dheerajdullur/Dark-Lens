@@ -49,7 +49,10 @@ def test_few_seconds_of_drift_still_count_as_the_same_deadline() -> None:
     assert _verdict(time_ms=T0 + 360_000, timer_seconds=540 + TOLERANCE_SECONDS + 1, **within)[0] == "suspicious"
     # Inside the pre-expiry / post-expiry grace buffer: too early to contradict.
     assert _verdict(time_ms=T0 + 900_000 - TOLERANCE_SECONDS * 1000, timer_seconds=5, **within)[0] == "consistent"
-    assert _verdict(time_ms=T0 + 900_000 + (EXPIRY_GRACE_SECONDS - 1) * 1000, timer_seconds=0, **within)[0] == "consistent"
+    assert _verdict(time_ms=T0 + 900_000 + (EXPIRY_GRACE_SECONDS - 1) * 1000, timer_seconds=0, **within)[0] == "not_enough_yet"
+    # A clock that starts again right at zero has moved its deadline.
+    assert _verdict(time_ms=T0 + 900_000 + 3_000, timer_seconds=897, **within)[0] == "suspicious"
+    assert _verdict(time_ms=T0 + 900_000 - 3_000, timer_seconds=900, **within)[0] == "suspicious"
     assert _verdict(time_ms=T0 + 900_000 + EXPIRY_GRACE_SECONDS * 1000, timer_seconds=0, **within)[0] == "contradicted"
     assert _verdict(time_ms=T0 + 900_000 - (TOLERANCE_SECONDS + 1) * 1000, timer_seconds=6, **within)[0] == "consistent"
 
@@ -91,7 +94,7 @@ def test_hidden_tab_backwards_clock_and_currency_change_abstain() -> None:
     assert _verdict(time_ms=T0 + 60_000, timer_seconds=840, price="₹499", previous=hidden_prev)[0] == "not_enough_yet"
     assert _verdict(time_ms=T0 - 5_000, timer_seconds=905, price="₹499", previous=FIRST_SCAN)[0] == "not_enough_yet"
     assert _verdict(time_ms=T0 + 60_000, timer_seconds=840, price="USD 499", previous=FIRST_SCAN)[0] == "not_enough_yet"
-    assert _verdict(time_ms=T0 + 900_000 + 20_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN, grace_seconds=60)[0] == "consistent"
+    assert _verdict(time_ms=T0 + 900_000 + 20_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN, grace_seconds=60)[0] == "not_enough_yet"
     assert _verdict(time_ms=T0 + 900_000 + 65_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN, grace_seconds=60)[0] == "contradicted"
 
 

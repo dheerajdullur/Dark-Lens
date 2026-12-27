@@ -6,10 +6,21 @@
   const PREFIX = "scan:";
   const KEEP = 40;
 
+  /* The query tells products apart (?id=1 and ?id=2), but it can hold personal details, so only a
+   * short hash of it is kept. Advertising tags do not make another page. */
+  function queryMark(params) {
+    const kept = [...params].filter(([name]) => !/^(?:utm_\w+|gclid|fbclid|ref)$/i.test(name)).sort();
+    let hash = 5381;
+    for (const char of JSON.stringify(kept)) {
+      hash = ((hash * 33) ^ char.codePointAt(0)) >>> 0;
+    }
+    return kept.length ? "?" + hash.toString(36) : "";
+  }
+
   function key(url) {
     try {
       const parsed = new URL(String(url));
-      return PREFIX + parsed.origin + parsed.pathname;
+      return PREFIX + parsed.origin + parsed.pathname + queryMark(parsed.searchParams);
     } catch (_) {
       return PREFIX + String(url).split(/[?#]/)[0];
     }

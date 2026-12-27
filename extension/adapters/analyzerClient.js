@@ -73,7 +73,7 @@
     };
     return request.lines
       .filter((line) => !line.optional && line.period === "once" && FEE.test(line.label) && counted(line.control_id))
-      .reduce((sum, line) => sum + (paise(line.amount) || 0), 0) || null;
+      .reduce((sum, line) => sum + Math.max(paise(line.amount) || 0, 0), 0) || null;
   }
 
   /* MoneySummary. When the backend could not check the total, every amount stays null and the reason

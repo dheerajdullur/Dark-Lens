@@ -113,7 +113,7 @@ test("contrast of faint and normal text", () => {
 
 test("request: sale sends the timer and price, checkout sends the lines and total, never input values", () => {
   const sale = payload.build(salePage, { previous: null, useGemini: false, screenshot: null });
-  assert.deepEqual(Object.keys(sale).sort(), ["controls", "displayed_total", "lines", "page_type", "previous", "price", "screenshot", "time_ms", "timer_seconds", "use_gemini"].sort());
+  assert.deepEqual(Object.keys(sale).sort(), ["controls", "displayed_total", "lines", "page_type", "previous", "price", "screenshot", "tab_hidden", "time_ms", "timer_seconds", "use_gemini"].sort());
   assert.equal(sale.page_type, "sale");
   assert.equal(sale.timer_seconds, 900);
   assert.equal(sale.price, "₹499");
@@ -135,8 +135,8 @@ test("previous scan: first scan, same run, skipped forward, and a demo reset", (
   const savedAt = 1000000;
   const record = payload.recordOf({ page_type: "sale", time_ms: 5000, timer_seconds: 900, price: "₹499", displayed_total: null }, {}, savedAt);
   assert.equal(payload.previousScan(null, { timeMs: 9000, realNow: 1004000 }), null);
-  assert.deepEqual(payload.previousScan(record, { timeMs: 9000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, price: "₹499" });
-  assert.deepEqual(payload.previousScan(record, { timeMs: 365000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, price: "₹499" }, "skip buttons move the page clock ahead");
+  assert.deepEqual(payload.previousScan(record, { timeMs: 9000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, price: "₹499", tab_hidden: false });
+  assert.deepEqual(payload.previousScan(record, { timeMs: 365000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, price: "₹499", tab_hidden: false }, "skip buttons move the page clock ahead");
   assert.equal(payload.previousScan(record, { timeMs: 4000, realNow: 1004000 }), null, "clock went backwards");
   assert.equal(payload.previousScan(record, { timeMs: 6000, realNow: 1090000 }), null, "page clock ran slower than the real clock: a reset");
   assert.equal(payload.pageKey("http://a/b.html#x"), "http://a/b.html");
@@ -171,6 +171,12 @@ test("store keeps one scan per page without its fragment and prunes to the newes
   await store.put("http://a/page.html#one", { saved_at: 1, request: {}, answer: {} });
   assert.deepEqual(await store.get("http://a/page.html#two"), { saved_at: 1, request: {}, answer: {} });
   assert.equal(await store.get("http://a/other.html"), null);
+
+  // Two products of one shop are two pages; their query never lands in storage as text.
+  await store.put("http://a/item?id=1&email=a@b.in", { saved_at: 2, request: {}, answer: {} });
+  assert.equal(await store.get("http://a/item?id=2&email=a@b.in"), null);
+  assert.ok(await store.get("http://a/item?email=a@b.in&id=1&utm_source=x"));
+  assert.equal([...data.keys()].some((name) => name.includes("a@b.in")), false);
 
   for (let i = 0; i < 45; i++) {
     await store.put("http://a/page-" + i, { saved_at: i, request: {}, answer: {} });

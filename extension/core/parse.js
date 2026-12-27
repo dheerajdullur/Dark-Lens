@@ -25,8 +25,10 @@
   const GSTIN_RE = /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g;
   const PAN_RE = /\b[A-Z]{5}\d{4}[A-Z]\b/g;
   const ORDER_PREFIX_RE = /(?:order|tracking|awb|invoice|txn|transaction|ref|shipment|ticket|booking)\s*(?:id|no|num(?:ber)?|#|:)?\s*$/i;
-  const ADDRESS_LABEL_RE = /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address|flat\s*(?:no\.?|#)?|house\s*(?:no\.?|#)?|apartment|apt\.?\s*\d|floor\s*\d|landmark\s*:|pin\s*code|pincode|postal\s*code)\b/i;
+  const ADDRESS_LABEL_RE = /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address|(?:flat|house|apartment|apt)\b\.?\s*(?:no\.?|#)?\s*(?:[a-z]-?)?\d{1,5}(?!\d*\s*(?:%|off\b|percent\b))|floor\s*\d|landmark\s*:|pin\s*code|pincode|postal\s*code)\b/i;
   const INDIAN_CITY_PIN_RE = /\b(?:hyderabad|bengaluru|bangalore|mumbai|delhi|chennai|kolkata|pune|ahmedabad|jaipur|noida|gurugram|gurgaon)\b[\s,\-]+[1-9]\d{5}\b/i;
+  // An offer ("Flat ₹200 off") shows an amount; an address does not.
+  const isAddress = (text) => INDIAN_CITY_PIN_RE.test(text) || (ADDRESS_LABEL_RE.test(text) && /\d/.test(text) && !findAmounts(text).length);
   // Indian mobile numbers and international numbers written with a plus (never match inside longer digit runs)
   const PHONE_RE = /(?<!\d)(?:\+91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}\b(?!\d)|\+\d{1,3}[\s\-]?\d{3,4}[\s\-]?\d{3,4}[\s\-]?\d{2,4}\b/g;
   // A one-time code or PIN printed next to its name
@@ -95,7 +97,7 @@
     if (AADHAAR_RE.test(text)) {
       return "aadhaar";
     }
-    if (INDIAN_CITY_PIN_RE.test(text) || (ADDRESS_LABEL_RE.test(text) && /\d/.test(text))) {
+    if (isAddress(text)) {
       return "address";
     }
     return null;
@@ -111,6 +113,10 @@
       return "";
     }
     resetPatterns();
+    if (isAddress(text)) {
+      // The street can stand on either side of the words that give it away, so all of it goes; prices stay.
+      return ["[hidden address]", ...findAmounts(text).map((found) => found.raw)].join(" ");
+    }
     // Phones first (never swallow adjacent cards), then cards, then 12-digit Aadhaar.
     return text
       .replace(EMAIL_RE, "[hidden email]")
@@ -156,7 +162,9 @@
       if (paise === null) {
         continue;
       }
-      found.push({ raw: match[0], amount: normaliseAmount(digits[0]), paise, index: match.index });
+      // "-₹51" is a discount; "Plan - ₹999" and "₹100-₹200" are not.
+      const minus = /(?:^|\s)[-−–]$/.test(text.slice(0, match.index));
+      found.push({ raw: match[0], amount: (minus ? "-" : "") + normaliseAmount(digits[0]), paise: minus ? -paise : paise, index: match.index });
     }
     return found;
   }
@@ -166,11 +174,13 @@
     if (typeof text !== "string") {
       return null;
     }
-    const trimmed = text.trim();
+    const minus = /^\s*[-−–]/.test(text);
+    const trimmed = text.replace(/^\s*[-−–]/, "").trim();
     if (!WHOLE_AMOUNT_RE.test(trimmed)) {
       return null;
     }
-    return toPaise(trimmed.match(/[\d,]+(?:\.\d{1,2})?$/)[0]);
+    const paise = toPaise(trimmed.match(/[\d,]+(?:\.\d{1,2})?$/)[0]);
+    return minus && paise !== null ? -paise : paise;
   }
 
   /* Indian grouping, as a page prints it: 104800 -> "₹1,048", 12345600 -> "₹1,23,456". */
@@ -238,7 +248,7 @@
 
   /* The words before an amount, without trailing punctuation: "KoraClub Protect+ cover, ₹399 a year" -> "KoraClub Protect+ cover" */
   function labelBefore(text, amountIndex) {
-    return cleanText(text.slice(0, amountIndex)).replace(/[\s:,.\-–—(]+$/, "");
+    return cleanText(text.slice(0, amountIndex)).replace(/[\s:,.\-−–—(]+$/, "");
   }
 
   /* Colour helpers for css strings like "#9ca3af", "rgb(31, 41, 55)" or "rgba(0, 0, 0, 0.6)". */

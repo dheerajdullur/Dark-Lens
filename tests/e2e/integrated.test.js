@@ -450,6 +450,8 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
       assert.ok(Math.abs(request.time_ms - new Date(new Date().toDateString() + " " + shown).getTime()) <= 5000, label + ": time_ms is the page's Demo time " + shown + ", got " + clock(request.time_ms));
     };
     const sent = async () => (await requests()).length;
+    // The countdown runs while the page loads, so a busy laptop reads it a few seconds later.
+    const assertFreshCountdown = (body) => assert.ok(body.timer_seconds > 885 && body.timer_seconds <= 900, "about 15:00 on the clock: " + body.timer_seconds);
 
     await goTo(demo.url + "/sale-a.html");
     const before = await sent();
@@ -461,7 +463,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     assert.equal(sale.page_type, "sale");
     assert.equal(sale.use_gemini, false);
     assert.equal(sale.screenshot, null, "sale pages need no screenshot");
-    assert.equal(sale.timer_seconds, 900);
+    assertFreshCountdown(sale);
     assert.equal(sale.price, "₹499");
     assert.equal(sale.previous, null);
     await assertDemoTimeSent(sale, "sale A, first scan");
@@ -478,7 +480,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     log = await requests();
     sale = log.at(-1).body;
     assert.ok(sale.timer_seconds > 480 && sale.timer_seconds <= 540, "six minutes less on the clock: " + sale.timer_seconds);
-    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: 900, price: "₹499" });
+    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false });
     await shot("15-sale-a-consistent");
 
     await page.clickSelector("#skip-end");
@@ -506,7 +508,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await waitPanel("The end of the sale moved");
     log = await requests();
     sale = log.at(-1).body;
-    assert.equal(sale.timer_seconds, 900);
+    assertFreshCountdown(sale);
     assert.equal(sale.price, "₹499");
     assert.ok(sale.time_ms > sale.previous.time_ms, "the demo clock kept running across the reload");
     assert.equal(await findingsCount(), 1, "one card for the countdown");
@@ -526,7 +528,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
 
     // The scan before this one was made after the panel reopened, and it is the one compared with here.
     sale = (await requests()).at(-1).body;
-    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: 900, price: "₹499" }, "compared with the scan made after the reopen");
+    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false }, "compared with the scan made after the reopen");
     await shot("19-panel-reopened");
 
     assert.equal(panelWidth >= 320 && panelWidth <= 480, true, "the side panel has Chrome's default width (" + panelWidth + " px)");

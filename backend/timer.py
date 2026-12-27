@@ -116,7 +116,12 @@ def timer_verdict(request: AnalyzeRequest) -> TimerResult:
                 verdict=Verdict.CONSISTENT,
                 reason=f"The countdown ended and the price changed from {previous.price} to {request.price}.",
             )
-        return TimerResult(verdict=Verdict.CONSISTENT)
+        restarted = (request.timer_seconds or 0) > grace_seconds + TOLERANCE_SECONDS
+        if request.time_ms >= previous_end and not restarted:
+            return TimerResult(
+                verdict=Verdict.NOT_ENOUGH_YET,
+                reason="The countdown has only just ended. Scan again in a moment to see whether the price changes.",
+            )
 
     moved_ms = _end_ms(request.time_ms, request.timer_seconds) - previous_end
     if abs(moved_ms) <= TOLERANCE_SECONDS * 1000:
