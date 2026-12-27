@@ -95,6 +95,12 @@
   function assess(history) {
     const x = history.at(-1);
     const notes = [];
+    const signals = [];
+    let payment = null;
+    function signal(kind, title, reason, strong = false) {
+      signals.push({kind, title, reason, strong});
+      notes.unshift(reason);
+    }
     const daily = new Map();
     let extensions = 0, unchanged = 0, deadline = null;
     for (const row of history) {
@@ -119,13 +125,13 @@
       notes.push("Median on " + previous.length + " earlier sampled days: " + money(median) +
         ". Today is " + (x.price === median ? "the same." : money(Math.abs(median-x.price)) + (x.price < median ? " lower." : " higher.")));
     } else notes.push("Need 3 earlier sampled days to judge the usual price.");
-    if (extensions) notes.unshift("Deadline moved later " + count(extensions,"time") + " before expiry.");
-    if (unchanged) notes.unshift("Same price observed after " + count(unchanged,"deadline") + ".");
+    if (extensions) signal("timer","Deadline extended","Deadline moved later " + count(extensions,"time") + " before expiry.", extensions >= 2);
+    if (unchanged) signal("expiry","Price held after expiry","Same price observed after " + count(unchanged,"deadline") + ".", unchanged >= 2);
     const repeated = days.filter(d => d.finalDay && d.price === x.price).length;
-    if (repeated >= 2) notes.push("Final-day wording at this price on " + repeated + " sampled days.");
+    if (repeated >= 2 && x.finalDay) signal("final","Recurring final-day offer","Final-day wording at this price on " + repeated + " sampled days.");
     const stockDays = days.filter(d => d.stock === x.stock).length;
-    if (x.stock != null && stockDays > 1) notes.push("Same claim of " + x.stock + " left on " + stockDays + " days. Stock is unverified.");
-    if (x.conflicting) notes.push("Several delivery estimates are visible. Check the conditions.");
+    if (x.stock != null && stockDays > 1) signal("stock","Repeated stock claim","Same claim of " + x.stock + " left on " + stockDays + " days. Stock is unverified.");
+    if (x.conflicting) signal("delivery","Different delivery estimates","Several delivery estimates are visible. Check the conditions.");
     if (x.eta != null) notes.push("Displayed delivery estimate: " + count(x.eta,"day") + ".");
     if (x.method && x.total != null) {
       notes.push((x.method === "cod" ? "COD" : "Online") + " total " + money(x.total) + ".");
@@ -137,13 +143,20 @@
         const diff = cod.total - online.total;
         notes.push("COD " + money(cod.total) + " vs online " + money(online.total) +
           (diff ? ". COD is " + money(Math.abs(diff)) + (diff > 0 ? " more." : " less.") : ". Same total."));
+        payment = {cod:cod.total, online:online.total, codDays:cod.eta, onlineDays:online.eta};
+        if (diff) signals.push({kind:"payment", title:"Payment totals differ", reason:notes.at(-1), strong:false});
         if (cod.eta != null && online.eta != null) notes.push("Delivery estimates: COD " + cod.eta + " vs online " + count(online.eta,"day") + ".");
       }
     }
     const last = history.slice(0,-1).findLast(r => (r.method === x.method || !r.method) && r.eta != null && x.at-r.at <= 15*60000);
-    if (last && x.eta != null && x.eta !== last.eta) notes.push("Displayed estimate changed from " + last.eta + " to " + count(x.eta,"day") + ".");
+    if (last && x.eta != null && x.eta !== last.eta) signal("delivery","Delivery estimate changed","Displayed estimate changed from " + last.eta + " to " + count(x.eta,"day") + ".");
     if (x.simulation) notes.unshift("Simulated shop · sample after each change.");
-    return { heading: money(x.price) + " · " + count(daily.size,"sampled day"), notes,
+    if (x.reference > x.price && previous.length >= 3 &&
+        previous.filter(p=>p === x.price).length > previous.length / 2) {
+      signal("price","This price is common","The current price matches most earlier sampled days despite the displayed markdown.");
+    }
+    return { signals, payment, simulation:x.simulation, prices:days.slice(-30).map(d=>[d.at,d.price]),
+      heading: money(x.price) + " · " + count(daily.size,"sampled day"), notes,
       rows: days.slice(-7).reverse().map(d => new Date(d.at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"}) + " · " + money(d.price)) };
   }
 
