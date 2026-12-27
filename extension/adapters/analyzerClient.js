@@ -396,9 +396,6 @@
       const signal = options && options.signal;
       const scan = await ensureScan(signal);
       const page = session.page;
-      if (session.capture === null && page.page_type === "checkout" && (!options || options.mode !== "local-only")) {
-        await root.DarkLensPrivacyMasker.create(session).buildMaskedPreview({ signal });
-      }
       if (options && options.mode === "local-only") {
         const result = toLocalResult(PageReader.localFindings(page, session.timerSamples), { page, scan, tab: session.tab, timerSamples: session.timerSamples });
         session.lastResult = result;
@@ -407,6 +404,7 @@
       const sale = page.page_type === "sale";
       let screenshot = null;
       if (!sale) {
+        // One call builds/reuses the masked capture; no redundant double-build.
         screenshot = await root.DarkLensPrivacyMasker.create(session).buildMaskedPreview({ signal }).then((preview) => preview.summary.imageDataUrl);
       }
       const previous = await Comparison.previousScanOf(session, page);

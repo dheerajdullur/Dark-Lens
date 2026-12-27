@@ -19,10 +19,18 @@
   const UPI_RE = /\b[A-Za-z0-9._\-]{2,}@(?:ok[a-z]+|upi|ybl|ibl|axl|sbi|hdfcbank|icici|axisbank|paytm|apl|fbl|indus|kotak|barodampay|cnrb|pnb)\b/gi;
   // Card numbers: 13 to 19 digits with optional spaces or dashes
   const CARD_RE = /\b(?:\d[ \-]?){13,19}\b/g;
-  // Indian mobile numbers and international numbers written with a plus
-  const PHONE_RE = /(?:\+91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}\b|\+\d{1,3}[\s\-]?\d{3,4}[\s\-]?\d{3,4}[\s\-]?\d{2,4}\b/g;
+  // Indian identifiers that may appear as plain text on checkouts / invoices
+  // Negative lookbehind/lookahead prevent partially matching 16-digit card numbers.
+  const AADHAAR_RE = /(?<![\d\-])\b[2-9]\d{3}[\s\-]\d{4}[\s\-]\d{4}\b(?![\s\-]?\d)/g;
+  const GSTIN_RE = /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g;
+  const PAN_RE = /\b[A-Z]{5}\d{4}[A-Z]\b/g;
+  const ORDER_PREFIX_RE = /(?:order|tracking|awb|invoice|txn|transaction|ref|shipment|ticket|booking)\s*(?:id|no|num(?:ber)?|#|:)?\s*$/i;
+  const ADDRESS_LABEL_RE = /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address|flat\s*(?:no\.?|#)?|house\s*(?:no\.?|#)?|apartment|apt\.?\s*\d|floor\s*\d|landmark\s*:|pin\s*code|pincode|postal\s*code)\b/i;
+  const INDIAN_CITY_PIN_RE = /\b(?:hyderabad|bengaluru|bangalore|mumbai|delhi|chennai|kolkata|pune|ahmedabad|jaipur|noida|gurugram|gurgaon)\b[\s,\-]+[1-9]\d{5}\b/i;
+  // Indian mobile numbers and international numbers written with a plus (never match inside longer digit runs)
+  const PHONE_RE = /(?<!\d)(?:\+91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}\b(?!\d)|\+\d{1,3}[\s\-]?\d{3,4}[\s\-]?\d{3,4}[\s\-]?\d{2,4}\b/g;
   // A one-time code or PIN printed next to its name
-  const OTP_RE = /(\b(?:otp|one[\s\-]time[\s\-]password|verification\s+code|passcode|cvv|cvc)\b[\s:#\-]*)\d{3,8}\b/gi;
+  const OTP_RE = /(\b(?:otp|one[\s\-]time[\s\-]password|verification\s+code|passcode|mpin|atm\s*pin|pin\s*(?:code)?|cvv|cvc)\b[\s:#\-]*)\d{3,8}\b/gi;
 
   function countDigits(raw) {
     return raw.replace(/\D/g, "").length;
@@ -39,9 +47,25 @@
     PHONE_RE.lastIndex = 0;
     OTP_RE.lastIndex = 0;
     CARD_RE.lastIndex = 0;
+    AADHAAR_RE.lastIndex = 0;
+    GSTIN_RE.lastIndex = 0;
+    PAN_RE.lastIndex = 0;
   }
 
-  /* Which private-looking thing a piece of text holds: "email", "upi", "code", "phone", "card", or null. */
+  function hasCardMatch(text) {
+    CARD_RE.lastIndex = 0;
+    let m;
+    while ((m = CARD_RE.exec(text)) !== null) {
+      if (!isCardLike(m[0])) continue;
+      const before = text.slice(Math.max(0, m.index - 24), m.index);
+      if (ORDER_PREFIX_RE.test(before)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /* Which private-looking thing a piece of text holds: "email", "upi", "code", "phone", "card",
+   * "aadhaar", "gstin", "pan", "address", or null. */
   function sensitiveKind(text) {
     if (!text || typeof text !== "string") {
       return null;
@@ -56,29 +80,51 @@
     if (OTP_RE.test(text)) {
       return "code";
     }
+    if (GSTIN_RE.test(text)) {
+      return "gstin";
+    }
+    if (PAN_RE.test(text)) {
+      return "pan";
+    }
     if (PHONE_RE.test(text)) {
       return "phone";
     }
-    return CARD_RE.test(text) && text.match(CARD_RE).some(isCardLike) ? "card" : null;
+    if (hasCardMatch(text)) {
+      return "card";
+    }
+    if (AADHAAR_RE.test(text)) {
+      return "aadhaar";
+    }
+    if (INDIAN_CITY_PIN_RE.test(text) || (ADDRESS_LABEL_RE.test(text) && /\d/.test(text))) {
+      return "address";
+    }
+    return null;
   }
 
   function containsSensitivePattern(text) {
     return sensitiveKind(text) !== null;
   }
 
-  /* Replaces anything that looks like an email, UPI id, card, phone number or one-time code. */
+  /* Replaces anything that looks like an email, UPI id, card, phone, OTP/PIN, Aadhaar, PAN, GSTIN, or printed address. */
   function maskSensitiveText(text) {
     if (!text || typeof text !== "string") {
       return "";
     }
     resetPatterns();
-    // Phones go first: a card number printed after a phone number would otherwise be read as one long number.
+    // Phones first (never swallow adjacent cards), then cards, then 12-digit Aadhaar.
     return text
       .replace(EMAIL_RE, "[hidden email]")
       .replace(UPI_RE, "[hidden upi id]")
       .replace(OTP_RE, "$1[hidden code]")
+      .replace(GSTIN_RE, "[hidden gstin]")
+      .replace(PAN_RE, "[hidden pan]")
       .replace(PHONE_RE, "[hidden phone]")
-      .replace(CARD_RE, (match) => (isCardLike(match) ? "[hidden card]" : match));
+      .replace(CARD_RE, (match, offset, full) => {
+        if (!isCardLike(match)) return match;
+        const before = full.slice(Math.max(0, offset - 24), offset);
+        return ORDER_PREFIX_RE.test(before) ? match : "[hidden card]";
+      })
+      .replace(AADHAAR_RE, "[hidden aadhaar]");
   }
 
   function toPaise(digits) {

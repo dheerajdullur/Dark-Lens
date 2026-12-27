@@ -21,7 +21,7 @@
     if (pageStep <= 0 || pageStep + 3000 < realStep) {
       return null;
     }
-    return { time_ms: request.time_ms, timer_seconds: request.timer_seconds, price: request.price };
+    return { time_ms: request.time_ms, timer_seconds: request.timer_seconds, price: request.price, tab_hidden: Boolean(request.tab_hidden) };
   }
 
   function build(page, { previous, useGemini, screenshot }) {
@@ -30,6 +30,7 @@
       page_type: page.page_type,
       use_gemini: Boolean(useGemini),
       time_ms: page.time_ms,
+      tab_hidden: Boolean(page.tab_hidden),
       previous: previous || null,
       timer_seconds: sale ? page.timer_seconds : 0,
       price: sale ? page.price : null,
@@ -47,6 +48,7 @@
       request: {
         page_type: request.page_type,
         time_ms: request.time_ms,
+        tab_hidden: Boolean(request.tab_hidden),
         timer_seconds: request.timer_seconds,
         price: request.price,
         displayed_total: request.displayed_total

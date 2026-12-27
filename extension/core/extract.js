@@ -55,6 +55,7 @@
       controls: [],
       lines: [],
       private_regions: [],
+      tab_hidden: Boolean(document.hidden),
       viewport: { width: window.innerWidth, height: window.innerHeight }
     };
     if (!document.body) {
@@ -265,27 +266,44 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  function visibleElements() {
-    const out = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+  /* Walks document.body and any open Shadow DOM roots (closed roots are skipped safely). */
+  function collectElements(rootNode, out) {
+    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT);
     while (walker.nextNode()) {
-      if (isVisible(walker.currentNode)) {
-        out.push(walker.currentNode);
+      const node = walker.currentNode;
+      if (isVisible(node)) {
+        out.push(node);
+        if (node.shadowRoot && node.shadowRoot.mode === "open") {
+          collectElements(node.shadowRoot, out);
+        }
       }
     }
+  }
+
+  function visibleElements() {
+    const out = [];
+    collectElements(document.body, out);
     return out;
+  }
+
+  function collectTextNodes(rootNode, out) {
+    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const el = node.parentElement;
+        if (/\S/.test(node.data) && isVisible(el)) {
+          out.push({ node, el });
+        }
+      } else if (node.shadowRoot && node.shadowRoot.mode === "open" && isVisible(node)) {
+        collectTextNodes(node.shadowRoot, out);
+      }
+    }
   }
 
   function visibleTextNodes() {
     const out = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const el = node.parentElement;
-      if (/\S/.test(node.data) && isVisible(el)) {
-        out.push({ node, el });
-      }
-    }
+    collectTextNodes(document.body, out);
     return out;
   }
 
@@ -437,11 +455,42 @@
     return best;
   }
 
+  const BARE_CURRENCY_RE = /^\s*(?:₹|rs\.?|inr)\s*$/i;
+  const BARE_NUMBER_RE = /^\s*[\d,]+(?:\.\d{1,2})?\s*$/;
+  const BARE_PAISE_RE = /^\s*\.\d{1,2}\s*$/;
+
   function amountOccurrences(textNodes) {
     const out = [];
-    for (const { node, el } of textNodes) {
-      for (const found of P.findAmounts(node.data)) {
-        out.push({ el, raw: found.raw, amount: found.amount, paise: found.paise, index: found.index, struck: isStruck(el) });
+    for (let i = 0; i < textNodes.length; i++) {
+      const { node, el } = textNodes[i];
+      const matches = P.findAmounts(node.data);
+      if (matches.length) {
+        for (const found of matches) {
+          let amount = found.amount;
+          let raw = found.raw;
+          let paise = found.paise;
+          // Merge split fractional span: <span>₹1,447</span><span>.50</span>
+          if (!raw.includes(".") && i + 1 < textNodes.length && BARE_PAISE_RE.test(textNodes[i + 1].node.data)) {
+            const nextParent = textNodes[i + 1].el;
+            if (el.parentElement === nextParent.parentElement) {
+              const frac = textNodes[i + 1].node.data.trim();
+              raw = raw + frac;
+              amount = P.normaliseAmount(raw.replace(/^(?:₹|rs\.?|inr)\s*/i, ""));
+              paise = P.amountToPaise(amount) ?? paise;
+            }
+          }
+          out.push({ el, raw, amount, paise, index: found.index, struck: isStruck(el) });
+        }
+      } else if (BARE_CURRENCY_RE.test(node.data) && i + 1 < textNodes.length && BARE_NUMBER_RE.test(textNodes[i + 1].node.data)) {
+        // Merge split symbol + digits: <span>₹</span><span>1,447</span>
+        const next = textNodes[i + 1];
+        if (el.parentElement === next.el.parentElement) {
+          const combined = node.data.trim() + next.node.data.trim();
+          const joined = P.findAmounts(combined);
+          if (joined.length) {
+            out.push({ el: next.el, raw: combined, amount: joined[0].amount, paise: joined[0].paise, index: 0, struck: isStruck(next.el) });
+          }
+        }
       }
     }
     return out;
@@ -597,7 +646,17 @@
     return regions;
   }
 
-  const LABELS = { email: "Email address", upi: "UPI id", code: "One-time code", phone: "Phone number", card: "Card number" };
+  const LABELS = {
+    email: "Email address",
+    upi: "UPI id",
+    code: "One-time code",
+    phone: "Phone number",
+    card: "Card number",
+    aadhaar: "Aadhaar number",
+    gstin: "GSTIN",
+    pan: "PAN number",
+    address: "Address / delivery details"
+  };
 
   /* Just the countdown: { seconds, text } or null. Light enough to call twice, seconds apart. */
   function timer() {

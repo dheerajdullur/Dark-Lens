@@ -20,7 +20,17 @@
   const Mask = root.DarkLensMask;
   const { DarkLensError, abortError } = root.DarkLensErrors;
 
-  const CATEGORY = { email: "Contact", upi: "Payment", code: "Payment", phone: "Contact", card: "Payment" };
+  const CATEGORY = {
+    email: "Contact",
+    upi: "Payment",
+    code: "Payment",
+    phone: "Contact",
+    card: "Payment",
+    aadhaar: "Identity",
+    pan: "Identity",
+    gstin: "Identity",
+    address: "Location"
+  };
   const INPUT_CATEGORY = { email: "Contact", tel: "Contact", password: "Payment", number: "Payment", text: "Form input" };
   const DISCLOSURE =
     "Sent only when you press Send: this painted-over picture and visible page text. Typed fields and frames stay black; plain-text names or street addresses on a page may remain visible. Stay local to send nothing.";
