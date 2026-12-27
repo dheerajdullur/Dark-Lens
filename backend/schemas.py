@@ -152,6 +152,7 @@ class AnalyzeResponse(BaseModel):
     timer: TimerResult | None = None
     money: MoneyResult | None = None
     gemini: GeminiStatus = GeminiStatus.NOT_ASKED
+    used_screenshot: bool = False
 
 
 class GeminiFinding(BaseModel):

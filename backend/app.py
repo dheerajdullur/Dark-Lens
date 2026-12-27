@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import time
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -16,10 +19,20 @@ from backend.gemini_client import get_model, load
 from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+_log = logging.getLogger(__name__)
+
+_RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
+_WINDOW_SECONDS = 60.0
+_hits: dict[str, deque[float]] = defaultdict(deque)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    if not os.environ.get("ALLOWED_EXTENSION_ID", "").strip():
+        _log.warning(
+            "ALLOWED_EXTENSION_ID is not set; CORS allows any chrome-extension:// origin. "
+            "Set ALLOWED_EXTENSION_ID before exposing this backend publicly."
+        )
     load()
     yield
 
@@ -27,30 +40,57 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="DarkLens backend", docs_url="/docs", redoc_url=None, lifespan=lifespan)
 
 
+def _cors_origin_regex() -> str:
+    ext_id = os.environ.get("ALLOWED_EXTENSION_ID", "").strip().lower()
+    if ext_id and re.fullmatch(r"[a-p]{32}", ext_id):
+        return rf"^chrome-extension://{ext_id}$"
+    return r"^chrome-extension://[a-p]{32}$"
+
+
 @app.middleware("http")
-async def body_limit(request: Request, call_next):
-    """Answer 413 above MAX_BODY_BYTES, before anything parses the body."""
+async def body_limit_and_rate_limit(request: Request, call_next):
+    """Enforce per-IP rate limiting and stream-cap request bodies at MAX_BODY_BYTES."""
+    if _RATE_LIMIT_PER_MIN > 0 and request.url.path == "/analyze":
+        client_ip = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        bucket = _hits[client_ip]
+        while bucket and now - bucket[0] > _WINDOW_SECONDS:
+            bucket.popleft()
+        if len(bucket) >= _RATE_LIMIT_PER_MIN:
+            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded."})
+        bucket.append(now)
+
     declared = request.headers.get("content-length")
-    too_large = False
     if declared is not None:
         try:
-            too_large = int(declared) > MAX_BODY_BYTES
+            if int(declared) > MAX_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds {MAX_BODY_BYTES} bytes."},
+                )
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
-    if not too_large:
-        too_large = len(await request.body()) > MAX_BODY_BYTES
-    if too_large:
-        return JSONResponse(
-            status_code=413,
-            content={"detail": f"Request body exceeds {MAX_BODY_BYTES} bytes."},
-        )
+
+    if request.method == "POST":
+        total = 0
+        chunks: list[bytes] = []
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds {MAX_BODY_BYTES} bytes."},
+                )
+            chunks.append(chunk)
+        request._body = b"".join(chunks)
+
     return await call_next(request)
 
 
-# Added last, so it runs outermost and every answer (including 413) carries CORS headers.
+# Added last, so it runs outermost and every answer (including 413/429) carries CORS headers.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^chrome-extension://[a-p]{32}$",
+    allow_origin_regex=_cors_origin_regex(),
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )

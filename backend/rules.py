@@ -17,8 +17,10 @@ _FAINT_CONTRAST = 3.0
 _FEE_RE = re.compile(r"\b(?:processing|convenience|handling|platform|service|small-order)\s+fee\b|\bsurcharge\b", re.I)
 _ADDON_RE = re.compile(r"\b(?:optional|add-?on|protection|insurance|warranty|donation|tip|upgrade)\b", re.I)
 _SHAMING_RE = re.compile(
-    r"\b(?:i\s+(?:prefer|like|love|want)\s+(?:paying|staying|losing|risking|missing)|i\s+don['’]?t\s+care|i\s+hate\s+saving"
-    r"|stay\s+unprotected|pay\s+(?:full\s+price|more\s+later)|no\s+thanks,\s*i\s+(?:like|prefer|want|enjoy|hate))\b",
+    r"\b(?:i\s+(?:prefer|like|love|want)\s+(?:paying|staying|losing|risking|missing)"
+    r"|i['’]?d\s+rather\s+(?:pay\s+(?:full\s+price|more)|lose|miss|stay\s+unprotected)"
+    r"|i\s+don['’]?t\s+care|i\s+hate\s+saving|stay\s+unprotected|pay\s+(?:full\s+price|more\s+later)"
+    r"|no\s+thanks,\s*i\s+(?:like|prefer|want|enjoy|hate)|accept\s+risk)\b",
     re.I,
 )
 _DECLINE_RE = re.compile(r"\b(?:no\s+thanks|skip|decline|cancel|continue\s+without)\b", re.I)

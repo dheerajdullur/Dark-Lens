@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from backend.schemas import AnalyzeRequest, PageType, PreviousScan, Verdict
-from backend.timer import TOLERANCE_SECONDS, timer_verdict
+from backend.timer import EXPIRY_GRACE_SECONDS, TOLERANCE_SECONDS, timer_verdict
 
 T0 = 1_798_435_800_000  # ms; any epoch-like page time
 MINUTE = 60_000
@@ -30,10 +30,10 @@ def _verdict(**fields) -> tuple[str, str]:
         (dict(time_ms=T0 + 6 * MINUTE, timer_seconds=540, price="₹499", previous=FIRST_SCAN), "consistent", ""),
         # | End time moved later | suspicious |
         (dict(time_ms=T0 + 6 * MINUTE, timer_seconds=900, price="₹499", previous=FIRST_SCAN), "suspicious", "6 min later"),
-        # | Past the first end time, same price still there | contradicted |
-        (dict(time_ms=T0 + 15 * MINUTE + 5_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN), "contradicted", "still ₹499"),
-        # | Past the first end time, price went up | consistent |
-        (dict(time_ms=T0 + 15 * MINUTE + 5_000, timer_seconds=0, price="₹699", previous=FIRST_SCAN), "consistent", "₹499 to ₹699"),
+        # | Past the first end time (+grace), same price still there | contradicted |
+        (dict(time_ms=T0 + 15 * MINUTE + 20_000, timer_seconds=0, price="₹499", previous=FIRST_SCAN), "contradicted", "still ₹499"),
+        # | Past the first end time (+grace), price went up | consistent |
+        (dict(time_ms=T0 + 15 * MINUTE + 20_000, timer_seconds=0, price="₹699", previous=FIRST_SCAN), "consistent", "₹499 to ₹699"),
     ],
     ids=["first-scan", "same-end-after-reload", "end-moved-later", "past-end-same-price", "past-end-price-up"],
 )
@@ -47,8 +47,10 @@ def test_few_seconds_of_drift_still_count_as_the_same_deadline() -> None:
     within = dict(previous=FIRST_SCAN, price="₹499")
     assert _verdict(time_ms=T0 + 360_000, timer_seconds=540 + TOLERANCE_SECONDS, **within)[0] == "consistent"
     assert _verdict(time_ms=T0 + 360_000, timer_seconds=540 + TOLERANCE_SECONDS + 1, **within)[0] == "suspicious"
-    # Just short of the first end time (inside the tolerance) already counts as past it.
-    assert _verdict(time_ms=T0 + 900_000 - TOLERANCE_SECONDS * 1000, timer_seconds=5, **within)[0] == "contradicted"
+    # Inside the pre-expiry / post-expiry grace buffer: too early to contradict.
+    assert _verdict(time_ms=T0 + 900_000 - TOLERANCE_SECONDS * 1000, timer_seconds=5, **within)[0] == "consistent"
+    assert _verdict(time_ms=T0 + 900_000 + (EXPIRY_GRACE_SECONDS - 1) * 1000, timer_seconds=0, **within)[0] == "consistent"
+    assert _verdict(time_ms=T0 + 900_000 + EXPIRY_GRACE_SECONDS * 1000, timer_seconds=0, **within)[0] == "contradicted"
     assert _verdict(time_ms=T0 + 900_000 - (TOLERANCE_SECONDS + 1) * 1000, timer_seconds=6, **within)[0] == "consistent"
 
 
@@ -62,9 +64,9 @@ def test_expired_timer() -> None:
     # A countdown that hit zero before the deadline it promised: the end moved earlier.
     verdict, reason = _verdict(time_ms=T0 + 60_000, timer_seconds=None, price="₹499", previous=FIRST_SCAN)
     assert (verdict, reason) == ("suspicious", "The end of the sale moved 14 min earlier since the last scan.")
-    # Once the promised end time has passed, a zero or missing timer means "ended".
-    assert _verdict(time_ms=T0 + 900_000, timer_seconds=0, price="₹699", previous=FIRST_SCAN)[0] == "consistent"
-    assert _verdict(time_ms=T0 + 900_000, timer_seconds=None, price="₹499", previous=FIRST_SCAN)[0] == "contradicted"
+    # Once the promised end time + grace has passed, a zero or missing timer means "ended".
+    assert _verdict(time_ms=T0 + 900_000 + EXPIRY_GRACE_SECONDS * 1000, timer_seconds=0, price="₹699", previous=FIRST_SCAN)[0] == "consistent"
+    assert _verdict(time_ms=T0 + 900_000 + EXPIRY_GRACE_SECONDS * 1000, timer_seconds=None, price="₹499", previous=FIRST_SCAN)[0] == "contradicted"
     # The previous scan may itself have seen an expired timer; its end time is then its scan time.
     later = PreviousScan(time_ms=T0 + 900_000, timer_seconds=0, price="₹499")
     assert _verdict(time_ms=T0 + 1_000_000, timer_seconds=0, price="₹499", previous=later)[0] == "contradicted"
@@ -120,6 +122,7 @@ def test_scan_skip_reload_scan_then_skip_past_the_end(restarts, after_reload, af
     request, previous = page.scan(previous)
     assert timer_verdict(request).verdict.value == after_reload
 
-    page.skip(900_000)
+    # Matches demo/sale.js "Skip past the end", which lands +20 s past the deadline.
+    page.skip(900_000 + 20_000)
     request, _ = page.scan(previous)
     assert timer_verdict(request).verdict.value == after_the_end

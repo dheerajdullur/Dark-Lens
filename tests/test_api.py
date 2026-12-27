@@ -138,12 +138,14 @@ def test_answer_is_exactly_the_contract_and_null_where_the_plan_says() -> None:
         "timer": {"verdict": "consistent", "reason": ""},
         "money": None,
         "gemini": "not_asked",
+        "used_screenshot": False,
     }
 
     quiet = {**CHECKOUT, "use_gemini": False}
     checkout = client.post("/analyze", json=quiet).json()
-    assert set(checkout) == {"findings", "timer", "money", "gemini"}
+    assert set(checkout) == {"findings", "timer", "money", "gemini", "used_screenshot"}
     assert checkout["timer"] is None
+    assert checkout["used_screenshot"] is False
     assert checkout["money"] == {
         "status": "verified",
         "today": "₹1,447",
@@ -253,7 +255,9 @@ def test_a_slow_picture_is_answered_from_the_text(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(gemini_client, "_generate", generate)
     monkeypatch.setattr(gemini_client, "TEXT_ONLY_AFTER_SECONDS", 0.05)
     request = AnalyzeRequest.model_validate({**CHECKOUT, "screenshot": "iVBORw0KGgo="})
-    assert asyncio.run(gemini_client.ask_gemini(request)).findings == []
+    answer, used_screenshot = asyncio.run(gemini_client.ask_gemini(request))
+    assert answer.findings == []
+    assert used_screenshot is False
     assert asked == [2, 1]
 
 
@@ -289,3 +293,24 @@ def test_screenshot_goes_to_gemini_as_a_masked_image(monkeypatch: pytest.MonkeyP
     assert image.inline_data.mime_type == "image/png"
     assert base64.b64encode(image.inline_data.data).decode() == PNG_1PX
     assert text.startswith("<page_data>\n{") and text.rstrip().endswith("</page_data>")
+
+
+def test_response_reports_used_screenshot_when_image_call_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_gemini(monkeypatch, answer=GeminiAnswer(findings=[]))
+    data = client.post("/analyze", json={**CHECKOUT, "screenshot": "data:image/png;base64," + PNG_1PX}).json()
+    assert data["gemini"] == "used"
+    assert data["used_screenshot"] is True
+
+
+def test_fair_rules_baseline_catches_demo_guilt_phrase() -> None:
+    from backend.rules import find_by_rules
+
+    req = AnalyzeRequest.model_validate({
+        **CHECKOUT,
+        "controls": [
+            {"id": "d1", "kind": "link", "text": "No thanks, I'd rather pay full price"},
+        ],
+        "lines": [],
+    })
+    found = [(f.type.value, f.control_id) for f in find_by_rules(req)]
+    assert ("confirm_shaming", "d1") in found

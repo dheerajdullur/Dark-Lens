@@ -45,7 +45,7 @@ Report only these six types:
 - subscription_trap: a free trial or cheap first period that turns into a recurring charge, auto-renewal that is hard to cancel, or cancellation only by phone.
 
 Rules:
-1. A finding must point at one control from the list: use its exact id and quote a few words copied exactly from that control's text. If the evidence is only visible in the screenshot, quote the visible words and use the id of the control that shows them.
+1. A finding must point at one control from the list: use its exact id and quote a few words copied verbatim from that control's text. Any finding whose quote is not in that control's text is dropped by the verifier.
 2. An honest page has zero findings. Unticked optional extras, a fee printed in readable text, a plain "No thanks" link, a renewal line that says it can be cancelled anytime, and a normal countdown are not findings. Never pad the list.
 3. Do not do arithmetic, do not mention the law and never say something is illegal. DarkLens checks the money.
 4. One finding per control and type. The explanation is one short sentence of at most 20 words."""
@@ -139,24 +139,40 @@ async def _generate(api_key: str, model: str, contents: list[Any], config: Any) 
     return GeminiAnswer.model_validate_json(response.text or "")
 
 
-async def _first_answer(api_key: str, model: str, contents: list[Any], config: Any) -> GeminiAnswer:
-    """The answer about picture and text, or about the text alone when the picture takes long."""
-    calls = [asyncio.create_task(_generate(api_key, model, contents, config))]
+async def _first_answer(api_key: str, model: str, contents: list[Any], config: Any) -> tuple[GeminiAnswer, bool]:
+    """Return (answer, used_screenshot), racing a text-only fallback if the picture takes long."""
+    has_image = len(contents) > 1
+    image_task = asyncio.create_task(_generate(api_key, model, contents, config))
+    task_flag: dict[asyncio.Task[GeminiAnswer], bool] = {image_task: has_image}
+    pending: set[asyncio.Task[GeminiAnswer]] = {image_task}
     try:
-        if len(contents) > 1:
-            await asyncio.wait(calls, timeout=TEXT_ONLY_AFTER_SECONDS)
-            if not calls[0].done() or calls[0].exception():
-                calls.append(asyncio.create_task(_generate(api_key, model, contents[-1:], config)))
-        error: BaseException | None = None
-        for call in asyncio.as_completed(calls):
-            try:
-                return await call
-            except Exception as exc:  # noqa: BLE001 - the other call may still answer
-                error = exc
-        raise error or GeminiError("no answer")
+        if has_image:
+            done, pending = await asyncio.wait(pending, timeout=TEXT_ONLY_AFTER_SECONDS)
+            if image_task in done:
+                exc = image_task.exception()
+                if exc is None:
+                    return image_task.result(), True
+                last_error: BaseException | None = exc
+            else:
+                last_error = None
+            text_task = asyncio.create_task(_generate(api_key, model, contents[-1:], config))
+            task_flag[text_task] = False
+            pending.add(text_task)
+        else:
+            last_error = None
+
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                exc = task.exception()
+                if exc is None:
+                    return task.result(), task_flag[task]
+                last_error = exc
+        raise last_error or GeminiError("no answer")
     finally:
-        for call in calls:
-            call.cancel()
+        for task in list(task_flag):
+            if not task.done():
+                task.cancel()
 
 
 def _describe(exc: BaseException, secret: str) -> str:
@@ -168,8 +184,8 @@ def _describe(exc: BaseException, secret: str) -> str:
     return f"{type(exc).__name__}: {text[:300]}"
 
 
-async def ask_gemini(request: AnalyzeRequest) -> GeminiAnswer:
-    """Ask Gemini about one page. Raises GeminiError on any failure."""
+async def ask_gemini(request: AnalyzeRequest) -> tuple[GeminiAnswer, bool]:
+    """Ask Gemini about one page. Returns (answer, used_screenshot) or raises GeminiError."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise GeminiError("GEMINI_API_KEY is not set on the server")
@@ -178,22 +194,21 @@ async def ask_gemini(request: AnalyzeRequest) -> GeminiAnswer:
 
     contents: list[Any] = [page_data(request)]
     if request.screenshot:
-        contents.insert(
-            0,
-            types.Part.from_bytes(
-                data=base64.b64decode(request.screenshot),
-                mime_type="image/jpeg" if request.screenshot.startswith("/9j/") else "image/png",
-            ),
-        )
-    config = types.GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTION,
-        temperature=0.0,
-        response_mime_type="application/json",
-        response_schema=GeminiAnswer,
+        raw_image = base64.b64decode(request.screenshot)
+        mime_type = "image/jpeg" if raw_image.startswith(b"\xff\xd8") else "image/png"
+        contents.insert(0, types.Part.from_bytes(data=raw_image, mime_type=mime_type))
+    config_kwargs: dict[str, Any] = {
+        "system_instruction": SYSTEM_INSTRUCTION,
+        "temperature": 0.0,
+        "response_mime_type": "application/json",
+        "response_schema": GeminiAnswer,
         # Thinking off: same findings, about 2.4 s instead of 6.5 s per call.
         # Models without thinking support reject this line; remove it if GEMINI_MODEL names one.
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
-    )
+        "thinking_config": types.ThinkingConfig(thinking_budget=0),
+    }
+    if "store" in getattr(types.GenerateContentConfig, "model_fields", {}):
+        config_kwargs["store"] = False
+    config = types.GenerateContentConfig(**config_kwargs)
     try:
         return await asyncio.wait_for(_first_answer(api_key, get_model(), contents, config), TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001 - every failure becomes one typed error, key never logged

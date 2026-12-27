@@ -94,13 +94,27 @@ def test_once_lines_add_nothing_to_next_year() -> None:
         ("₹1,499+", None),
         ("₹999.999", None),
         ("₹1,23", None),
-        ("-₹49", None),
+        ("-₹49", -4900),
+        ("−₹51", -5100),
+        ("(₹100)", -10000),
         ("", None),
         (None, None),
     ],
 )
 def test_amounts_parse_to_whole_paise_or_nothing(text, paise) -> None:
     assert parse_amount(text) == paise
+
+
+def test_negative_discount_line_reconciles_cleanly() -> None:
+    discount = Line(control_id="d1", label="Coupon discount", amount="-₹51", period="once")
+    money = check_money([PLAN, FEE, PROTECTION, discount], _checkout_controls(True), "₹1,396")
+    assert money.status is MoneyStatus.VERIFIED
+    assert _amounts(money) == ("₹1,396", "₹997", "₹1,398", "₹999")
+
+
+def test_negative_displayed_total_is_uncertain() -> None:
+    money = check_money([Line(control_id="d1", label="Discount", amount="-₹49", period="once")], [], "-₹49")
+    assert money.status is MoneyStatus.UNCERTAIN
 
 
 @pytest.mark.parametrize(

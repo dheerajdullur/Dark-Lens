@@ -22,17 +22,27 @@ _PERIODS_PER_YEAR = {Period.ONCE: 0, Period.MONTHLY: 12, Period.YEARLY: 1}
 
 
 def parse_amount(text: str | None) -> int | None:
-    """Rupee text such as "₹1,447", "Rs. 49" or "1,25,000.50" -> paise, or None if unreadable."""
+    """Rupee text such as "₹1,447", "Rs. 49", "-₹51" or "(₹100)" -> signed paise, or None if unreadable."""
     if text is None:
         return None
     value = text.strip()
-    if value.startswith("+"):
+    if not value:
+        return None
+    negative = False
+    if value.startswith("(") and value.endswith(")"):
+        negative = True
+        value = value[1:-1].strip()
+    if value.startswith(("-", "−", "–")):
+        negative = True
+        value = value[1:].strip()
+    elif value.startswith("+"):
         value = value[1:].strip()
     match = _AMOUNT_RE.match(_CURRENCY_RE.sub("", value, count=1))
     if match is None:
         return None
     rupees = int(match.group("whole").replace(",", ""))
-    return rupees * 100 + int((match.group("frac") or "").ljust(2, "0"))
+    paise = rupees * 100 + int((match.group("frac") or "").ljust(2, "0"))
+    return -paise if negative else paise
 
 
 def format_paise(paise: int) -> str:
@@ -77,7 +87,7 @@ def check_money(
     if not counted:
         return MoneyResult(status=MoneyStatus.UNCERTAIN, reason="No price lines were found on the page.")
     total = parse_amount(displayed_total)
-    if total is None:
+    if total is None or total < 0:
         return MoneyResult(
             status=MoneyStatus.UNCERTAIN,
             reason="The total shown by the page could not be read.",

@@ -20,6 +20,9 @@ from __future__ import annotations
 from backend.schemas import AnalyzeRequest, TimerResult, Verdict
 
 TOLERANCE_SECONDS = 5
+# Require a short post-expiry buffer before calling a live countdown contradicted.
+# demo/sale.js jumps +20 s past the deadline, so both real clocks and the demo stay clean.
+EXPIRY_GRACE_SECONDS = 15
 
 
 def _same_price(a: str | None, b: str | None) -> bool:
@@ -58,8 +61,8 @@ def timer_verdict(request: AnalyzeRequest) -> TimerResult:
         )
 
     previous_end = _end_ms(previous.time_ms, previous.timer_seconds)
-    if request.time_ms >= previous_end - TOLERANCE_SECONDS * 1000:
-        # The deadline seen on the last scan has passed.
+    if request.time_ms >= previous_end + EXPIRY_GRACE_SECONDS * 1000:
+        # The deadline seen on the last scan has passed beyond the grace buffer.
         if _same_price(request.price, previous.price):
             return TimerResult(
                 verdict=Verdict.CONTRADICTED,
@@ -69,6 +72,14 @@ def timer_verdict(request: AnalyzeRequest) -> TimerResult:
             verdict=Verdict.CONSISTENT,
             reason=f"The countdown ended and the price changed from {previous.price} to {request.price}.",
         )
+    if request.time_ms >= previous_end - TOLERANCE_SECONDS * 1000:
+        # Inside the pre-expiry / post-expiry grace buffer: too early to contradict.
+        if not _same_price(request.price, previous.price):
+            return TimerResult(
+                verdict=Verdict.CONSISTENT,
+                reason=f"The countdown ended and the price changed from {previous.price} to {request.price}.",
+            )
+        return TimerResult(verdict=Verdict.CONSISTENT)
 
     moved_ms = _end_ms(request.time_ms, request.timer_seconds) - previous_end
     if abs(moved_ms) <= TOLERANCE_SECONDS * 1000:

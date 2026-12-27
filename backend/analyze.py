@@ -19,13 +19,20 @@ async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
 
     findings: list[Finding] = []
     status = GeminiStatus.NOT_ASKED
+    used_screenshot = False
     if request.use_gemini:
         status = GeminiStatus.FAILED
         try:
-            answer = await ask_gemini(request)
+            answer, used_screenshot = await ask_gemini(request)
         except GeminiError as exc:
             _log.warning("Gemini failed on a %s page: %s", request.page_type.value, exc)
         else:
             findings = ground_findings(answer.findings, request.controls)
             status = GeminiStatus.USED
-    return AnalyzeResponse(findings=findings, timer=timer, money=money, gemini=status)
+    return AnalyzeResponse(
+        findings=findings,
+        timer=timer,
+        money=money,
+        gemini=status,
+        used_screenshot=used_screenshot,
+    )
