@@ -187,7 +187,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeat", type=int, default=1, help="runs per case (each Gemini run is one real call)")
     parser.add_argument("--only", nargs="*", metavar="CASE", help="case names to run (default: all in eval/cases)")
     parser.add_argument("--url", help="post to this backend (for example https://darklens-xxxx.run.app) instead of running in-process")
+    parser.add_argument("--strict", action="store_true", help="fail on missing or extra findings")
     args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
 
     paths = sorted(CASES_DIR.glob("*.json"))
     if args.only is not None:
@@ -214,7 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     all_runs = [run for r in results for run in r["runs"]]
     failed_checks = sum(1 for run in all_runs if run["problems"])
     failed_gemini = sum(1 for run in all_runs if run["gemini"] is GeminiStatus.FAILED)
-    return 1 if (failed_checks or failed_gemini) else 0
+    mismatch = any(run["extra"] or run["found"] != result["expected"]
+                   for result in results for run in result["runs"])
+    return 1 if (failed_checks or failed_gemini or (args.strict and mismatch)) else 0
 
 
 if __name__ == "__main__":

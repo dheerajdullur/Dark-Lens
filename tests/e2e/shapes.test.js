@@ -27,6 +27,8 @@ const BOXES = `<script>
 </script>`;
 
 const PAGES = {
+  intro: "<div><p>Music ₹99 for the first month, then ₹799/month</p><p>Total ₹99</p></div>",
+  plain: "<h1>Book</h1><p>₹499</p><div>10:00</div>",
   coupon: `<div><p>Annual plan <b>₹999</b></p><p>Coupon SAVE51 <b>-₹51</b></p><p>Wallet <b><i>−</i><i>₹100</i></b></p><p>Total <b>₹848</b></p></div>`,
   dash: `<div><p>Basic plan - ₹999</p><p>Range ₹100-₹200</p><p>Total ₹1,199</p></div>`,
   split: `<div>
@@ -71,6 +73,19 @@ test("page shapes real shops use", { skip, timeout: 90000 }, async (t) => {
   const labels = (page) => page.lines.map((line) => line.label);
   const sent = (page) => JSON.stringify([page.controls, page.lines]);
 
+  await t.test("explicit first-month rate is separate from recurring price", async () => {
+    const page = await read("intro");
+    assert.equal(page.lines[0].intro_amount, "₹99");
+    assert.equal(page.lines[0].intro_months, 1);
+    assert.equal(page.lines[0].amount, "₹799");
+    assert.equal(page.lines[0].period, "monthly");
+  });
+
+  await t.test("a price and an unrelated clock do not make a sale", async () => {
+    const page = await read("plain");
+    assert.equal(page.page_type, "none");
+    assert.equal(page.timer_control, null);
+  });
   await t.test("a coupon keeps its minus sign", async () => {
     const page = await read("coupon");
     assert.deepEqual(amounts(page), ["₹999", "-₹51", "-₹100"]);

@@ -17,6 +17,7 @@ second timer text and reload delays.
 
 from __future__ import annotations
 
+from backend.money import parse_amount
 from backend.schemas import AnalyzeRequest, TimerResult, Verdict
 
 TOLERANCE_SECONDS = 5
@@ -26,6 +27,8 @@ EXPIRY_GRACE_SECONDS = 15
 
 
 def _same_price(a: str | None, b: str | None) -> bool:
+    if parse_amount(a) is not None and parse_amount(a) == parse_amount(b):
+        return True
     return a is not None and b is not None and " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
@@ -68,6 +71,8 @@ def timer_verdict(request: AnalyzeRequest) -> TimerResult:
             verdict=Verdict.NOT_ENOUGH_YET,
             reason="First scan on this page. Scan again after a reload to check the deadline.",
         )
+    if not previous.timer_seconds:
+        return TimerResult(verdict=Verdict.NOT_ENOUGH_YET, reason="No running countdown was recorded.")
     if request.tab_hidden or previous.tab_hidden:
         return TimerResult(
             verdict=Verdict.NOT_ENOUGH_YET,

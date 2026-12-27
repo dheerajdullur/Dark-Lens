@@ -38,9 +38,15 @@
   /* The lines the page's total is made of, by label and amount so two scans of the same page line up. */
   function countedLines(page) {
     const control = (id) => page.controls.find((own) => own.id === id) || null;
+    const seen = new Map();
     return page.lines
       .filter((line) => !line.optional || (control(line.control_id) && control(line.control_id).checked === true))
-      .map((line) => ({ key: line.label + "|" + line.amount, label: line.label, amount_paise: P.amountToPaise(line.amount) || 0 }));
+      .map(line => {
+        const value = P.amountToPaise(line.intro_amount || line.amount);
+        const key = JSON.stringify([line.label, value, line.period]);
+        seen.set(key, (seen.get(key) || 0) + 1);
+        return {key: key + seen.get(key), label: line.label, amount_paise: value};
+      });
   }
 
   /* role "before": a line that is gone later was removed. role "after": a line that was not there before was added. */
@@ -57,7 +63,7 @@
       label,
       total_paise: money && money.due_now_paise !== null ? money.due_now_paise : 0,
       lines: lines.map((line) => Object.assign({ label: line.label, amount_paise: line.amount_paise, state: line.state }, line.note ? { note: line.note } : {})),
-      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : 0
+      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null
     };
   }
 
@@ -67,7 +73,18 @@
     const is = after.result.money;
     const predicted = was.estimated_reduction_paise || 0;
     const observed = was.due_now_paise - is.due_now_paise;
-    const delta = observed - predicted;
+    const left = countedLines(before.page);
+    const right = countedLines(after.page);
+    const removed = left.filter(row => !right.some(other => row.key === other.key));
+    const added = right.filter(row => !left.some(other => row.key === other.key));
+    const changes = [...removed.map(row => ({label:row.label, delta:-row.amount_paise})),
+                     ...added.map(row => ({label:row.label, delta:row.amount_paise}))];
+    const reconciled = changes.every(row => Number.isSafeInteger(row.delta)) &&
+      changes.reduce((sum,row) => sum + row.delta, 0) === -observed;
+    const adjustment = reconciled && changes.filter(row => /\b(bundle|discount|coupon)\b/i.test(row.label))
+      .reduce((sum,row) => sum - row.delta, 0);
+    const explanation = changes.map(row => (row.label || "Unlabelled row") +
+      (row.delta < 0 ? " removed " : " added ") + rupee(Math.abs(row.delta))).join(" · ");
     return {
       id: "recheck",
       label: "Checkout total recheck",
@@ -82,11 +99,8 @@
       after: column("After", after.page, is, before.page, "after"),
       predicted_reduction_paise: predicted,
       observed_reduction_paise: observed,
-      coupled_discount_delta_paise: delta,
-      three_year_note:
-        delta < 0
-          ? "Estimated " + rupee(predicted) + ", observed " + rupee(observed) + ": the page added " + rupee(-delta) + " when the extra was removed."
-          : "The saving matches the estimate.",
+      coupled_discount_delta_paise: adjustment || 0,
+      three_year_note: !reconciled ? "The cause of the change is unclear." : explanation || "No bill rows changed.",
       caveat: "Read on the checkout page before payment. Not a purchase receipt."
     };
   }
@@ -125,7 +139,13 @@
         session.lastError = error;
         throw error;
       }
+      if (fresh.page_type !== "checkout" || fresh.url !== before.page.url) {
+        throw new DarkLensError("STALE_OR_INVALID_RESPONSE", "Review this checkout again", session.scan);
+      }
       const request = Payload.build(fresh, { previous: null, useGemini: false, screenshot: null });
+      const ids = new Set(request.lines.map(line => line.control_id));
+      request.controls = request.controls.filter(c => ids.has(c.id)).map(c => ({id:c.id, checked:c.checked, text:"Line"}));
+      request.lines = request.lines.map(line => ({...line,label:""}));
       let answer;
       try {
         answer = await Api.analyze(session.backendUrl, request, { timeoutMs: session.timeoutMs, fetchImpl: session.fetchImpl });
@@ -177,6 +197,7 @@
   }
 
   async function rememberScan(session, page, request, result) {
+    if (request.page_type !== "sale" || !request.timer_seconds) return;
     const store = Store.createStore(session.storage);
     await store.put(page.url, { saved_at: session.now(), request: Payload.recordOf(request, null, 0).request, scan_id: result.scan_id });
   }

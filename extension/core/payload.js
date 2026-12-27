@@ -34,8 +34,8 @@
       previous: previous || null,
       timer_seconds: sale ? page.timer_seconds : 0,
       price: sale ? page.price : null,
-      controls: page.controls,
-      lines: page.lines,
+      controls: sale ? [] : page.controls,
+      lines: sale ? [] : page.lines,
       displayed_total: page.displayed_total,
       screenshot: screenshot ? String(screenshot).split(",")[1] : null
     };

@@ -41,7 +41,7 @@
     subscription_trap: { category: "hard_to_cancel", title: "Hard to cancel", impact: "high", message_key: null, missing: ["the cancellation process"] },
     stock_claim: { category: "unverified_scarcity", title: "A stock claim cannot be checked", impact: "info", message_key: "unknown_stock", missing: ["live stock, which a browser cannot see"] }
   };
-  const MODE_LABEL = { used: "Gemini (gemini-helium)", not_asked: "Rules and arithmetic, Gemini not asked", failed: "Rules and arithmetic (Gemini failed)" };
+  const MODE_LABEL = { used: "Gemini", not_asked: "Rules and arithmetic, Gemini not asked", failed: "Rules and arithmetic (Gemini failed)" };
 
   /* Badges, by the rule that only says what we can stand behind: a ticked box or a print size read
    * from the page is OBSERVED; an add-on whose rupees add up in the backend's sum is VERIFIED;
@@ -49,7 +49,7 @@
   function badgesFor(type, { verified, counted }) {
     switch (type) {
       case "basket_sneaking":
-        return { assessment: ASSESSMENT.OBSERVED, verification: verified ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN };
+        return { assessment: ASSESSMENT.OBSERVED, verification: verified && counted ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN };
       case "drip_pricing":
         return { assessment: ASSESSMENT.OBSERVED, verification: verified && counted ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN };
       case "interface_interference":
@@ -100,8 +100,11 @@
     }
     const due = paise(money.today);
     const without = paise(money.without_extras);
-    const renewalWith = money.next_year ? paise(money.next_year) : null;
-    const renewalWithout = money.next_year_without_extras ? paise(money.next_year_without_extras) : null;
+    // For introductory plans the API's next_year contains the first twelve months.
+    // Do not present it as a recurring renewal quote.
+    const hasIntro = request.lines.some(line => line.intro_months);
+    const renewalWith = !hasIntro && money.next_year ? paise(money.next_year) : null;
+    const renewalWithout = !hasIntro && money.next_year_without_extras ? paise(money.next_year_without_extras) : null;
     return Object.assign(out, {
       remaining_fee_paise: feeOf(request),
       due_now_paise: due,
@@ -114,7 +117,9 @@
 
   function toFinding(finding, index, { request, page, verified }) {
     const known = TYPES[finding.type] || { category: finding.type, title: finding.type, impact: "moderate", message_key: null, missing: [] };
-    const counted = request.lines.some((line) => line.control_id === finding.control_id);
+    const counted = request.lines.some((line) => line.control_id === finding.control_id &&
+      (finding.type !== "basket_sneaking" || (line.optional &&
+        request.controls.some(c => c.id === line.control_id && c.checked === true))));
     const badges = badgesFor(finding.type, { verified, counted });
     const evidence = [finding.control_id];
     if (finding.type === "basket_sneaking" && page.total_control) {

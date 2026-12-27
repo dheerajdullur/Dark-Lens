@@ -78,7 +78,13 @@
       session.capture = null;
       session.timerSamples = null;
       const scan = Base.beginScan(session, page.url);
-      // No total and no countdown: nothing to look at, said plainly instead of sent.
+      // An expired offer can lose the timer entirely. Only resume a recorded running deadline.
+      if (page.page_type === "none" && page.price) {
+        const prior = await root.DarkLensComparisonProvider.previousScanOf(session,page);
+        if (prior?.timer_seconds > 0 && page.time_ms >= prior.time_ms + prior.timer_seconds * 1000) {
+          page.page_type = "sale";
+        }
+      }
       if (page.page_type === "none") {
         session.lastError = new DarkLensError("NOTHING_TO_CHECK", "No checkout total and no countdown on this page.", scan);
         throw session.lastError;

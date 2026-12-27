@@ -38,6 +38,17 @@
   let elements = new Map();
   let carried = new WeakSet();
 
+  // Only the explicit one-month introductory pattern is supported.
+  function introductory(text, amounts) {
+    if (amounts.length !== 2 || amounts.some(a => a.paise < 0)) return {};
+    const [first, next] = amounts;
+    const between = text.slice(first.index + first.raw.length, next.index);
+    const suffix = text.slice(next.index + next.raw.length);
+    if (!/^\s*(?:for\s+)?(?:the\s+)?(?:first month|month (?:one|1))[., ]+(?:then|renews? at)\s*$/i.test(between) ||
+        !/^\s*(?:\/\s*month|monthly|(?:each|per|a) month)\b/i.test(suffix)) return {};
+    return {intro_amount:first.amount, intro_months:1};
+  }
+
   function describe() {
     elements = new Map();
     carried = new WeakSet();
@@ -146,6 +157,7 @@
           entry,
           label: P.maskSensitiveText(P.labelBefore(text, first.index) || P.cleanText(text.slice(last.index + last.raw.length))),
           amount: members[members.length - 1].amount,
+          intro: members.length === 2 ? introductory(text, rowAmounts) : {},
           period: P.periodOf(text),
           optional: false
         });
@@ -165,6 +177,7 @@
         entry: tickable.entry,
         label: P.maskSensitiveText(P.labelBefore(text, shown[0].index) || text),
         amount: shown[shown.length - 1].amount,
+        intro: amounts.length === 2 ? introductory(text, shown) : {},
         period: P.periodOf(text),
         optional: true
       });
@@ -214,7 +227,7 @@
 
     const demoTime = findDemoTime(textNodes, now);
     return Object.assign(base, {
-      page_type: total ? "checkout" : occurrences.length ? "sale" : "none",
+      page_type: total ? "checkout" : timer && occurrences.length ? "sale" : "none",
       time_ms: demoTime === null ? now : demoTime,
       demo_time: demoTime === null ? null : P.formatClock(demoTime),
       timer_seconds: timer ? timer.seconds : 0,
@@ -228,7 +241,8 @@
         label: line.label,
         amount: line.amount,
         period: line.period,
-        optional: line.optional
+        optional: line.optional,
+        ...line.intro
       })),
       private_regions: privateRegions()
     });
@@ -621,7 +635,8 @@
     if (!candidates.length) {
       return null;
     }
-    const chosen = candidates.find((candidate) => candidate.withWords) || candidates[0];
+    const chosen = candidates.find((candidate) => candidate.withWords);
+    if (!chosen) return null;
     return { seconds: chosen.seconds, boxEl: chosen.boxEl };
   }
 

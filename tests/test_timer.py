@@ -70,9 +70,14 @@ def test_expired_timer() -> None:
     # Once the promised end time + grace has passed, a zero or missing timer means "ended".
     assert _verdict(time_ms=T0 + 900_000 + EXPIRY_GRACE_SECONDS * 1000, timer_seconds=0, price="₹699", previous=FIRST_SCAN)[0] == "consistent"
     assert _verdict(time_ms=T0 + 900_000 + EXPIRY_GRACE_SECONDS * 1000, timer_seconds=None, price="₹499", previous=FIRST_SCAN)[0] == "contradicted"
-    # The previous scan may itself have seen an expired timer; its end time is then its scan time.
+    # A previous zero is not evidence of a running timer.
     later = PreviousScan(time_ms=T0 + 900_000, timer_seconds=0, price="₹499")
-    assert _verdict(time_ms=T0 + 1_000_000, timer_seconds=0, price="₹499", previous=later)[0] == "contradicted"
+    assert _verdict(time_ms=T0 + 1_000_000, timer_seconds=0, price="₹499", previous=later)[0] == "not_enough_yet"
+
+
+def test_formatting_is_not_a_price_change() -> None:
+    verdict, _ = _verdict(time_ms=T0 + 930_000, timer_seconds=0, price="INR 499.00", previous=FIRST_SCAN)
+    assert verdict == "contradicted"
 
 
 def test_zero_filled_previous_counts_as_a_first_scan() -> None:
