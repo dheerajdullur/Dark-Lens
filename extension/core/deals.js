@@ -35,7 +35,7 @@
       url: location.href, title, sku, price, variants, quantity, unknownQty, method,
       reference: one("del,s,.compare-at-price,.price-item--regular"),
       total: one(".grand-total,.order-total,#total,[data-order-total]"),
-      claims: lines.filter(s => /delivery|delivered|arrives|tomorrow|ends|expires|left|today|last chance|remaining|off\b/i.test(s)).slice(0, 40),
+      claims: lines.filter(s => /fee|surcharge|handling charge|delivery|delivered|arrives|tomorrow|ends|expires|left|today|last chance|remaining|off\b/i.test(s)).slice(0, 40),
       offset: demo ? Number(document.body.dataset.minutes || 0) : null,
       hidden: document.hidden
     };

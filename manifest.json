@@ -18,6 +18,7 @@
   "side_panel": {
     "default_path": "extension/sidepanel.html"
   },
+  "optional_host_permissions": ["https://*/*", "http://localhost/*"],
   "host_permissions": [
     "http://127.0.0.1:8000/*"
   ]
