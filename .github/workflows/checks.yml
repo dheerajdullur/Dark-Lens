@@ -6,8 +6,11 @@ jobs:
   regression:
     runs-on: windows-latest
     timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses 64-character SHA-256 object IDs.
+      - uses: actions/checkout@v6.1.0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"

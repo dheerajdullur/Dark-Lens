@@ -1,6 +1,6 @@
 # How DarkLens compares offers
 
-**Check deal locally** takes one snapshot per click. Use it with a single product whose name, price and selected terms are visible. The offer reader runs in the main frame under activeTab. It does not follow links, place orders, change the payment method, track background browsing or query reputation services.
+**Check deal locally** takes one snapshot per click. Auto Shield also checks visible pages on explicitly enabled hosts and can save samples on load and when offer terms change. Per-host preferences retain the hostname locally. Clear history leaves these preferences intact. Use it with a single product whose name, price and selected terms are visible. The offer reader runs in the main frame under activeTab. It does not follow links, place orders, change the payment method, track background browsing or query reputation services.
 
 ## Evidence and limits
 

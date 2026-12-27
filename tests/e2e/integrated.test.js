@@ -277,6 +277,43 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     const panelWidth = await assertReadable("start");
     await shot("01-start");
 
+    // No content until opted in. Use the test extension's loopback host grant.
+    const hasLayer = () => page.evaluate("!!document.querySelector('darklens-notice')");
+    const badgeText = () => panel.evaluate("(async()=>chrome.action.getBadgeText({tabId:(await chrome.tabs.query({active:true,currentWindow:true}))[0].id}))()");
+    assert.equal(await hasLayer(),false);
+    await clickPanel("Auto Shield");
+    await waitPanel("Auto Shield on");
+    await waitPanel("Paid extra selected");
+    await waitFor(hasLayer,{what:"checkout markers"});
+    await waitFor(async()=>Number(await badgeText())>=1,{what:"tab badge"});
+    await clickPanel("Evidence");
+    await waitPanel("Hard-to-read fee");
+    await assertReadable("auto evidence");
+    await shot("21-auto-evidence");
+    await page.clickSelector("#protect");
+    await waitFor(async()=>!(await panelText()).includes("Paid extra selected"),{what:"updated checkboxes"});
+    await clickPanel("Overview");
+    await clickPanel("Floating alerts");
+    await sleep(300);
+    await page.reload();
+    await waitPanel("Paid extra selected");
+    await clickPanel("Dark theme");
+    await waitFor(()=>panel.evaluate("document.documentElement.dataset.theme==='dark'"),{what:"dark theme"});
+    await shot("22-dark");
+    await clickPanel("Dark theme");
+    await sleep(300);
+    await clickPanel("Mark findings on the page");
+    await waitFor(async()=>!await hasLayer(),{what:"annotations hidden"});
+    await waitFor(()=>panel.evaluate("document.querySelectorAll('.ds-toggle')[2].getAttribute('aria-checked')==='false'"),{what:"mark preference saved"});
+    await clickPanel("Auto Shield");
+    await waitPanel("Manual");
+    await waitFor(async()=>!await badgeText(),{what:"badge cleared"});
+    assert.equal((await requests()).length,0,"automatic checks are local");
+    await page.reload();
+    await waitPanel(START);
+    await sleep(800);
+    assert.equal(await hasLayer(),false);
+
     // ---- Phase 2: the checkout, masked picture, Gemini's findings ----
     await scan();
     await waitPanel(PREVIEW);
@@ -552,6 +589,9 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     }
     await waitPanel("Today is the same");
     await waitPanel("Same price observed after");
+    await clickPanel("History");
+    await waitPanel("Daily observations");
+    assert.equal(await panel.evaluate("document.querySelectorAll('.ds-chart circle').length"),4);
     await shot("20-deal-history");
     await goTo(demo.url + "/offers.html?shop=honest");
     await sample("Online total ₹89");

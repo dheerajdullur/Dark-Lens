@@ -185,7 +185,9 @@
         if (state.configuring) return;
         state.configuring = true;
         try {
-          const next = await adapters.shield.configure(field,value);
+          const setting = adapters.shield.configure(field,value);
+          render();
+          const next = await setting;
           state.site = next;
           if (field === "enabled") state.deal = value ? next.report : null;
         } catch (err) {

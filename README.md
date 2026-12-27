@@ -2,6 +2,16 @@
 
 A Chrome side panel and a small Python backend that point out dark patterns on a checkout or sale page, in plain words and with the real numbers.
 
+## Auto Shield
+
+Open a shop, click the DarkLens toolbar icon, then **Settings → Auto Shield**. Chrome can ask to access that HTTPS host. Enable only on sites where you want local checks across visits. No access to all shops is granted at installation. The local demo also works on 127.0.0.1.
+
+Try [the simulated checkout](http://127.0.0.1:8080/checkout.html) after starting the demo server below. Enable Auto Shield and open **Evidence**. The extension highlights a selected ₹399 extra and a faint ₹49 fee. Untick the extra yourself and watch its warning disappear. Floating alerts and page markings can be turned off separately. The dark theme applies to the panel. Turn Auto Shield off to unregister future automatic scans for that host.
+
+**Overview** summarises the current check, **Evidence** links findings to page elements where possible and **History** charts up to 30 sampled days for the current product. The toolbar count is per tab. Grey indicates insufficient evidence, blue a local scan, amber a finding and red repeated deadline discrepancies. Green means no flags in supported checks after several sampled days. No colour guarantees a merchant is safe.
+
+Auto Shield sends no screenshots or Gemini requests. It scans the top frame on load and relevant page changes, saves supported offer samples locally and displays short-lived alerts only where there is room. A ticked option is currently selected. The extension cannot tell who selected it. **Review this offer** remains separate.
+
 ## Try deal history without an API key
 
 Use Python 3.12+ to run the fictional shops from a checkout of this branch.
