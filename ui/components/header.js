@@ -21,7 +21,7 @@
         el("div", { className: "dl-brand-mark" }, [createBrandIcon()]),
         el("div", { className: "dl-brand-text" }, [
           el("div", { className: "dl-brand-name", text: "DarkLens" }),
-          el("div", { className: "dl-brand-sub", text: t.appSub }),
+          el("div", { className: "dl-brand-sub", text: state.isMock ? t.appSub : "Offer & checkout protection" }),
         ]),
       ]),
       // Language toggle is shown only in mock/preview mode until live finding sentences are translated.
@@ -44,7 +44,7 @@
               }),
             ),
           )
-        : null,
+        : state.screen === "start" ? el("button",{type:"button",className:"ds-settings",text:"Settings",onclick:actions.settings}) : null,
     ]);
   }
 
@@ -66,10 +66,7 @@
 
     return el("footer", { className: "dl-footer" }, [
       el("span", { text: modeText }),
-      el("span", {
-        className: "dl-mono",
-        text: state.isMock ? t.footerMock : "Adapter: live",
-      }),
+      state.isMock ? el("span",{className:"dl-mono",text:t.footerMock}) : null,
     ]);
   }
 

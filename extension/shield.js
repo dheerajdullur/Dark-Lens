@@ -127,6 +127,7 @@
       layer.append(toast);
       hideTimer = setTimeout(()=>toast?.remove(),12000);
     }
+    if (!toast && !layer.querySelector(".mark")) return removeLayer();
     document.documentElement.append(host);
     locate();
     // Move away from visible controls under the notification.

@@ -33,28 +33,8 @@
   /* --------------------------------------------------------------------------
    * 1. START (initial / idle state ready for user action)
    * ------------------------------------------------------------------------ */
-  function dealCard(state, actions) {
-    const report = state.deal;
-    return el("section", {className:"dl-card dl-deal"}, [
-      el("span", {className:"dl-section-label",text:"Deal history · on this device"}),
-      el("h2", {className:"dl-title",text:report?.heading || "Is this price unusual?"}),
-      el("p", {className:"dl-subtitle",text:"Save a local sample of this product, its offer and selected payment terms. No upload."}),
-      el("button",{type:"button",className:"dl-btn dl-btn-primary",disabled:state.dealBusy,
-        text:state.dealBusy ? "Checking…" : "Check deal locally",onclick:()=>actions.checkDeal()}),
-      ...(report?.notes || []).map(text => el("p",{className:"dl-deal-note",text})),
-      report?.rows.length ? el("details",{},[
-        el("summary",{text:"Recent daily prices · IST"}),
-        ...report.rows.map(text => el("p",{className:"dl-subtitle",text})),
-        el("p",{className:"dl-subtitle",text:"Check the variant and quantity. These samples cannot establish intent or fulfilment."})
-      ]) : null,
-      el("button",{type:"button",className:"dl-btn dl-btn-secondary",disabled:state.dealBusy,
-        text:"Clear all scan history",onclick:()=> {
-          if (global.confirm("Delete all saved product and countdown history on this device?")) actions.checkDeal(true);
-        }})
-    ]);
-  }
-
   function renderStart(state, actions) {
+    if (!state.isMock) return global.DarkLensDashboard(state,actions);
     const t = getStrings(state.locale);
     const ctx = state.context;
 
@@ -81,7 +61,6 @@
           onclick: () => actions.startLocalScan(),
         }),
       ]),
-      ...(!state.isMock ? [dealCard(state, actions)] : []),
       el("section", { className: "dl-card" }, [
         el("p", { className: "dl-section-label", text: "What this check covers" }),
         el(

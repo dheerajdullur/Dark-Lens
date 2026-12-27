@@ -1,0 +1,100 @@
+/* Live start screen. All page strings are placed into text nodes. */
+(function (global) {
+  "use strict";
+  const {el,formatINR} = global.DarkLensHelpers;
+  const label = text=>el("div",{className:"ds-label",text});
+  const note = text=>el("p",{className:"dl-subtitle",text});
+  const button = (text,onclick,kind="secondary",disabled=false)=>el("button",{
+    type:"button",className:"dl-btn dl-btn-"+kind,text,onclick,disabled
+  });
+  function chart(rows) {
+    const values = rows.map(row=>row[1]);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const fmt = at=>new Date(at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata",day:"numeric",month:"short"});
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 300 80");
+    svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","Daily sampled prices, "+formatINR(low)+" to "+formatINR(high));
+    const points = values.map((v,i)=>[rows.length===1 ? 150 : 7+i*286/(rows.length-1),high===low ? 40 : 71-(v-low)*62/(high-low)]);
+    function shape(tag,attrs) {
+      const node = document.createElementNS(svg.namespaceURI,tag);
+      for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+      svg.append(node);
+      return node;
+    }
+    for (const y of [9,40,71]) shape("path",{d:"M0 "+y+" H300",stroke:"var(--dl-border)","stroke-dasharray":"4 4"});
+    shape("polyline",{points:points.join(" "),fill:"none",stroke:"currentColor","stroke-width":2.5,"stroke-linejoin":"round"});
+    points.forEach(([cx,cy],i)=>{
+      const point = shape("circle",{cx,cy,r:4,fill:"currentColor",stroke:"var(--dl-surface)","stroke-width":1.5});
+      const title = document.createElementNS(svg.namespaceURI,"title");
+      title.textContent = fmt(rows[i][0])+" · "+formatINR(values[i]);
+      point.append(title);
+    });
+    return el("section",{className:"dl-card ds-chart"},[
+      label("Last price per sampled day · IST"),svg,
+      el("div",{className:"ds-split"},[fmt(rows[0][0]),fmt(rows.at(-1)[0])]),
+      note("Low "+formatINR(low)+" · High "+formatINR(high)+" · "+rows.length+" samples"),
+      el("details",{},[el("summary",{text:"Daily observations"}),...rows.slice().reverse().map(([at,p])=>note(fmt(at)+" · "+formatINR(p)))])
+    ]);
+  }
+  function dashboard(state,actions) {
+    const site = state.site || {};
+    const report = state.deal;
+    const signals = report?.signals || [];
+    const tab = state.dealTab || "Overview";
+    const level = state.dealBusy ? "scanning" : report?.level || "idle";
+    const verdict = {high:"Repeated discrepancies",review:"Worth a closer look",clear:"No flags in checked items",
+      scanning:"Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level];
+    function toggle(field,title) {
+      return el("button",{className:"ds-toggle",type:"button",role:"switch","aria-checked":String(!!site[field]),
+        disabled:state.configuring,onclick:()=>actions.configure(field,!site[field])},[title,el("span",{"aria-hidden":"true"})]);
+    }
+    const findings = signals.map((s,i)=>el("details",{className:"dl-card ds-finding",open:tab==="Evidence" || i===0 || s.strong},[
+      el("summary",{},[el("b",{text:i+1}),s.title]),note(s.reason),
+      s.linked ? button("Show on page",()=>actions.focusDeal(i)) : null
+    ]));
+    const hero = el("section",{className:"dl-card ds-hero ds-"+level,"aria-live":"polite"},[
+      el("div",{className:"ds-split"},[label(site.host || state.context.siteLabel),
+        el("span",{className:"ds-tag",text:site.enabled ? "Auto Shield on" : "Manual"})]),
+      el("h1",{text:verdict}),
+      note(report ? (report.heading || "Current page") + " · "+signals.length+" flag"+(signals.length===1?"":"s")
+        : "Check visible prices and paid extras on this device. No upload."),
+      report?.simulation ? label("Simulated shop") : null,
+      button(state.dealBusy ? "Checking…" : "Check deal locally",()=>actions.checkDeal(),"primary",state.dealBusy)
+    ]);
+    const controls = el("section",{className:"dl-card ds-options"},[
+      label("Site controls"),
+      site.supported ? toggle("enabled","Auto Shield") : note("Open an HTTPS shop and click the DarkLens icon to enable automatic checks."),
+      site.supported ? note("On this host, automatically check visible offers and save local price samples. No screenshots or Gemini calls.") : null,
+      site.enabled ? toggle("alerts","Floating alerts") : null,
+      site.supported ? toggle("marks","Mark findings on the page") : null,
+      toggle("dark","Dark theme"),
+      button("Clear all scan history",()=>{
+        if (global.confirm("Remove saved offer and countdown history for all sites?")) actions.checkDeal(true);
+      })
+    ]);
+    const nav = el("nav",{className:"ds-nav","aria-label":"Deal details"},["Overview","Evidence","History"].map(name=>
+      el("button",{type:"button",text:name,"aria-pressed":String(tab===name),onclick:()=>actions.dealTab(name)})));
+    const deep = el("section",{className:"dl-card ds-deep"},[
+      label("Checkout review"),note("Preview a masked checkout before sending it to Gemini. Sale reviews send price and timing to the backend."),
+      button("Review this offer",()=>actions.startLocalScan())
+    ]);
+    const pay = report?.payment;
+    const payment = pay ? el("section",{className:"dl-card ds-pay"},[label("Observed totals"),
+      el("div",{className:"ds-split"},["online","cod"].map(key=>el("div",{},[
+        label(key==="cod"?"COD":"Online"),el("strong",{text:formatINR(pay[key])}),
+        pay[key+"Days"]!=null ? note(pay[key+"Days"]+" day estimate") : null
+      ]))),note("Compare the same cart and destination.")]) : null;
+    const notes = report?.notes.filter(n=>!signals.some(s=>s.reason===n) && !n.startsWith("Simulated shop")) || [];
+    const summary = notes.length ? el("section",{className:"dl-card ds-summary"},[
+      label("Observations"), ...notes.map(note)
+    ]) : null;
+    if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices) :
+      note("Check a single product to start a local price history."),summary,controls];
+    if (tab==="Evidence") return [hero,nav,...findings,payment,summary,
+      note("Observations cannot verify inventory, fulfilment or a seller’s intent."),deep];
+    return [hero,nav,...findings,payment,summary,deep,controls];
+  }
+  global.DarkLensDashboard = dashboard;
+})(window);

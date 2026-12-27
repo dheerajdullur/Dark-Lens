@@ -51,6 +51,11 @@
   // A different active tab, or the active tab reloaded: back to Start with the new page's context.
   // Background tab updates are ignored so they never wipe an active review or demo.
   if (isChromeExt) {
+    chrome.runtime.onMessage.addListener((message,sender)=>{
+      if (sender.tab && ["updated","evidence"].includes(message.dl)) {
+        controller.actions.refreshShield(sender.tab.id,message.dl==="evidence");
+      }
+    });
     let activeTabId = null;
     const syncActiveTab = () => {
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {

@@ -88,6 +88,7 @@
         renderFooter(state),
       ]);
 
+      if (!state.isMock) document.documentElement.dataset.theme = state.site?.dark ? "dark" : "light";
       mountEl.replaceChildren(panel);
       onStateChange(getPublicState());
     }
@@ -170,6 +171,46 @@
         showNotice(`Ref: ${text}`);
       },
 
+      dealTab(tab) {
+        state.dealTab = tab;
+        render();
+      },
+
+      settings() {
+        actions.dealTab("Overview");
+        mountEl.querySelector(".ds-options")?.scrollIntoView({block:"start"});
+      },
+
+      async configure(field,value) {
+        if (state.configuring) return;
+        state.configuring = true;
+        try {
+          const next = await adapters.shield.configure(field,value);
+          state.site = next;
+          if (field === "enabled") state.deal = value ? next.report : null;
+        } catch (err) {
+          showNotice(err.message || "Could not change this site’s settings.");
+        } finally {
+          state.configuring = false;
+          render();
+        }
+      },
+
+      focusDeal(index) {
+        adapters.shield.send("focus",index);
+      },
+
+      async refreshShield(tabId,evidence=false) {
+        if (!adapters.shield || state.screen !== SCREENS.START || state.dealBusy || state.configuring) return;
+        const revision = dealRevision;
+        const next = await adapters.shield.get();
+        if (revision !== dealRevision || state.screen !== SCREENS.START || (tabId && tabId !== next.tabId)) return;
+        state.site = next;
+        state.deal = next.report;
+        if (evidence) state.dealTab = "Evidence";
+        render();
+      },
+
       async checkDeal(clear = false) {
         if (state.dealBusy) return;
         const revision = ++dealRevision;
@@ -178,7 +219,10 @@
         try {
           const result = clear
             ? await adapters.deals.clear().then(() => ({heading:"History cleared",notes:[],rows:[]}))
-            : await adapters.deals.scan();
+            : await adapters.shield.scan();
+          if (clear) await adapters.shield.send("clear");
+          if (!result) throw Error("Could not scan");
+          state.dealTab = "Overview";
           if (revision === dealRevision) state.deal = result;
         } catch (_) {
           if (revision === dealRevision) showNotice(clear ? "Could not clear history" : "Open a product and click the extension icon again");
@@ -199,10 +243,16 @@
 
         if (state.screen === SCREENS.START) {
           dealRevision++;
+          state.dealTab = "Overview";
+          state.site = null;
           state.deal = null;
           state.dealBusy = false;
           // A fresh look at the active tab: new context, and nothing left over from the last page.
           state.context = await adapters.pageReader.getContext();
+          if (adapters.shield) {
+            await adapters.shield.send("resume");
+            await actions.refreshShield();
+          }
           state.preview = null;
           state.results = null;
           state.comparison = null;
@@ -237,6 +287,7 @@
         render();
 
         try {
+          if (adapters.shield) await adapters.shield.send("pause");
           await adapters.pageReader.readSnapshot({ signal: ctrl.signal });
           state.preview = await adapters.privacyMasker.buildMaskedPreview({ signal: ctrl.signal });
           clearTimers();
@@ -391,6 +442,7 @@
       if (options.initialCompareVariant) state.compareVariant = options.initialCompareVariant;
       state.screen = screens[startScreen] ? startScreen : SCREENS.START;
       await ensureDataForScreen(state.screen);
+      if (adapters.shield) await actions.refreshShield();
       render();
       return { actions, getPublicState };
     }
