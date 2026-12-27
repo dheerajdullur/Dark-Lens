@@ -32,6 +32,22 @@
     return out;
   }
 
+  /* A frame's regions, measured in the frame's own CSS pixels, as boxes in the top page's CSS pixels.
+   * box: the frame's content box in the top page, with its untransformed and transformed sizes.
+   * frameViewport: the width and height the frame shows, in its own pixels. They match the box
+   * exactly unless the frame is scaled, zoomed by the page or transformed: then nothing is known
+   * about where its fields lie, and the answer is null, so the frame is painted over whole. */
+  function intoFrame(regions, box, frameViewport) {
+    if (!box || !frameViewport) {
+      return null;
+    }
+    const same = (a, b) => Math.abs(a - b) <= 1;
+    if (!same(box.width, frameViewport.width) || !same(box.height, frameViewport.height) || !same(box.outerWidth, box.offsetWidth) || !same(box.outerHeight, box.offsetHeight)) {
+      return null;
+    }
+    return regions.map((region) => Object.assign({}, region, { x: region.x + box.x, y: region.y + box.y }));
+  }
+
   function paint(context, boxes, scaleX, scaleY) {
     for (const box of boxes) {
       const x = Math.floor(box.x * scaleX);
@@ -83,7 +99,7 @@
     });
   }
 
-  const api = { PAD, FILL, isShown, paintable, paint, mask };
+  const api = { PAD, FILL, isShown, paintable, paint, intoFrame, mask };
 
   if (typeof module === "object" && module.exports) {
     module.exports = api;

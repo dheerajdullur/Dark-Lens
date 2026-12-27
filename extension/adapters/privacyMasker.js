@@ -50,7 +50,7 @@
       if (!tab || !session.page) {
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page to picture. Read the page first.");
       }
-      const measured = await TabReader.measureRegions(chrome, tab.id);
+      const measured = await TabReader.measureRegions(chrome, tab.id, session.frameId);
       session.regions = measured.regions.map((region, index) =>
         Object.assign({}, region, { id: "r" + index, visible: region.kind === "text" && session.switches.get("r" + index) === true })
       );

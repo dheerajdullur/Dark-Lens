@@ -119,7 +119,7 @@
       }
       let fresh;
       try {
-        fresh = await TabReader.read(chrome, session.tab.id);
+        fresh = await TabReader.read(chrome, session.tab.id, session.frameId);
       } catch (_) {
         const error = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens read the tab again.", session.scan);
         session.lastError = error;
@@ -136,7 +136,7 @@
         session.lastError = error;
         throw error;
       }
-      const after = { page: fresh, result: Analyzer.toResult(answer, { request, page: fresh, scan: session.scan, mode: "cloud-deep-scan", tab: session.tab }) };
+      const after = { page: fresh, result: Analyzer.toResult(answer, { request, page: fresh, scan: session.scan, mode: "cloud-deep-scan", tab: session.tab, framed: session.frameId !== null }) };
       if (!after.result.money || after.result.money.due_now_paise === null) {
         const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the total of the page now could not be checked", session.scan);
         session.lastError = error;

@@ -59,6 +59,24 @@
       }
     }
 
+    /* What the error screen's technical reference says when Chrome keeps us out. */
+    function denied(tab, what) {
+      session.lastError = new DarkLensError("TAB_ACCESS_DENIED", what + " Click the DarkLens toolbar icon once on that tab" + (tab && tab.title ? " (" + tab.title + ")" : "") + ".", session.scan);
+      return session.lastError;
+    }
+
+    /* Asks for origins now, while the button press still counts as a user gesture (Chrome stops
+     * counting it after about 5 seconds, so nothing slow comes first). Resolves to what went
+     * wrong when they were not given: refused, or Chrome would not ask. */
+    async function askAccess(origins) {
+      const answerYes = " Answer Yes when Chrome asks whether DarkLens may read the site.";
+      try {
+        return (await chrome.permissions.request({ origins })) ? null : "Chrome was not allowed to read " + origins.join(", ") + "." + answerYes;
+      } catch (err) {
+        return "Chrome did not ask for " + origins.join(", ") + ": " + (err && err.message ? err.message : err) + "." + answerYes;
+      }
+    }
+
     async function readSnapshot(options) {
       const signal = options && options.signal;
       checkAborted(signal);
@@ -67,12 +85,45 @@
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page tab to read.");
       }
       session.tab = tab;
+      session.frameId = null;
+      if (!(await TabReader.reachable(chrome, tab.id))) {
+        // Chrome keeps the extension out of the page itself. The one origin it may be asked for is
+        // this page's; a page whose address Chrome hides (browser pages, the Web Store) has none.
+        const own = TabReader.pattern(tab.url);
+        const failure = own ? await askAccess([own]) : "Chrome did not let DarkLens read this tab.";
+        if (failure) {
+          throw denied(tab, failure);
+        }
+      }
       let page;
+      let placed;
       try {
         page = await TabReader.read(chrome, tab.id);
+        // No total on the page: the checkout may sit in a frame of another site, a cart widget say.
+        // Read the page's visible frames until one shows a total.
+        if (page.displayed_total === null) {
+          placed = await TabReader.frames(chrome, tab.id);
+          if (placed.unreached.length) {
+            const failure = await askAccess(placed.unreached);
+            if (failure) {
+              throw denied(tab, failure);
+            }
+            placed = await TabReader.frames(chrome, tab.id);
+          }
+          for (const frame of placed.frames) {
+            const inner = await TabReader.read(chrome, tab.id, frame.frameId).catch(() => null);
+            if (inner && inner.displayed_total !== null) {
+              page = inner;
+              session.frameId = frame.frameId;
+              break;
+            }
+          }
+        }
       } catch (err) {
-        session.lastError = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens read this tab. Click the DarkLens toolbar icon once to allow it." + (err && err.message ? " (" + err.message + ")" : ""));
-        throw session.lastError;
+        if (err instanceof DarkLensError) {
+          throw err;
+        }
+        throw denied(tab, "Chrome did not let DarkLens read this tab. (" + (err && err.message ? err.message : err) + ")");
       }
       session.page = page;
       session.capture = null;
@@ -132,10 +183,10 @@
       readSnapshot,
       getLoadingSteps,
       highlight(controlId) {
-        return session.tab ? TabReader.outline(chrome, session.tab.id, [controlId], controlId) : null;
+        return session.tab ? TabReader.outline(chrome, session.tab.id, [controlId], controlId, session.frameId) : null;
       },
       clear() {
-        return session.tab ? TabReader.clear(chrome, session.tab.id) : null;
+        return session.tab ? TabReader.clear(chrome, session.tab.id, session.frameId) : null;
       }
     };
   }

@@ -78,10 +78,15 @@ function memoryStorage() {
   };
 }
 
-function fakeChrome(page) {
+/* Chrome as the adapters use it for one tab. page is the top page; frames are the visible iframes
+ * of it, in page order: { frameId, src, page, box, reachable }, reachable being whether Chrome
+ * lets the extension script that frame. asked records every permissions.request. */
+function fakeChrome(page, frames = []) {
   const calls = [];
-  return {
+  const asked = [];
+  const chrome = {
     calls,
+    asked,
     runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
     tabs: {
       query: async () => [{ id: 7, windowId: 3, url: page.url, title: page.title }],
@@ -93,27 +98,88 @@ function fakeChrome(page) {
     scripting: {
       async executeScript(options) {
         calls.push(options);
-        const source = options.func.toString();
-        if (options.files) {
-          return [{}];
+        const target = options.target;
+        const frame = target.frameIds ? frames.find((own) => own.frameId === target.frameIds[0]) || null : null;
+        if (target.frameIds && !frame) {
+          throw new Error("Frame with ID " + target.frameIds[0] + " was removed.");
         }
+        if (frame && !frame.reachable) {
+          throw new Error("Cannot access contents of the page. Extension manifest must request permission to access the respective host.");
+        }
+        if (options.files || target.allFrames) {
+          const ids = target.allFrames ? [0].concat(frames.filter((own) => own.reachable).map((own) => own.frameId)) : [0];
+          return ids.map((frameId) => ({ frameId }));
+        }
+        const source = options.func.toString();
+        const shown = frame ? frame.page : page; // a frame's own page, as a real read gives it
+        const copy = (value) => JSON.parse(JSON.stringify(value));
         if (source.includes("Boolean(globalThis.darklens)")) {
           return [{ result: true }];
         }
         if (source.includes("describe()")) {
-          return [{ result: JSON.parse(JSON.stringify(page)) }]; // a copy, as a real read gives a fresh snapshot
+          return [{ result: copy(shown) }];
+        }
+        if (source.includes('querySelectorAll("iframe")')) {
+          return [{ result: frames.map((own) => Object.assign({ src: own.src }, own.box)) }]; // pingFrames
+        }
+        if (source.includes("__darklensFrames")) {
+          // The top page's regions without frame args[0]'s own, that one apart with its place.
+          const own = options.args[0] >= 0 ? frames[options.args[0]] : null;
+          return [{
+            result: {
+              regions: page.private_regions.filter((region) => !(own && region.kind === "frame" && region.x === own.box.x && region.y === own.box.y)),
+              frame: own ? { x: own.box.x, y: own.box.y, width: own.box.width, height: own.box.height, kind: "frame", label: "Embedded frame", toggleable: false } : null,
+              box: own ? own.box : null,
+              viewport: page.viewport
+            }
+          }];
         }
         if (source.includes("regions()")) {
-          return [{ result: { regions: page.private_regions, viewport: page.viewport } }];
+          return [{ result: { regions: copy(shown.private_regions), skipped: [], viewport: shown.viewport } }];
         }
         if (source.includes("timer()")) {
-          return [{ result: { at: Date.now(), timer: { seconds: page.timer_seconds, text: "x" } } }];
+          return [{ result: { at: Date.now(), timer: { seconds: shown.timer_seconds, text: "x" } } }];
         }
-        return [{}];
+        if (source.includes("__darklensPing")) {
+          return [{ result: frame ? { index: frames.indexOf(frame), origin: new URL(frame.src).origin } : null }]; // awaitPing
+        }
+        return [{ result: true }];
+      }
+    },
+    permissions: {
+      // The shopper's answer: given, unless a test says otherwise, and then for those origins' frames.
+      async request({ origins }) {
+        asked.push(origins);
+        for (const own of frames) {
+          if (origins.includes(new URL(own.src).origin + "/*")) {
+            own.reachable = true;
+          }
+        }
+        return true;
       }
     },
     storage: memoryStorage()
   };
+  return chrome;
+}
+
+/* A shop page with no total of its own that shows the checkout in a frame of another site, beside
+ * a second frame of that site (a prewarmed checkout, say) and the shop's own search field. */
+function framedCheckout() {
+  const top = Object.assign(checkoutPage(), { page_type: "none", displayed_total: null, total_control: null, lines: [], controls: [], url: "https://ditchtheguilt.fit/cart", title: "DTG · Cart" });
+  top.private_regions = [
+    { x: 20, y: 20, width: 200, height: 30, kind: "input", inputType: "text", label: "Search", toggleable: false },
+    { x: 40, y: 200, width: 500, height: 400, kind: "frame", label: "Embedded frame", toggleable: false },
+    { x: 560, y: 200, width: 300, height: 400, kind: "frame", label: "Embedded frame", toggleable: false }
+  ];
+  const cart = Object.assign(checkoutPage(), { url: "https://checkout.shopflo.co/stable?page=cart", title: "Shopflo checkout", viewport: { width: 500, height: 400 } });
+  const prewarm = Object.assign(checkoutPage(), { page_type: "none", displayed_total: null, total_control: null, lines: [], controls: [], private_regions: [], url: "https://checkout.shopflo.co/stable?prewarm=true", viewport: { width: 300, height: 400 } });
+  const box = { x: 40, y: 200, width: 500, height: 400, outerWidth: 500, outerHeight: 400, offsetWidth: 500, offsetHeight: 400 };
+  const frames = [
+    { frameId: 4, src: cart.url, page: cart, box, reachable: false },
+    { frameId: 5, src: prewarm.url, page: prewarm, box: Object.assign({}, box, { x: 560, width: 300, outerWidth: 300, offsetWidth: 300 }), reachable: false }
+  ];
+  return { top, frames, cart };
 }
 
 const maskImpl = async (dataUrl, regions, viewport) => "data:image/png;base64,MASKED" + regions.filter((r) => !globalThis.DarkLensMask.isShown(r)).length + "x" + viewport.width;
@@ -134,6 +200,108 @@ test("a page with no total and no countdown is not sent anywhere: NOTHING_TO_CHE
   const view = await bundle.analyzerClient.getErrorSample("unexpected");
   assert.equal(view.title, "Nothing to check on this page");
   assert.equal(sent, 0);
+});
+
+test("the checkout in a frame of another site: one question for that origin, then the frame is read, outlined and masked in its place", async () => {
+  const { top, frames, cart } = framedCheckout();
+  const chrome = fakeChrome(top, frames);
+  const pictures = [];
+  const bundle = create({
+    chrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: chrome.storage,
+    fetchImpl: jsonFetch(planAnswer(true)),
+    maskImpl: async (dataUrl, regions, viewport) => {
+      pictures.push({ regions, viewport });
+      return "data:image/png;base64,MASKED";
+    },
+    timerGapMs: 0,
+    timeoutMs: 200
+  });
+  const reads = () => chrome.calls.filter((call) => call.func && call.func.toString().includes("describe()")).map((call) => call.target.frameIds || null);
+  const snapshot = await bundle.pageReader.readSnapshot({});
+  assert.equal(snapshot.stage, "CHECKOUT");
+  assert.equal(snapshot.controlsCount, cart.controls.length);
+  assert.deepEqual(chrome.asked, [["https://checkout.shopflo.co/*"]], "asked for the frames' origin alone, once");
+  assert.deepEqual(reads(), [null, [4]], "the top page, then the first visible frame with a total; the second frame is not read");
+
+  await bundle.pageReader.highlight("c13");
+  assert.deepEqual(chrome.calls.at(-1).target, { tabId: 7, frameIds: [4] }, "the outline is drawn in the frame");
+  await bundle.pageReader.clear();
+  assert.deepEqual(chrome.calls.at(-1).target.frameIds, [4], "and removed there");
+
+  const preview = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.deepEqual(pictures[0].viewport, top.viewport, "the picture is the whole tab");
+  assert.deepEqual(
+    pictures[0].regions.map((region) => [region.kind, region.x, region.y, region.width, region.height]),
+    [
+      ["input", 20, 20, 200, 30],
+      ["frame", 560, 200, 300, 400],
+      ["input", 50, 220, 200, 30],
+      ["input", 50, 280, 200, 30],
+      ["text", 50, 340, 90, 14]
+    ],
+    "the page's own field and the other frame as today; the cart's fields where the cart lies; the cart itself shown"
+  );
+  const [field] = preview.fields.filter((own) => own.optional);
+  assert.ok(Math.abs(field.boxPercent.x - 5) < 1e-9 && Math.abs(field.boxPercent.y - (340 / 700) * 100) < 1e-9, "a field's place in the picture is given for the whole tab");
+
+  const result = await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.ok(result.notCovered.includes("Other embedded frames and other pages of the shop"), "the frame was looked at; the others were not");
+  await bundle.comparisonProvider.getCheckoutRecheck("standard");
+  assert.deepEqual(reads().at(-1), [4], "a recheck reads the frame again");
+
+  // The page itself becomes the checkout: nothing looks at the frame any more.
+  Object.assign(top, checkoutPage(), { url: "https://ditchtheguilt.fit/cart", title: "DTG · Cart" });
+  top.private_regions = cart.private_regions;
+  await bundle.pageReader.readSnapshot({});
+  await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(chrome.calls.filter((call) => typeof call === "object").at(-1).target.frameIds, undefined, "regions measured in the page itself");
+  assert.equal(pictures.at(-1).regions.some((region) => region.x === 50), false);
+});
+
+test("the question refused, or no click left to ask with: TAB_ACCESS_DENIED, saying to click the icon on that tab", async () => {
+  const { top, frames } = framedCheckout();
+  const chrome = fakeChrome(top, frames);
+  const bundle = create({ chrome, storage: chrome.storage, backendUrl: "http://127.0.0.1:8000", fetchImpl: jsonFetch({}), maskImpl, timerGapMs: 0, timeoutMs: 200 });
+  chrome.permissions.request = async () => false;
+  await assert.rejects(bundle.pageReader.readSnapshot({}), (err) => err.code === "TAB_ACCESS_DENIED" && err.kind === "permission" && /toolbar icon once on that tab/.test(err.detail));
+  assert.equal(chrome.calls.some((call) => call.target && call.target.frameIds), false, "nothing was read from a frame");
+  const view = await bundle.analyzerClient.getErrorSample("permission");
+  assert.equal(view.title, "Cannot read this page");
+  assert.match(view.message, /toolbar icon once on that tab/);
+
+  chrome.permissions.request = async () => {
+    throw new Error("This function must be called during a user gesture");
+  };
+  await assert.rejects(bundle.pageReader.readSnapshot({}), (err) => err.code === "TAB_ACCESS_DENIED" && /user gesture/.test(err.detail));
+});
+
+test("a frame whose place in the page is not known for certain is painted over whole", async () => {
+  const { top, frames } = framedCheckout();
+  const chrome = fakeChrome(top, frames);
+  const pictures = [];
+  const bundle = create({
+    chrome,
+    storage: chrome.storage,
+    backendUrl: "http://127.0.0.1:8000",
+    fetchImpl: jsonFetch({}),
+    maskImpl: async (dataUrl, regions) => {
+      pictures.push(regions);
+      return "data:image/png;base64,MASKED";
+    },
+    timerGapMs: 0,
+    timeoutMs: 200
+  });
+  await bundle.pageReader.readSnapshot({});
+  frames[0].box.outerWidth = 400; // the page scales the frame
+  const preview = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.deepEqual(
+    pictures[0].map((region) => [region.kind, region.x, region.y]),
+    [["input", 20, 20], ["frame", 560, 200], ["frame", 40, 200]],
+    "the cart's own fields are not guessed at: the frame is one painted box"
+  );
+  assert.equal(preview.summary.excludedInputs, 3);
 });
 
 test("the bundle implements the panel's contract with isMock false", () => {

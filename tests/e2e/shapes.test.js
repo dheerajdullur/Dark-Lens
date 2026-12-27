@@ -42,7 +42,11 @@ const PAGES = {
   address: `<div><p>Lamp ₹900</p><p>Total ₹900</p></div>
     <p>Deliver to: Flat 12, Rose Towers</p><p>Kondapur, Hyderabad 500084</p>
     <p>Flat 50% off today</p><p>Flat ₹200 off on 2 items</p><p>House of Candles, pack of 3</p>`,
-  label: `<div><p>Delivery to 98765 43210 ₹40</p><p>Lamp ₹900</p><p>Total ₹940</p></div>`
+  label: `<div><p>Delivery to 98765 43210 ₹40</p><p>Lamp ₹900</p><p>Total ₹940</p></div>`,
+  // A Shopflo cart: the saving and the old price sit in the total's own row.
+  saved: `<div><p>Biscoff ₹89</p><p>Truffle ₹89</p><p><span>Estimated total</span> <span><s>₹675</s> <b>₹178</b></span> <span>You saved ₹497!</span></p></div>`,
+  savedFirst: `<div><p>Lamp ₹900</p><p><span>Savings ₹100</span> <span>Total</span> <s>₹1,000</s> <b>₹900</b></p></div>`,
+  onlySavings: `<div><p>Lamp ₹900</p><p>Total <s>₹1,000</s> <span>You saved ₹100</span></p></div>`
 };
 
 test("page shapes real shops use", { skip, timeout: 90000 }, async (t) => {
@@ -121,5 +125,19 @@ test("page shapes real shops use", { skip, timeout: 90000 }, async (t) => {
 
   await t.test("a phone number in a price row is hidden in the line's label too", async () => {
     assert.equal(sent(await read("label")).includes("98765"), false);
+  });
+  await t.test("'You saved ₹497' and a struck ₹675 beside 'Estimated total ₹178' give ₹178", async () => {
+    const page = await read("saved");
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹178");
+    assert.deepEqual(amounts(page), ["₹89", "₹89"], "the two items, each once; the struck price and the saving are no lines");
+  });
+  await t.test("a saving printed before the total is not the total either", async () => {
+    const page = await read("savedFirst");
+    assert.equal(page.displayed_total, "₹900");
+    assert.deepEqual(labels(page), ["Lamp"]);
+  });
+  await t.test("a row whose only amounts are a struck price and a saving shows no total", async () => {
+    assert.equal((await read("onlySavings")).page_type, "sale");
   });
 });

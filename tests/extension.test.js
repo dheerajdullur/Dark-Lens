@@ -159,6 +159,23 @@ test("masking: boxes are padded, clipped to the viewport and painted in device p
   assert.deepEqual(painted, [[125, 250, 63, 25]]);
   assert.equal(context.fillStyle, "#111827");
 });
+test("a frame's fields are painted where the frame lies in the page, unless the frame is scaled or zoomed", () => {
+  const fields = [
+    { x: 10, y: 20, width: 200, height: 30, kind: "input" },
+    { x: -40, y: 380, width: 90, height: 14, kind: "text" }
+  ];
+  const box = { x: 240.5, y: 119, width: 500, height: 400, outerWidth: 500, outerHeight: 400, offsetWidth: 500, offsetHeight: 400 };
+  assert.deepEqual(mask.intoFrame(fields, box, { width: 500, height: 400 }), [
+    { x: 250.5, y: 139, width: 200, height: 30, kind: "input" },
+    { x: 200.5, y: 499, width: 90, height: 14, kind: "text" }
+  ]);
+  assert.deepEqual(fields[0], { x: 10, y: 20, width: 200, height: 30, kind: "input" }, "the frame's own measurements are left as they were");
+  // A CSS transform on the iframe: the box on screen is not the box the frame measures in.
+  assert.equal(mask.intoFrame(fields, Object.assign({}, box, { outerWidth: 400, outerHeight: 320 }), { width: 500, height: 400 }), null);
+  // A zoom on the iframe: the frame's pixels are not the page's.
+  assert.equal(mask.intoFrame(fields, box, { width: 625, height: 500 }), null);
+  assert.equal(mask.intoFrame(fields, null, { width: 500, height: 400 }), null);
+});
 
 test("store keeps one scan per page without its fragment and prunes to the newest", async () => {
   const data = new Map();

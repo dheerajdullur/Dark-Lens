@@ -189,8 +189,9 @@
     return items;
   }
 
-  /* The AnalysisResponse. answer: POST /analyze's answer. request: what was sent. page: the snapshot. */
-  function toResult(answer, { request, page, scan, mode, tab }) {
+  /* The AnalysisResponse. answer: POST /analyze's answer. request: what was sent. page: the snapshot.
+   * framed: the snapshot came from one of the page's frames, so that frame was looked at. */
+  function toResult(answer, { request, page, scan, mode, tab, framed }) {
     const money = answer.money || null;
     const verified = Boolean(money && money.status === "verified");
     const timer = request.page_type === "sale" ? answer.timer || null : null;
@@ -215,12 +216,12 @@
       deadline_reason: timer ? timer.reason || "" : "No countdown was compared on this page.",
       page_facts: Payload.recordOf(request, null, 0).request,
       checkedItems: checkedItems(page, money, timer),
-      notCovered: notCoveredOf({ timer, gemini: answer.gemini })
+      notCovered: notCoveredOf({ timer, gemini: answer.gemini, framed })
     });
   }
 
-  function notCoveredOf({ timer, gemini }) {
-    const out = ["Embedded frames and other pages of the shop"];
+  function notCoveredOf({ timer, gemini, framed }) {
+    const out = [framed ? "Other embedded frames and other pages of the shop" : "Embedded frames and other pages of the shop"];
     if (gemini !== "used") {
       out.push("Wording and pictures");
     }
@@ -244,7 +245,7 @@
   }
 
   /* Stay local only: nothing leaves the browser, and the result says what was not checked. */
-  function toLocalResult(findings, { page, scan, tab, timerSamples }) {
+  function toLocalResult(findings, { page, scan, tab, timerSamples, framed }) {
     const request = Payload.build(page, { previous: null, useGemini: false, screenshot: null });
     const items = findings.map((finding, index) => toFinding(finding, index, { request, page, verified: false }));
     return Object.assign({}, scan, {
@@ -254,14 +255,14 @@
       siteLabel: tab ? TabReader.label(tab.url).split("/")[0] : "",
       pageTitle: (tab && tab.title) || page.title || "",
       coverage: ["visible_dom", timerSamples ? "short_timer_sample" : "no_countdown"],
-      limitations: ["Totals were not added up: that is done by the checking service, which was not contacted.", "The countdown's end time was not compared with an earlier scan.", "Wording was not read by Gemini.", "Embedded frames and other pages of the shop were not looked at."],
+      limitations: ["Totals were not added up: that is done by the checking service, which was not contacted.", "The countdown's end time was not compared with an earlier scan.", "Wording was not read by Gemini.", (framed ? "Other embedded frames" : "Embedded frames") + " and other pages of the shop were not looked at."],
       findings: items,
       money: null,
       deadline_assessment: ASSESSMENT.INSUFFICIENT,
       deadline_reason: "Not checked: this scan stayed on the device.",
       page_facts: Payload.recordOf(request, null, 0).request,
       checkedItems: ["Tick boxes read on this device", "Print size read on this device", "Stock claims noted, never judged", timerSamples ? "Countdown watched for 4 seconds" : "No countdown on this page"],
-      notCovered: ["Totals in rupees", "The countdown's end time", "Wording and pictures", "Embedded frames"]
+      notCovered: ["Totals in rupees", "The countdown's end time", "Wording and pictures", framed ? "Other embedded frames" : "Embedded frames"]
     });
   }
 
@@ -277,7 +278,7 @@
       },
       TAB_ACCESS_DENIED: {
         title: "Cannot read this page",
-        message: "Chrome did not let DarkLens read this tab. This happens on browser pages, the Web Store, or until you click the DarkLens toolbar icon once.",
+        message: "Chrome did not let DarkLens read this tab. Click the DarkLens toolbar icon once on that tab, and answer Yes if Chrome asks whether DarkLens may read the site. Browser pages and the Web Store can never be read.",
         privacyNote: "No page content was read or uploaded.",
         primaryLabel: "Try again",
         secondaryLabel: "Back to Start",
@@ -396,8 +397,9 @@
       const signal = options && options.signal;
       const scan = await ensureScan(signal);
       const page = session.page;
+      const framed = session.frameId !== null && session.frameId !== undefined;
       if (options && options.mode === "local-only") {
-        const result = toLocalResult(PageReader.localFindings(page, session.timerSamples), { page, scan, tab: session.tab, timerSamples: session.timerSamples });
+        const result = toLocalResult(PageReader.localFindings(page, session.timerSamples), { page, scan, tab: session.tab, timerSamples: session.timerSamples, framed });
         session.lastResult = result;
         return result;
       }
@@ -410,7 +412,7 @@
       const previous = await Comparison.previousScanOf(session, page);
       const request = Object.assign(Payload.build(page, { previous, useGemini: !sale, screenshot }), scan);
       const answer = await fetchAnswer(request, signal, scan);
-      const result = toResult(answer, { request, page, scan, mode: "cloud-deep-scan", tab: session.tab });
+      const result = toResult(answer, { request, page, scan, mode: "cloud-deep-scan", tab: session.tab, framed });
       session.lastResult = result;
       session.lastScan = { page, request, result };
       await Comparison.rememberScan(session, page, request, result);

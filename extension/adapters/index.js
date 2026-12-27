@@ -24,6 +24,7 @@
       timeoutMs: o.timeoutMs || root.DarkLensAnalyzerClient.TIMEOUT_MS,
       tab: null, // { id, windowId, url, title }: the page the panel is looking at
       page: null, // the last readSnapshot
+      frameId: null, // the frame of the tab the checkout was read in; null: the page itself
       regions: [],
       viewport: null,
       capture: null, // the raw tab picture; never leaves the browser

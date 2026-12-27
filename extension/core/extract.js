@@ -23,6 +23,8 @@
   const MAX_ROW_TEXT = 160;
   const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b/i;
   const SUBTOTAL_RE = /\bsub\s*-?\s*total\b/i;
+  // A saving printed beside the total ("You saved ₹497!") is not the total.
+  const SAVING_RE = /\b(?:sav(?:e|es|ed|ing|ings?)|discount|cashback|coupon)\b/i;
   const TIMER_CONTEXT_RE = /\b(?:ends?|left|remaining|hurry|closing|only|until|expire[sd]?)\b/i;
   const DEMO_TIME_RE = /demo\s*time/i;
   const FIELD_SELECTOR = [
@@ -230,7 +232,7 @@
         period: line.period,
         optional: line.optional
       })),
-      private_regions: privateRegions()
+      private_regions: publicRegions(privateRegions())
     });
   }
 
@@ -484,7 +486,9 @@
     return false;
   }
 
-  /* The row that shows one total, preferring the one sitting among the other price rows. */
+  /* The row that shows one total, preferring the one sitting among the other price rows.
+   * The total is the first amount after the label that is neither struck through (an old price)
+   * nor inside a saving ("You saved ₹497!"). A row whose only amounts are those shows no total. */
   function findTotalRow(elements, occurrences) {
     let best = null;
     for (const el of elements) {
@@ -492,16 +496,26 @@
       if (text.length > 80 || !TOTAL_LABEL_RE.test(text) || SUBTOTAL_RE.test(text) || isInLink(el) || isStruck(el)) {
         continue;
       }
-      const amounts = P.findAmounts(text);
-      if (!amounts.length) {
+      const own = occurrences.filter((occ) => holds(el, occ.el) && !occ.struck && !isInsideSaving(occ.el, el));
+      if (!own.length) {
         continue;
       }
       const others = occurrences.filter((occ) => holds(parentOf(el), occ.el) && !holds(el, occ.el)).length;
       if (!best || others > best.others) {
-        best = { el, amount: amounts[amounts.length - 1].amount, others };
+        best = { el, amount: own[0].amount, others };
       }
     }
     return best;
+  }
+
+  /* Whether an amount sits in a box under `stop` whose own words call it a saving. */
+  function isInsideSaving(node, stop) {
+    for (; node && node !== stop; node = parentOf(node)) {
+      if (node.nodeType === Node.ELEMENT_NODE && SAVING_RE.test(textOf(node))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   const ENDS_IN_CURRENCY_RE = /(?:₹|\b(?:rs\.?|inr))\s*$/i;
@@ -673,7 +687,7 @@
         const frame = el.tagName === "IFRAME";
         const rawLabel = frame ? "Embedded frame" : P.cleanText(textOf(labelFor(el) || el)).slice(0, 40) || "Field";
         const label = frame ? rawLabel : P.maskSensitiveText(rawLabel) || "Field";
-        regions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
+        regions.push({ el, x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
       }
     }
     for (const { node } of visibleTextNodes()) {
@@ -710,9 +724,27 @@
     return found ? { seconds: found.seconds, text: P.cleanText(textOf(found.boxEl)) } : null;
   }
 
-  /* Just the private regions and the viewport they were measured in: { regions, viewport }. */
-  function regions() {
-    return { regions: privateRegions(), viewport: { width: window.innerWidth, height: window.innerHeight } };
+  /* The element behind a region stays in the page, like the element behind a control id. */
+  function publicRegions(regions) {
+    return regions.map((region) => {
+      const out = Object.assign({}, region);
+      delete out.el;
+      return out;
+    });
+  }
+
+  /* Just the private regions and the viewport they were measured in: { regions, skipped, viewport }.
+   * skipped: the regions of the elements in skip, left out of regions: a frame read and painted
+   * by itself, whose own region is kept apart until its place in the page is known. */
+  function regions(skip) {
+    const leftOut = skip || [];
+    const all = privateRegions();
+    const mine = (region) => leftOut.some((el) => el === region.el);
+    return {
+      regions: publicRegions(all.filter((region) => !mine(region))),
+      skipped: publicRegions(all.filter(mine)),
+      viewport: { width: window.innerWidth, height: window.innerHeight }
+    };
   }
 
   root.darklens = {
