@@ -1027,3 +1027,45 @@ test("readOffer prioritizes footer links and scans up to 800 links so mega-menus
     if (!hadLocation) globalThis.location = savedLoc;
   }
 });
+
+test("readOffer hasPrivateInputs ignores hidden/benign card inputs but blocks visible password/payment fields", () => {
+  const savedDoc = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
+  const hadLocation = "location" in globalThis && globalThis.location != null;
+  const savedLoc = hadLocation ? undefined : globalThis.location;
+  const makeInput = ({ type = "text", name = "", autocomplete = "", display = "block", visibility = "visible", opacity = "1", rects = 1 }) => ({
+    type,
+    name,
+    getAttribute: (k) => (k === "name" ? name : k === "autocomplete" ? autocomplete : k === "type" ? type : ""),
+    getClientRects: () => (rects > 0 ? [{ width: 100, height: 24 }] : []),
+    _style: { display, visibility, opacity, fontSize: "14px" }
+  });
+  const check = (inputs) => {
+    globalThis.getComputedStyle = (el) => (el && el._style) || { visibility: "visible", display: "block", opacity: "1", fontSize: "20px" };
+    globalThis.document = {
+      hidden: false,
+      body: { innerText: "boAt Stone 352 ₹799", dataset: {} },
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel.includes('type="password"') ? inputs : [])
+    };
+    return readOffer().hasPrivateInputs;
+  };
+  try {
+    if (!hadLocation) {
+      globalThis.location = { protocol: "https:", href: "https://www.boat-lifestyle.com/products/stone-352", hostname: "www.boat-lifestyle.com", pathname: "/products/stone-352" };
+    }
+    assert.equal(check([makeInput({ type: "hidden", name: "card_number" })]), false);
+    assert.equal(check([makeInput({ type: "password", display: "none" })]), false);
+    assert.equal(check([makeInput({ type: "password", rects: 0 })]), false);
+    assert.equal(check([makeInput({ type: "text", name: "gift_card" })]), false);
+    assert.equal(check([makeInput({ type: "text", name: "card_layout" })]), false);
+    assert.equal(check([makeInput({ type: "password" })]), true);
+    assert.equal(check([makeInput({ type: "text", name: "card_number" })]), true);
+    assert.equal(check([makeInput({ type: "text", name: "cvv" })]), true);
+    assert.equal(check([makeInput({ type: "text", autocomplete: "cc-number" })]), true);
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.getComputedStyle = savedGcs;
+    if (!hadLocation) globalThis.location = savedLoc;
+  }
+});

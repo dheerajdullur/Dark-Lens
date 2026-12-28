@@ -600,9 +600,21 @@
       if (entry && !claims.includes(entry)) claims.push(entry);
     }
     const demo = ["127.0.0.1","localhost"].includes(location.hostname) && location.pathname === "/offers.html";
-    const hasPrivateInputs = Boolean(
-      document.querySelector('input[type="password"],input[autocomplete*="cc-"],input[name*="card" i],input[name*="cvv" i]')
-    );
+    const privateInputEls = [
+      ...document.querySelectorAll('input[type="password"],input[autocomplete*="cc-"],input[name*="card" i],input[name*="cvv" i]')
+    ];
+    const benignCardNameRe = /(?:gift|post|dis|loyalty|reward|wish|greeting|flash|product|promo)[_-]?card|card[_-]?(?:type|style|view|layout|id|title|name|label|count|index)/i;
+    const hasPrivateInputs = privateInputEls.some((el) => {
+      if (!el || String(el.type || "").toLowerCase() === "hidden") return false;
+      const st = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+      if (st && (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0)) return false;
+      if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+      const isPassword = String(el.type || "").toLowerCase() === "password";
+      const isCcAuto = /cc-/i.test(String((el.getAttribute && el.getAttribute("autocomplete")) || ""));
+      const nameVal = String((el.getAttribute && el.getAttribute("name")) || el.name || "");
+      if (isPassword || isCcAuto || /cvv/i.test(nameVal)) return true;
+      return !benignCardNameRe.test(nameVal);
+    });
     const saleFound = price ? P.findAmounts(price) : [];
     const salePaise = saleFound.length === 1 && Number.isSafeInteger(saleFound[0].paise) && saleFound[0].paise >= 0 ? saleFound[0].paise : null;
     const reference = salePaise != null
