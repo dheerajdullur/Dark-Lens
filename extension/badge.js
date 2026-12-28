@@ -28,13 +28,14 @@ chrome.tabs.onUpdated.addListener((id, change)=>{
   if (change.status === "loading") paint(id,"idle").catch(()=>{});
 });
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
-  if (sender.tab?.id == null || sender.frameId !== 0) return;
-  const tabId = sender.tab.id;
   if (msg.dl === "open") {
-    chrome.sidePanel.open({tabId}).then(()=>respond(true),()=>respond(false));
+    if (sender.tab?.id == null || sender.frameId !== 0) return;
+    chrome.sidePanel.open({tabId:sender.tab.id}).then(()=>respond(true),()=>respond(false));
     return true;
   }
   if (msg.dl === "badge" && Object.hasOwn(palette,msg.level)) {
+    const tabId = sender.tab?.id ?? (Number.isInteger(msg.tabId) ? msg.tabId : null);
+    if (tabId == null || (sender.tab != null && sender.frameId !== 0)) return;
     paint(tabId,msg.level,msg.count).then(()=>respond(true),()=>respond(false));
     return true;
   }

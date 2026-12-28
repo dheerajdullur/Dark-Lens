@@ -86,6 +86,14 @@
         isPublic: true
       });
       merged.verdict = deals.buyOrWaitVerdict(merged);
+      if (site?.tabId != null && chrome?.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({
+          dl: "badge",
+          tabId: site.tabId,
+          level: merged.level,
+          count: mergedSignals.length
+        }).catch(() => false);
+      }
       return merged;
     }
 
@@ -144,7 +152,29 @@
     async function scan() {
       const site = await context();
       if (!site.tabId) throw Error("No tab");
-      await chrome.scripting.executeScript({target:{tabId:site.tabId}, files});
+      try {
+        await chrome.scripting.executeScript({target:{tabId:site.tabId}, files});
+      } catch (err) {
+        let recovered = false;
+        if (
+          site.supported &&
+          site.match &&
+          site.host !== "127.0.0.1" &&
+          chrome?.permissions &&
+          typeof chrome.permissions.contains === "function" &&
+          typeof chrome.permissions.request === "function"
+        ) {
+          const already = await chrome.permissions.contains({ origins: [site.match] }).catch(() => false);
+          if (!already) {
+            const granted = await chrome.permissions.request({ origins: [site.match] }).catch(() => false);
+            if (granted) {
+              await chrome.scripting.executeScript({target:{tabId:site.tabId}, files});
+              recovered = true;
+            }
+          }
+        }
+        if (!recovered) throw err;
+      }
       const rawReport = await chrome.tabs.sendMessage(site.tabId,{dl:"scan"});
       const optInPref = await readKey(storage, "sharedHistoryOptIn");
       const isDemo = ["127.0.0.1", "localhost"].includes(site.host);

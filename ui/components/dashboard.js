@@ -7,8 +7,12 @@
   const button = (text,onclick,kind="secondary",disabled=false)=>el("button",{
     type:"button",className:"dl-btn dl-btn-"+kind,text,onclick,disabled
   });
-  const SCOPE_LIMIT =
-    "Checks visible page behaviour and your local history only — cannot verify seller reliability, stock, or delivery fulfilment.";
+  function scopeLimitFor(historySource) {
+    if (historySource?.tier === "community" || historySource?.tier === "demo_seeded") {
+      return "Checks visible page behaviour plus shared and local observations — cannot verify seller reliability, stock, or delivery fulfilment.";
+    }
+    return "Checks visible page behaviour and your local history only — cannot verify seller reliability, stock, or delivery fulfilment.";
+  }
   function resolveLevel(state,report,signals) {
     if (state.dealBusy) return "scanning";
     let level = report?.level || "idle";
@@ -148,7 +152,7 @@
     const summary = notes.length ? el("section",{className:"dl-card ds-summary"},[
       label("Observations"), ...notes.map(note)
     ]) : null;
-    const scopeNote = note(SCOPE_LIMIT);
+    const scopeNote = note(scopeLimitFor(report?.historySource));
     if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices,report.historySource) :
       el("section",{className:"dl-card ds-summary"},[sourcePill(report?.historySource),
         note("Check a single product to start a local price history.")]),summary,controls];

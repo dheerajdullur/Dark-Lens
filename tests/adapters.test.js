@@ -796,3 +796,90 @@ test("shield adapter manages sharedHistory default/opt-in and enriches public re
   await bundle.shield.get();
   assert.equal(calls.length, 0);
 });
+
+test("shield.scan requests optional host permission on live HTTPS sites and syncs enriched badge count", async () => {
+  const now = Date.UTC(2026, 11, 28, 6);
+  const entry = await globalThis.DarkLensDeals.observe({
+    title: "Live Shampoo",
+    url: "https://mamaearth.in/product/onion-shampoo",
+    price: "₹349",
+    reference: "₹399",
+    quantity: "1",
+    variants: [],
+    offset: null,
+    method: [],
+    total: "",
+    claims: ["Offer ends in 15:00"],
+    hasPrivateInputs: false
+  }, now);
+  const storage = memoryStorage();
+  const baseReport = await globalThis.DarkLensDeals.save(storage, entry, now);
+  const badgeMessages = [];
+  let requested = null;
+  let injectedCount = 0;
+
+  const chrome = {
+    runtime: {
+      id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      sendMessage: async (msg) => {
+        badgeMessages.push(msg);
+        return true;
+      }
+    },
+    permissions: {
+      contains: async () => false,
+      request: async (req) => {
+        requested = req.origins;
+        return true;
+      }
+    },
+    tabs: {
+      query: async () => [{ id: 12, windowId: 1, url: "https://mamaearth.in/product/onion-shampoo", title: "Shampoo" }],
+      sendMessage: async () => baseReport
+    },
+    scripting: {
+      executeScript: async () => {
+        injectedCount++;
+        if (injectedCount === 1) throw new Error("Cannot access contents of url");
+        return [{}];
+      }
+    },
+    storage
+  };
+  await storage.set({ sharedHistoryOptIn: true });
+  const bundle = create({
+    chrome,
+    storage,
+    backendUrl: "http://127.0.0.1:8000",
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        product_key: entry.productKey,
+        source: "community",
+        is_demo: false,
+        sampled_days: 4,
+        total_observations: 10,
+        distinct_contributors: 3,
+        quorum_met: true,
+        median_paise: 29900,
+        min_paise: 29900,
+        max_paise: 34900,
+        reference_paise: 39900,
+        deadline_extensions: 2,
+        claim_types: ["price_promotion"],
+        daily: [{ day_ist: "2026-12-24", median_paise: 29900, observations: 3 }]
+      })
+    }),
+    maskImpl,
+    timerGapMs: 0
+  });
+  const report = await bundle.shield.scan();
+  assert.deepEqual(requested, ["https://mamaearth.in/*"]);
+  assert.equal(injectedCount, 2);
+  assert.ok(badgeMessages.length >= 1);
+  const badgeMsg = badgeMessages.at(-1);
+  assert.equal(badgeMsg.dl, "badge");
+  assert.equal(badgeMsg.tabId, 12);
+  assert.equal(badgeMsg.count, report.signals.length);
+  assert.equal(badgeMsg.level, report.level);
+});

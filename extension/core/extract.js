@@ -246,7 +246,7 @@
         optional: line.optional,
         ...line.intro
       })),
-      private_regions: privateRegions()
+      private_regions: publicRegions(privateRegions())
     });
   }
 
@@ -639,20 +639,44 @@
     return node && node !== document.body ? node : null;
   }
 
-  /* The countdown: a bare m:ss or h:mm:ss text, preferring one with words like "ends" or "left". */
+  /* Parses real-world countdown strings like "02h : 14m : 35s", "1d 4h 20m", or "45 mins left". */
+  function extractTimerSeconds(text) {
+    const colon = P.countdownSeconds(text);
+    if (colon !== null) {
+      return colon;
+    }
+    const s = String(text || "");
+    const dhm = s.match(/\b(\d{1,2})\s*(?:d|days?)\s*[:\-]?\s*(\d{1,2})\s*(?:h|hrs?|hours?)(?:\s*[:\-]?\s*(\d{1,2})\s*(?:m|mins?|minutes?))?(?:\s*[:\-]?\s*(\d{1,2})\s*(?:s|secs?|seconds?))?\b/i);
+    if (dhm) {
+      const secs = Number(dhm[1]) * 86400 + Number(dhm[2]) * 3600 + Number(dhm[3] || 0) * 60 + Number(dhm[4] || 0);
+      return secs > 0 && secs <= 30 * 86400 ? secs : null;
+    }
+    const hms = s.match(/\b(\d{1,3})\s*(?:h|hrs?|hours?)\s*[:\-]?\s*(\d{1,2})\s*(?:m|mins?|minutes?)(?:\s*[:\-]?\s*(\d{1,2})\s*(?:s|secs?|seconds?))?\b/i);
+    if (hms) {
+      const secs = Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3] || 0);
+      return secs > 0 && secs <= 30 * 86400 ? secs : null;
+    }
+    return null;
+  }
+
+  /* The countdown: a bare m:ss or h:mm:ss text, or Xh Ym / Xd Xh Xm with countdown words. */
   function findTimer(textNodes) {
     const candidates = [];
     for (const { node, el } of textNodes) {
-      const seconds = P.countdownSeconds(node.data);
-      if (seconds === null) {
-        continue;
-      }
       const boxEl = rowOf(el, document.body);
       const context = P.cleanText(textOf(boxEl));
       if (DEMO_TIME_RE.test(context)) {
         continue;
       }
-      candidates.push({ seconds, boxEl, withWords: TIMER_CONTEXT_RE.test(context) });
+      const withWords = TIMER_CONTEXT_RE.test(context);
+      let seconds = P.countdownSeconds(node.data);
+      if (seconds === null && withWords) {
+        seconds = extractTimerSeconds(node.data);
+      }
+      if (seconds === null) {
+        continue;
+      }
+      candidates.push({ seconds, boxEl, withWords });
     }
     if (!candidates.length) {
       return null;
@@ -710,7 +734,7 @@
         const frame = el.tagName === "IFRAME";
         const rawLabel = frame ? "Embedded frame" : P.cleanText(textOf(labelFor(el) || el)).slice(0, 40) || "Field";
         const label = frame ? rawLabel : P.maskSensitiveText(rawLabel) || "Field";
-        regions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
+        regions.push({ el, x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
       }
     }
     for (const { node } of visibleTextNodes()) {
@@ -747,9 +771,27 @@
     return found ? { seconds: found.seconds, text: P.cleanText(textOf(found.boxEl)) } : null;
   }
 
-  /* Just the private regions and the viewport they were measured in: { regions, viewport }. */
-  function regions() {
-    return { regions: privateRegions(), viewport: { width: window.innerWidth, height: window.innerHeight } };
+  /* The element behind a region stays in the page, like the element behind a control id. */
+  function publicRegions(regions) {
+    return regions.map((region) => {
+      const out = Object.assign({}, region);
+      delete out.el;
+      return out;
+    });
+  }
+
+  /* Just the private regions and the viewport they were measured in: { regions, skipped, viewport }.
+   * skipped: the regions of the elements in skip, left out of regions: a frame read and painted
+   * by itself, whose own region is kept apart until its place in the page is known. */
+  function regions(skip) {
+    const leftOut = skip || [];
+    const all = privateRegions();
+    const mine = (region) => leftOut.some((el) => el === region.el);
+    return {
+      regions: publicRegions(all.filter((region) => !mine(region))),
+      skipped: publicRegions(all.filter(mine)),
+      viewport: { width: window.innerWidth, height: window.innerHeight }
+    };
   }
 
   root.darklens = {

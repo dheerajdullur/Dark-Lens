@@ -351,7 +351,7 @@
           }),
           el("span", {
             className: "dl-meta-inline",
-            text: `${res.findings.length} notes`,
+            text: `${res.findings.length} ${res.findings.length === 1 ? "note" : "notes"}`,
           }),
         ]),
         el("h1", { className: "dl-title", text: "Offer & checkout review" }),

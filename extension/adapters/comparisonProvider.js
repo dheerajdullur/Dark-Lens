@@ -133,7 +133,7 @@
       }
       let fresh;
       try {
-        fresh = await TabReader.read(chrome, session.tab.id);
+        fresh = await TabReader.read(chrome, session.tab.id, session.frameId);
       } catch (_) {
         const error = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens read the tab again.", session.scan);
         session.lastError = error;

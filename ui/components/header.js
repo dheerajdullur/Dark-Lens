@@ -60,7 +60,7 @@
   function renderFooter(state) {
     const t = getStrings(state.locale);
     const modeText =
-      state.screen === "results" && state.results && state.results.mode === "cloud-deep-scan"
+      (state.screen === "results" || state.screen === "before-after") && state.results && state.results.mode === "cloud-deep-scan"
         ? t.footerCloud
         : t.footerLocal;
 

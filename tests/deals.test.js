@@ -525,3 +525,41 @@ test("extractStructuredProduct parses @graph INR Product and OG tags, rejects US
   ]);
   assert.deepEqual(extractStructuredProduct([multiLd], {}), { title: "", sku: "", price: "" });
 });
+
+test("extractStructuredProduct supports Shopify ProductGroup hasVariant with ?variant= matching", () => {
+  const groupLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "ProductGroup",
+    name: "Cold-pressed Serum",
+    hasVariant: [
+      {
+        "@type": "Product",
+        sku: "SER-30",
+        url: "https://shop.example.in/products/serum?variant=111",
+        offers: { "@type": "Offer", price: "399", priceCurrency: "INR", availability: "https://schema.org/InStock" }
+      },
+      {
+        "@type": "Product",
+        sku: "SER-50",
+        url: "https://shop.example.in/products/serum?variant=222",
+        offers: { "@type": "Offer", price: "599", priceCurrency: "INR", availability: "https://schema.org/InStock" }
+      }
+    ]
+  });
+  assert.deepEqual(
+    extractStructuredProduct([groupLd], {}, "https://shop.example.in/products/serum?variant=222"),
+    { title: "Cold-pressed Serum", sku: "SER-50", price: "₹599" }
+  );
+  // Ambiguous when no ?variant= param and variants have different prices
+  assert.equal(extractStructuredProduct([groupLd], {}, "https://shop.example.in/products/serum").price, "");
+  // Unambiguous when all variants share the same price
+  const samePriceGroup = JSON.stringify({
+    "@type": "ProductGroup",
+    name: "Tee",
+    hasVariant: [
+      { "@type": "Product", sku: "T-S", offers: { price: "499", priceCurrency: "INR" } },
+      { "@type": "Product", sku: "T-M", offers: { price: "499", priceCurrency: "INR" } }
+    ]
+  });
+  assert.equal(extractStructuredProduct([samePriceGroup], {}, "https://shop.example.in/products/tee").price, "₹499");
+});

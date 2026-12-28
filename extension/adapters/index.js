@@ -23,6 +23,8 @@
       timerGapMs: o.timerGapMs === undefined ? 4000 : o.timerGapMs,
       timeoutMs: o.timeoutMs || root.DarkLensAnalyzerClient.TIMEOUT_MS,
       tab: null, // { id, windowId, url, title }: the page the panel is looking at
+      tabDocumentId: null, // document id of the top-level tab URL (differs from scan.document_id when frameId !== null)
+      frameId: null, // cross-origin checkout frame id when read from an embedded cart iframe
       page: null, // the last readSnapshot
       regions: [],
       viewport: null,

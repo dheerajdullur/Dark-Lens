@@ -222,13 +222,19 @@
     return found;
   }
 
-  function extractStructuredProduct(jsonLdTexts, metaMap) {
+  function extractStructuredProduct(jsonLdTexts, metaMap, pageUrl) {
     const out = { title: "", sku: "", price: "" };
-    const isProduct = (node) => {
+    const typeList = (node) => {
       const t = node && node["@type"];
-      if (typeof t === "string") return t.toLowerCase() === "product";
-      return Array.isArray(t) && t.some((v) => typeof v === "string" && v.toLowerCase() === "product");
+      if (typeof t === "string") return [t.toLowerCase()];
+      return Array.isArray(t) ? t.filter((v) => typeof v === "string").map((v) => v.toLowerCase()) : [];
     };
+    const isProduct = (node) => typeList(node).includes("product");
+    const isProductGroup = (node) => typeList(node).includes("productgroup");
+    const variantParam = (() => {
+      if (!pageUrl) return "";
+      try { return new URL(String(pageUrl)).searchParams.get("variant") || ""; } catch (_) { return ""; }
+    })();
     const toInr = (value, currency) => {
       const cur = String(currency || "").trim().toUpperCase();
       if (cur && cur !== "INR" && cur !== "₹" && cur !== "RS" && cur !== "RS.") return "";
@@ -241,10 +247,27 @@
       }
       return "";
     };
+    const matchesVariant = (obj) => {
+      if (!variantParam || !obj || typeof obj !== "object") return false;
+      const needle = String(variantParam);
+      for (const field of [obj.sku, obj.url, obj["@id"]]) {
+        if (field != null && String(field).includes(needle)) return true;
+      }
+      return false;
+    };
     const extractOfferPrice = (offers) => {
       const list = Array.isArray(offers) ? offers : offers ? [offers] : [];
+      if (variantParam && list.length > 1) {
+        const matched = list.filter(matchesVariant);
+        if (matched.length === 1) {
+          const mp = toInr(matched[0].price, matched[0].priceCurrency);
+          if (mp) return mp;
+        }
+      }
+      const inStock = list.filter((o) => o && /InStock/i.test(String(o.availability || "")));
+      const pool = inStock.length ? inStock : list;
       const prices = new Set();
-      for (const offer of list) {
+      for (const offer of pool) {
         if (!offer || typeof offer !== "object") continue;
         const oType = String(offer["@type"] || "").toLowerCase();
         if (oType === "aggregateoffer") {
@@ -262,20 +285,50 @@
       return prices.size === 1 ? [...prices][0] : "";
     };
     const products = [];
+    const groups = [];
     const visit = (node) => {
       if (!node || typeof node !== "object") return;
       if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (isProductGroup(node)) { groups.push(node); return; }
       if (isProduct(node)) products.push(node);
       if (Array.isArray(node["@graph"])) visit(node["@graph"]);
     };
     for (const raw of (jsonLdTexts || [])) {
       try { visit(JSON.parse(raw)); } catch (_) {}
     }
-    if (products.length === 1) {
+    if (products.length === 1 && groups.length === 0) {
       const prod = products[0];
       if (typeof prod.name === "string") out.title = prod.name.trim().replace(/\s+/g, " ").slice(0, 200);
       if (typeof prod.sku === "string" || typeof prod.sku === "number") out.sku = String(prod.sku).trim().slice(0, 100);
       out.price = extractOfferPrice(prod.offers);
+    } else if (groups.length === 1 && products.length === 0) {
+      const group = groups[0];
+      if (typeof group.name === "string") out.title = group.name.trim().replace(/\s+/g, " ").slice(0, 200);
+      const variants = Array.isArray(group.hasVariant) ? group.hasVariant : [];
+      let chosen = null;
+      if (variantParam && variants.length) {
+        const hit = variants.filter((v) => matchesVariant(v) || (v && v.offers && (Array.isArray(v.offers) ? v.offers.some(matchesVariant) : matchesVariant(v.offers))));
+        if (hit.length === 1) chosen = hit[0];
+      }
+      if (!chosen && variants.length === 1) {
+        chosen = variants[0];
+      }
+      if (chosen) {
+        if (!out.title && typeof chosen.name === "string") out.title = chosen.name.trim().replace(/\s+/g, " ").slice(0, 200);
+        if (typeof chosen.sku === "string" || typeof chosen.sku === "number") out.sku = String(chosen.sku).trim().slice(0, 100);
+        out.price = extractOfferPrice(chosen.offers);
+      } else if (variants.length > 1) {
+        const variantPrices = new Set();
+        let allValid = true;
+        for (const v of variants) {
+          const vp = extractOfferPrice(v && v.offers);
+          if (!vp) { allValid = false; break; }
+          variantPrices.add(vp);
+        }
+        if (allValid && variantPrices.size === 1) {
+          out.price = [...variantPrices][0];
+        }
+      }
     }
     if (metaMap) {
       if (!out.title && metaMap["og:title"]) out.title = String(metaMap["og:title"]).trim().replace(/\s+/g, " ").slice(0, 200);
@@ -289,31 +342,81 @@
   // Injected in the active tab only. Never read typed values or send a screenshot.
   function readOffer() {
     const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility === "visible";
-    const all = selectors => [...document.querySelectorAll(selectors)].filter(visible);
-    const text = el => (el?.innerText || "").trim().replace(/\s+/g, " ").slice(0, 200);
-    const one = selector => {
-      const values = [...new Set(all(selector).map(text).filter(Boolean))];
+    const visibleOrParent = el => el && (visible(el) || (el.classList?.contains("a-offscreen") && el.parentElement && visible(el.parentElement)));
+    const all = (selectors, scope = document) => [...scope.querySelectorAll(selectors)].filter(visible);
+    const text = el => {
+      if (!el) return "";
+      const raw = el.classList?.contains("a-offscreen") ? el.textContent : (el.innerText || el.textContent);
+      return String(raw || "").trim().replace(/\s+/g, " ").slice(0, 200);
+    };
+    const one = (selector, scope = document, allowOffscreen = false) => {
+      const filt = allowOffscreen ? visibleOrParent : visible;
+      const values = [...new Set([...scope.querySelectorAll(selector)].filter(filt).map(text).filter(Boolean))];
       return values.length === 1 ? values[0] : "";
     };
+    const firstPrice = (scope, selectors) => {
+      for (const sel of selectors) {
+        const allowOff = sel.includes(".a-offscreen");
+        const val = one(sel, scope, allowOff);
+        if (val && P.findAmounts(val).length === 1) return val;
+      }
+      return "";
+    };
+    let h1El = null;
     let title = one("h1");
-    if (!title) {
+    if (title) {
+      h1El = all("h1").find(el => text(el) === title) || null;
+    } else {
       const h1s = all("h1").filter(el => text(el));
       if (h1s.length > 1) {
         const mainH1s = all('main h1,[role="main"] h1').filter(el => text(el));
         const mainVals = [...new Set(mainH1s.map(text))];
-        if (mainVals.length === 1) title = mainVals[0];
-        else {
+        if (mainVals.length === 1) {
+          title = mainVals[0];
+          h1El = mainH1s[0];
+        } else {
           const pool = mainH1s.length ? mainH1s : h1s;
-          const sized = pool.map(el => ({ t: text(el), size: parseFloat(getComputedStyle(el).fontSize) || 0 }))
+          const sized = pool.map(el => ({ el, t: text(el), size: parseFloat(getComputedStyle(el).fontSize) || 0 }))
             .sort((a, b) => b.size - a.size);
           const topVals = [...new Set(sized.filter(s => s.size === sized[0].size).map(s => s.t))];
-          if (topVals.length === 1) title = topVals[0];
+          if (topVals.length === 1) {
+            title = topVals[0];
+            h1El = sized[0].el;
+          }
         }
       }
     }
-    let sku = one('[itemprop="sku"],.product-sku');
-    let price = one('[itemprop="price"],.sale-price,.product-price,.price-item--sale,.price-current') ||
-      one(".price,.price-item--regular");
+    let heroScope = document;
+    if (h1El) {
+      const namedHero = h1El.closest('#dp-container,#centerCol,.product__info-wrapper,.product-info,.product-detail,.product-single,[itemtype*="Product"],main,[role="main"]');
+      if (namedHero && namedHero !== document.body) {
+        heroScope = namedHero;
+      } else {
+        let cur = h1El.parentElement;
+        while (cur && cur !== document.body) {
+          const rect = cur.getBoundingClientRect();
+          if (rect.height > 0 && rect.height < 2600) heroScope = cur;
+          else break;
+          cur = cur.parentElement;
+        }
+      }
+    }
+    const priceSelectors = [
+      '[itemprop="price"]',
+      '.a-price:not([data-a-strike]) .a-offscreen',
+      '.Nx9bqj.CxhGGd',
+      '.sale-price',
+      '.product-price',
+      '.product__price',
+      '.price-item--sale',
+      '.price-current',
+      '.price',
+      '.price-item--regular',
+      '.money'
+    ];
+    const refSelectors = 'del,s,.compare-at-price,.price-item--regular,.basisPrice .a-offscreen,.a-price[data-a-strike] .a-offscreen,.yRaY8j';
+    let sku = one('[itemprop="sku"],.product-sku', heroScope) || one('[itemprop="sku"],.product-sku');
+    let price = firstPrice(heroScope, priceSelectors) || firstPrice(document, priceSelectors);
     if (!title || !sku || !price) {
       const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12).map((s) => s.textContent || "");
       const metaMap = {};
@@ -321,7 +424,7 @@
         const el = document.querySelector('meta[property="' + prop + '"],meta[name="' + prop + '"]');
         if (el && el.content) metaMap[prop] = el.content;
       }
-      const fallback = extractStructuredProduct(jsonLd, metaMap);
+      const fallback = extractStructuredProduct(jsonLd, metaMap, location.href);
       if (!title && fallback.title) title = fallback.title;
       if (!sku && fallback.sku) sku = fallback.sku;
       if (!price && fallback.price) price = fallback.price;
@@ -336,8 +439,14 @@
       const isFormControl = el.tagName === "SELECT" || el.tagName === "INPUT";
       if (label || isFormControl) variants.push(label);
     }
-    const quantity = one('[itemprop="quantity"],.quantity-value,.cart-quantity');
-    const unknownQty = all('input[name*="quantity" i],input[name="qty" i],input[id*="quantity" i]').length && !quantity;
+    let quantity = one('[itemprop="quantity"],.quantity-value,.cart-quantity', heroScope) || one('[itemprop="quantity"],.quantity-value,.cart-quantity');
+    const qtyInputs = all('input[name*="quantity" i],input[name="qty" i],input[id*="quantity" i]', heroScope);
+    const allQtyInputs = qtyInputs.length ? qtyInputs : all('input[name*="quantity" i],input[name="qty" i],input[id*="quantity" i]');
+    if (!quantity && allQtyInputs.length) {
+      const vals = [...new Set(allQtyInputs.map(el => String(el.value || "").trim()).filter(v => /^\d{1,3}$/.test(v) && Number(v) >= 1))];
+      if (vals.length === 1) quantity = vals[0];
+    }
+    const unknownQty = allQtyInputs.length > 0 && !quantity;
     const method = all('input[type=radio]:checked,[role=radio][aria-checked=true],option:checked')
       .map(el => text(el.labels?.[0] || el.closest("label") || el));
     const lines = document.body.innerText.slice(0, 50000).split(/\n+/).map(s => s.trim()).filter(s => s && s.length < 180);
@@ -365,9 +474,10 @@
     const hasPrivateInputs = Boolean(
       document.querySelector('input[type="password"],input[autocomplete*="cc-"],input[name*="card" i],input[name*="cvv" i]')
     );
+    const reference = one(refSelectors, heroScope, true) || one(refSelectors, document, true);
     return {
       url: location.href, title, sku, price, variants, quantity, unknownQty, method,
-      reference: one("del,s,.compare-at-price,.price-item--regular"),
+      reference,
       total: one(".grand-total,.order-total,#total,[data-order-total]"),
       claims,
       offset: demo ? Number(document.body.dataset.minutes || 0) : null,

@@ -69,7 +69,8 @@
         !tab ||
         !page ||
         Base.documentIdOf(page.url) !== scan.document_id ||
-        (tab.url && Base.documentIdOf(tab.url) !== scan.document_id)
+        (session.frameId == null && tab.url && Base.documentIdOf(tab.url) !== scan.document_id) ||
+        (session.frameId != null && session.tabDocumentId && tab.url && Base.documentIdOf(tab.url) !== session.tabDocumentId)
       ) {
         const err = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active page changed before masking finished.", scan);
         session.lastError = err;
@@ -77,7 +78,8 @@
       }
       if (chrome && chrome.tabs && typeof chrome.tabs.query === "function") {
         const current = await Base.activeTab(session);
-        if (!current || current.id !== tab.id || !current.url || Base.documentIdOf(current.url) !== scan.document_id) {
+        const expectedTabDoc = session.frameId != null && session.tabDocumentId ? session.tabDocumentId : scan.document_id;
+        if (!current || current.id !== tab.id || !current.url || Base.documentIdOf(current.url) !== expectedTabDoc) {
           const err = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active page changed before masking finished.", scan);
           session.lastError = err;
           throw err;
@@ -93,7 +95,7 @@
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page to picture. Read the page first.");
       }
       await assertTabMatchesScan();
-      const measured = await TabReader.measureRegions(chrome, tab.id);
+      const measured = await TabReader.measureRegions(chrome, tab.id, session.frameId);
       session.regions = measured.regions.map((region, index) => {
         const id = "r" + index;
         return Object.assign({}, region, {

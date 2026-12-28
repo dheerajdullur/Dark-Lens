@@ -437,7 +437,8 @@
       }
       if (chrome && chrome.tabs && typeof chrome.tabs.query === "function") {
         const currentTab = await Base.activeTab(session);
-        if (!currentTab || currentTab.id !== session.tab.id || !currentTab.url || Base.documentIdOf(currentTab.url) !== scan.document_id) {
+        const expectedTabDoc = session.frameId != null && session.tabDocumentId ? session.tabDocumentId : scan.document_id;
+        if (!currentTab || currentTab.id !== session.tab.id || !currentTab.url || Base.documentIdOf(currentTab.url) !== expectedTabDoc) {
           const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active tab or page changed before sending.", scan);
           session.lastError = error;
           throw error;

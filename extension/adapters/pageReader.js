@@ -85,6 +85,8 @@
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page tab to read.");
       }
       session.tab = tab;
+      session.tabDocumentId = tab.url ? Base.documentIdOf(tab.url) : null;
+      session.frameId = null;
       session.switches.clear();
       session.switchesScanId = null;
       session.regionsScanId = null;
@@ -118,6 +120,46 @@
         if (!recovered) {
           session.lastError = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens read this tab. Click the DarkLens toolbar icon once to allow it." + (err && err.message ? " (" + err.message + ")" : ""));
           throw session.lastError;
+        }
+      }
+      // Cross-origin embedded cart / checkout widget (e.g., Shopflo, GoKwik, Razorpay Magic):
+      // Only probe visible large iframes when the top frame has no displayed_total.
+      // Never fail a readable top-frame page if an unrelated ad/analytics iframe refuses permission.
+      if (
+        page &&
+        page.displayed_total === null &&
+        typeof TabReader.frames === "function" &&
+        chrome &&
+        chrome.scripting &&
+        typeof chrome.scripting.executeScript === "function"
+      ) {
+        try {
+          let placed = await TabReader.frames(chrome, tab.id).catch(() => null);
+          if (
+            placed &&
+            Array.isArray(placed.unreached) &&
+            placed.unreached.length &&
+            chrome.permissions &&
+            typeof chrome.permissions.request === "function"
+          ) {
+            const granted = await chrome.permissions.request({ origins: placed.unreached }).catch(() => false);
+            checkAborted(signal);
+            if (granted) {
+              placed = await TabReader.frames(chrome, tab.id).catch(() => placed);
+            }
+          }
+          if (placed && Array.isArray(placed.frames)) {
+            for (const frame of placed.frames) {
+              const inner = await TabReader.read(chrome, tab.id, frame.frameId).catch(() => null);
+              if (inner && inner.displayed_total !== null) {
+                page = inner;
+                session.frameId = frame.frameId;
+                break;
+              }
+            }
+          }
+        } catch (_) {
+          // Keep top-frame page if embedded-frame probing isn't supported by the host or test stub.
         }
       }
       session.page = page;
@@ -185,10 +227,10 @@
       readSnapshot,
       getLoadingSteps,
       highlight(controlId) {
-        return session.tab ? TabReader.outline(chrome, session.tab.id, [controlId], controlId) : null;
+        return session.tab ? TabReader.outline(chrome, session.tab.id, [controlId], controlId, session.frameId) : null;
       },
       clear() {
-        return session.tab ? TabReader.clear(chrome, session.tab.id) : null;
+        return session.tab ? TabReader.clear(chrome, session.tab.id, session.frameId) : null;
       }
     };
   }
