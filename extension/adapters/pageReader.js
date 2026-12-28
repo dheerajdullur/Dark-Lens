@@ -19,7 +19,7 @@
   const { DarkLensError, abortError } = root.DarkLensErrors;
 
   // Print this small or this faint is a fact about the page, read on the device.
-  const FAINT_PX = 9;
+  const FAINT_PX = 10;
   const FAINT_CONTRAST = 3;
   // Claims about scarcity that a page cannot prove: noted, never called fake.
   const STOCK_CLAIM_RE =
@@ -59,6 +59,24 @@
       }
     }
 
+    function optionalOriginPattern(url) {
+      if (!url || TabReader.RESTRICTED.test(url)) {
+        return null;
+      }
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "https:") {
+          return parsed.origin + "/*";
+        }
+        if (parsed.protocol === "http:" && parsed.hostname === "localhost") {
+          return parsed.origin + "/*";
+        }
+      } catch (_) {
+        return null;
+      }
+      return null;
+    }
+
     async function readSnapshot(options) {
       const signal = options && options.signal;
       checkAborted(signal);
@@ -67,12 +85,40 @@
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page tab to read.");
       }
       session.tab = tab;
+      session.switches.clear();
+      session.switchesScanId = null;
+      session.regionsScanId = null;
       let page;
       try {
         page = await TabReader.read(chrome, tab.id);
       } catch (err) {
-        session.lastError = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens read this tab. Click the DarkLens toolbar icon once to allow it." + (err && err.message ? " (" + err.message + ")" : ""));
-        throw session.lastError;
+        let recovered = false;
+        const pattern = optionalOriginPattern(tab.url);
+        if (
+          pattern &&
+          chrome &&
+          chrome.permissions &&
+          typeof chrome.permissions.contains === "function" &&
+          typeof chrome.permissions.request === "function"
+        ) {
+          const already = await chrome.permissions.contains({ origins: [pattern] }).catch(() => false);
+          if (!already) {
+            const granted = await chrome.permissions.request({ origins: [pattern] }).catch(() => false);
+            checkAborted(signal);
+            if (granted) {
+              try {
+                page = await TabReader.read(chrome, tab.id);
+                recovered = true;
+              } catch (retryErr) {
+                err = retryErr;
+              }
+            }
+          }
+        }
+        if (!recovered) {
+          session.lastError = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens read this tab. Click the DarkLens toolbar icon once to allow it." + (err && err.message ? " (" + err.message + ")" : ""));
+          throw session.lastError;
+        }
       }
       session.page = page;
       session.capture = null;
@@ -89,7 +135,8 @@
         session.lastError = new DarkLensError("NOTHING_TO_CHECK", "No checkout total and no countdown on this page.", scan);
         throw session.lastError;
       }
-      session.regions = page.private_regions.map((region, index) => Object.assign({}, region, { id: "r" + index }));
+      session.regions = page.private_regions.map((region, index) => Object.assign({}, region, { id: "r" + index, visible: false }));
+      session.regionsScanId = scan.scan_id;
 
       // Two readings of the countdown, 4 seconds apart: a real one only goes down.
       if (page.timer_seconds > 0 || page.timer_control) {

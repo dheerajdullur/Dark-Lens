@@ -781,26 +781,51 @@
     const t = getStrings(state.locale);
     const empty = state.emptyResult;
     // With the live adapters the empty result says what happened: a Gemini that could not read the
-    // page is not a clean bill of health, and the totals it did check are still worth showing.
+    // page is not a clean bill of health, and incomplete/local/unscanned states never look "clear".
     const geminiFailed = Boolean(empty && empty.gemini === "failed");
     const money = empty && empty.money && empty.money.status === "verified" ? empty.money : null;
-    const uncertain = empty?.money?.status === "uncertain";
+    const uncertain = Boolean(empty && empty.money && empty.money.status === "uncertain");
     const warning = uncertain || geminiFailed;
+    const isLocalOnly = Boolean(empty && empty.mode === "local-only");
+    const isUnscanned = Boolean(!empty || !empty.scan_id || empty.scan_id === "—");
+    const isIncompleteSale = Boolean(
+      empty &&
+      empty.gemini === "not_asked" &&
+      empty.deadline_assessment === "INSUFFICIENT" &&
+      (!empty.page_facts || empty.page_facts.page_type === "sale")
+    );
+    const incomplete = warning || isLocalOnly || isUnscanned || isIncompleteSale;
     const title = uncertain ? "Couldn’t verify the total" : geminiFailed ? "Couldn't check the wording on this page" : t.nothingTitle;
     // The sentence about the countdown says more on a sale page than the one about the picture.
-    const limitations = (empty && empty.limitations) || [];
-    const body = geminiFailed ? limitations[0] || t.nothingBody : limitations[limitations.length - 1] || t.nothingBody;
+    const limitations = ((empty && empty.limitations) || []).filter(
+      (line) => typeof line === "string" && !/^[a-z0-9_]+$/.test(line.trim())
+    );
+    const detailNote = geminiFailed ? limitations[0] || null : limitations[limitations.length - 1] || null;
+    const scopeNote =
+      t.nothingBody ||
+      "No flags were found in the visible page items checked. This cannot verify merchant trustworthiness, stock, or order fulfilment.";
     const totals = money && money.due_now_paise !== null && money.estimated_without_extra_paise !== null
       ? `Totals checked: ${formatINR(money.due_now_paise)} today, ${formatINR(money.estimated_without_extra_paise)} without the extras.`
       : null;
 
     return [
-      el("section", { className: warning ? "dl-card" : "dl-card dl-card-positive" }, [
+      el("section", { className: incomplete ? "dl-card" : "dl-card dl-card-positive" }, [
         el("div", { className: "dl-state-hero" }, [
-          el("span", { className: warning ? "dl-state-icon is-warn" : "dl-state-icon is-ok", "aria-hidden": "true", text: warning ? "!" : "✓" }),
+          el("span", {
+            className: warning ? "dl-state-icon is-warn" : incomplete ? "dl-state-icon" : "dl-state-icon is-ok",
+            "aria-hidden": "true",
+            text: warning ? "!" : incomplete ? "i" : "✓",
+          }),
           el("div", { style: { minWidth: 0 } }, [
             el("h1", { className: "dl-title", text: title }),
-            el("p", { className: "dl-subtitle", text: body }),
+            detailNote ? el("p", { className: "dl-subtitle", text: detailNote }) : null,
+            detailNote !== scopeNote
+              ? el("p", {
+                  className: "dl-subtitle",
+                  style: detailNote ? { marginTop: "4px", fontSize: "12px" } : null,
+                  text: scopeNote,
+                })
+              : null,
             money && !state.isMock ? el("button", {
               type:"button", className:"dl-btn dl-btn-primary", text:"Compare Before & After",
               onclick:()=>actions.openBeforeAfter("checkout","standard")
@@ -878,30 +903,32 @@
     const isWarn = activeKind === ERROR_KINDS.NETWORK;
 
     return [
-      // Quick selector for previewing all 3 required error variants inline
-      el("div", { className: "dl-segmented", role: "group", "aria-label": "Error scenario" }, [
-        el("button", {
-          type: "button",
-          className: "dl-seg-btn",
-          "aria-pressed": activeKind === ERROR_KINDS.PERMISSION ? "true" : "false",
-          text: "Permission",
-          onclick: () => actions.openError(ERROR_KINDS.PERMISSION),
-        }),
-        el("button", {
-          type: "button",
-          className: "dl-seg-btn",
-          "aria-pressed": activeKind === ERROR_KINDS.NETWORK ? "true" : "false",
-          text: "Network",
-          onclick: () => actions.openError(ERROR_KINDS.NETWORK),
-        }),
-        el("button", {
-          type: "button",
-          className: "dl-seg-btn",
-          "aria-pressed": activeKind === ERROR_KINDS.UNEXPECTED ? "true" : "false",
-          text: "Unexpected",
-          onclick: () => actions.openError(ERROR_KINDS.UNEXPECTED),
-        }),
-      ]),
+      // Quick selector for previewing all 3 required error variants inline (mock/preview mode only)
+      state.isMock
+        ? el("div", { className: "dl-segmented", role: "group", "aria-label": "Error scenario" }, [
+            el("button", {
+              type: "button",
+              className: "dl-seg-btn",
+              "aria-pressed": activeKind === ERROR_KINDS.PERMISSION ? "true" : "false",
+              text: "Permission",
+              onclick: () => actions.openError(ERROR_KINDS.PERMISSION),
+            }),
+            el("button", {
+              type: "button",
+              className: "dl-seg-btn",
+              "aria-pressed": activeKind === ERROR_KINDS.NETWORK ? "true" : "false",
+              text: "Network",
+              onclick: () => actions.openError(ERROR_KINDS.NETWORK),
+            }),
+            el("button", {
+              type: "button",
+              className: "dl-seg-btn",
+              "aria-pressed": activeKind === ERROR_KINDS.UNEXPECTED ? "true" : "false",
+              text: "Unexpected",
+              onclick: () => actions.openError(ERROR_KINDS.UNEXPECTED),
+            }),
+          ])
+        : null,
 
       err
         ? el("section", { className: `dl-card ${isWarn ? "dl-card-warn" : "dl-card-danger"}`, role: "alert" }, [

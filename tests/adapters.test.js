@@ -458,6 +458,7 @@ test("redaction diff holds placeholders only, and the sale deadline table is app
     assert.equal(result.findings.length, n === 1 || n === 2 ? 1 : 0, verdicts[n] + " gives a card only when the countdown misbehaves");
     if (n === 1 || n === 2) {
       assert.deepEqual([result.findings[0].type, result.findings[0].summary, result.findings[0].control_id], ["false_urgency", "r", "c1"]);
+      assert.equal(result.findings[0].assessment, n === 2 ? "CONTRADICTED" : "SUSPECTED");
     }
     if (n === 0) {
       assert.ok(result.checkedItems.includes("r"), "a consistent end time is listed under what was checked");
@@ -465,6 +466,124 @@ test("redaction diff holds placeholders only, and the sale deadline table is app
     if (n === 3) {
       assert.ok(result.notCovered.includes("r"), "a first scan says why the end time is not covered");
     }
+    assert.ok(
+      result.notCovered.includes("Seller trustworthiness, live stock, and order fulfilment"),
+      "results always state merchant trustworthiness, stock, and fulfilment are out of scope"
+    );
   }
   assert.equal(P.formatPaise(34800), "₹348");
+});
+
+test("unmasking optional text r0 stays scoped to Scan 1 and resets on Scan 2", async () => {
+  const page1 = Object.assign(checkoutPage(), {
+    url: "http://127.0.0.1:8080/checkout-a.html",
+    private_regions: [
+      { x: 10, y: 20, width: 90, height: 14, kind: "text", label: "Email address", pattern: "email", toggleable: true },
+      { x: 10, y: 80, width: 200, height: 30, kind: "input", inputType: "email", label: "Email", toggleable: false }
+    ]
+  });
+  const page2 = Object.assign(checkoutPage(), {
+    url: "http://127.0.0.1:8080/checkout-b.html",
+    private_regions: [
+      { x: 10, y: 20, width: 110, height: 14, kind: "text", label: "Phone number", pattern: "phone", toggleable: true },
+      { x: 10, y: 80, width: 200, height: 30, kind: "input", inputType: "text", label: "Card", toggleable: false }
+    ]
+  });
+  let current = page1;
+  const chrome = {
+    runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    tabs: {
+      query: async () => [{ id: 7, windowId: 3, url: current.url, title: current.title }],
+      captureVisibleTab: async () => "data:image/png;base64,RAW"
+    },
+    scripting: {
+      async executeScript(options) {
+        const source = options.func ? options.func.toString() : "";
+        if (options.files) return [{}];
+        if (source.includes("Boolean(globalThis.darklens)")) return [{ result: true }];
+        if (source.includes("describe()")) return [{ result: JSON.parse(JSON.stringify(current)) }];
+        if (source.includes("regions()")) return [{ result: { regions: current.private_regions, viewport: current.viewport } }];
+        return [{}];
+      }
+    },
+    storage: memoryStorage()
+  };
+  const bundle = create({ chrome, backendUrl: "http://127.0.0.1:8000", storage: chrome.storage, fetchImpl: jsonFetch(planAnswer(true)), maskImpl, timerGapMs: 0, timeoutMs: 200 });
+
+  // Scan 1: intentional unmasking of optional text r0 works within Scan 1 preview.
+  await bundle.pageReader.readSnapshot({});
+  const preview1 = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(preview1.fields[0].id, "r0");
+  assert.equal(preview1.fields[0].enabled, true);
+  assert.equal(preview1.summary.imageDataUrl, "data:image/png;base64,MASKED2x1000");
+
+  const toggled = bundle.privacyMasker.applyOptionalMasks(preview1.fields, "r0", false);
+  assert.equal(toggled[0].enabled, false);
+  const preview1Again = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(preview1Again.fields[0].enabled, false, "intentional toggle persists within the same Scan 1 preview");
+  assert.equal(preview1Again.summary.imageDataUrl, "data:image/png;base64,MASKED1x1000");
+
+  // Scan 2 on a different checkout: r0 must start masked again.
+  current = page2;
+  await bundle.pageReader.readSnapshot({});
+  const preview2 = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(preview2.fields[0].id, "r0");
+  assert.equal(preview2.fields[0].enabled, true, "unmasking r0 on Scan 1 must never unmask r0 on Scan 2");
+  assert.equal(preview2.summary.imageDataUrl, "data:image/png;base64,MASKED2x1000");
+});
+
+test("changing active tab or URL between readSnapshot and analyze rejects without calling fetchImpl", async () => {
+  const page = checkoutPage();
+  let active = { id: 7, windowId: 3, url: page.url, title: page.title };
+  let fetches = 0;
+  const chrome = {
+    runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    tabs: {
+      query: async () => [active],
+      captureVisibleTab: async () => "data:image/png;base64,RAW"
+    },
+    scripting: {
+      async executeScript(options) {
+        const source = options.func ? options.func.toString() : "";
+        if (options.files) return [{}];
+        if (source.includes("Boolean(globalThis.darklens)")) return [{ result: true }];
+        if (source.includes("describe()")) return [{ result: JSON.parse(JSON.stringify(page)) }];
+        if (source.includes("regions()")) return [{ result: { regions: page.private_regions, viewport: page.viewport } }];
+        return [{}];
+      }
+    },
+    storage: memoryStorage()
+  };
+  const bundle = create({
+    chrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: chrome.storage,
+    fetchImpl: async () => {
+      fetches++;
+      return { ok: true, json: async () => planAnswer(true) };
+    },
+    maskImpl,
+    timerGapMs: 0,
+    timeoutMs: 200
+  });
+
+  // Drift by URL on the same tab after readSnapshot + preview.
+  await bundle.pageReader.readSnapshot({});
+  await bundle.privacyMasker.buildMaskedPreview({});
+  active = { id: 7, windowId: 3, url: "http://127.0.0.1:8080/other-checkout.html", title: "Other" };
+  await assert.rejects(
+    bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" }),
+    (err) => err.code === "STALE_OR_INVALID_RESPONSE" && err.kind === "unexpected"
+  );
+  assert.equal(fetches, 0, "fetchImpl must not be called after URL drift");
+
+  // Drift by switching active tab id between readSnapshot and analyze.
+  active = { id: 7, windowId: 3, url: page.url, title: page.title };
+  await bundle.pageReader.readSnapshot({});
+  active = { id: 99, windowId: 3, url: page.url, title: page.title };
+  await assert.rejects(
+    bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" }),
+    (err) => err.code === "STALE_OR_INVALID_RESPONSE" && err.kind === "unexpected"
+  );
+  assert.equal(fetches, 0, "fetchImpl must not be called after tab switch");
 });

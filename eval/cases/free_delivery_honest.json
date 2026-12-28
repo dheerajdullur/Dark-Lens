@@ -1,0 +1,37 @@
+{
+  "name": "free_delivery_honest",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": false,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹499",
+      "claim_type": "free_delivery",
+      "shipping_fee": "₹0"
+    },
+    "timer_seconds": 0,
+    "price": "₹499",
+    "claim_type": "free_delivery",
+    "shipping_fee": "₹79",
+    "controls": [
+      {
+        "id": "s1",
+        "kind": "text",
+        "text": "Price ₹499"
+      },
+      {
+        "id": "s2",
+        "kind": "text",
+        "text": "Free delivery window ended — standard delivery ₹79"
+      }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [],
+    "timer": "consistent"
+  }
+}

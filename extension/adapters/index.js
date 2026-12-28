@@ -28,7 +28,9 @@
       viewport: null,
       capture: null, // the raw tab picture; never leaves the browser
       timerSamples: null,
-      switches: new Map(), // field id -> shown again (text regions only)
+      switches: new Map(), // scan-scoped field id -> shown again (text regions only)
+      switchesScanId: null, // scan_id that owns current switches
+      regionsScanId: null, // scan_id that owns current regions
       scan: null, // { scan_id, document_id, revision, offer_ref } of the scan in progress
       revisions: new Map(), // document_id -> latest revision
       lastResult: null, // the last analyze result for this page
@@ -85,6 +87,9 @@
       revision,
       offer_ref: documentId
     };
+    session.switches.clear();
+    session.switchesScanId = scan.scan_id;
+    session.regionsScanId = null;
     session.scan = scan;
     return scan;
   }

@@ -49,6 +49,15 @@ class Verdict(str, Enum):
     CONTRADICTED = "contradicted"
 
 
+class ClaimType(str, Enum):
+    PRICE_PROMOTION = "price_promotion"
+    FREE_DELIVERY = "free_delivery"
+    SAME_DAY_DISPATCH = "same_day_dispatch"
+    COUPON_OR_BUNDLE = "coupon_or_bundle"
+    CART_RESERVATION = "cart_reservation"
+    OTHER_OR_AMBIGUOUS = "other_or_ambiguous"
+
+
 class MoneyStatus(str, Enum):
     VERIFIED = "verified"
     UNCERTAIN = "uncertain"
@@ -70,6 +79,9 @@ class PreviousScan(BaseModel):
     price: str | None = None
     tab_hidden: bool = False
     currency: str | None = Field(default=None, max_length=10)
+    claim_type: ClaimType | None = None
+    delivery_eta_days: int | None = Field(default=None, ge=0, le=365)
+    shipping_fee: str | None = Field(default=None, max_length=40)
 
 
 class Control(BaseModel):
@@ -110,6 +122,9 @@ class AnalyzeRequest(BaseModel):
     previous: PreviousScan | None = None
     timer_seconds: int | None = Field(default=None, ge=0, le=366 * 86400)
     price: str | None = Field(default=None, max_length=40)
+    claim_type: ClaimType | None = None
+    delivery_eta_days: int | None = Field(default=None, ge=0, le=365)
+    shipping_fee: str | None = Field(default=None, max_length=40)
     controls: list[Control] = Field(default_factory=list, max_length=MAX_CONTROLS)
     lines: list[Line] = Field(default_factory=list, max_length=MAX_LINES)
     displayed_total: str | None = Field(default=None, max_length=40)

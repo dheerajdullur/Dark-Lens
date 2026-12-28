@@ -83,3 +83,113 @@ test("delivery fees and duplicate rows don't invent a discount",()=>{
   assert.match(more.three_year_note,/Delivery added ₹50/);
   assert.equal(recheckOf(bill([book,book],20000),first).three_year_note,"Book removed ₹100");
 });
+test("above-median price with unverified reference emits price signal and never falsely clears", async () => {
+  const rows = [
+    await capture({price:"₹79", reference:"₹225", claims:[]}, now),
+    await capture({price:"₹79", reference:"₹225", claims:[]}, now + day),
+    await capture({price:"₹79", reference:"₹225", claims:[]}, now + 2 * day),
+    await capture({price:"₹89", reference:"₹225", claims:[]}, now + 3 * day)
+  ];
+  const result = assess(rows.map(r => r.sample));
+  assert.equal(result.dealQuality, "above_usual");
+  assert.equal(result.median, 7900);
+  assert.equal(result.unverifiedReference, true);
+  assert.ok(result.signals.some(s => s.kind === "price" && s.title === "Higher than observed usual price"));
+  assert.match(result.notes.join(" "), /above the ₹79 median on 3 earlier sampled days.*not verified by your history/);
+
+  const insufficient = assess(rows.slice(0, 3).map(r => r.sample));
+  assert.equal(insufficient.dealQuality, "insufficient");
+  assert.equal(insufficient.median, null);
+
+  const lowerRows = rows.slice(0, 3).concat(await capture({price:"₹69", reference:"₹225", claims:[]}, now + 3 * day));
+  const lowerResult = assess(lowerRows.map(r => r.sample));
+  assert.equal(lowerResult.dealQuality, "below_usual");
+  assert.equal(lowerResult.signals.length, 0);
+});
+test("equal-total COD vs online with different delivery estimates emits independent delivery signal", async () => {
+  const online = await capture({price:"₹499", reference:"", method:["Pay online"], total:"₹499", claims:["Delivery in 1 day"]}, now);
+  const cod = await capture({price:"₹499", reference:"", method:["Cash on delivery"], total:"₹499", claims:["Delivery in 7 days"]}, now + 1000);
+  const result = assess([online.sample, cod.sample]);
+  assert.equal(result.signals.some(s => s.kind === "payment"), false);
+  const deliverySig = result.signals.find(s => s.kind === "delivery" && s.title === "Delivery estimates differ by payment method");
+  assert.ok(deliverySig);
+  assert.equal(deliverySig.strong, false);
+  assert.match(deliverySig.reason, /COD shows 7 days vs online 1 day at the same total\..*handling or courier rules/);
+  assert.match(result.notes.join(" "), /Delivery estimates: COD 7 vs online 1 day\./);
+
+  const closeCod = await capture({price:"₹499", reference:"", method:["Cash on delivery"], total:"₹499", claims:["Delivery in 2 days"]}, now + 1000);
+  const closeResult = assess([online.sample, closeCod.sample]);
+  assert.equal(closeResult.signals.some(s => s.title === "Delivery estimates differ by payment method"), false);
+});
+test("split-line countdowns, explicit clock times, and calendar dates parse valid deadlines", async () => {
+  const split = await capture({claims:["Offer ends in", "14:59"]});
+  assert.equal(split.sample.end, now + (14 * 60 + 59) * 1000);
+  assert.equal(split.sample.claimType, "price_promotion");
+
+  const clock = await capture({claims:["Sale ends at 2:59 PM IST"]});
+  assert.equal(clock.sample.end, Date.UTC(2026, 11, 21, 9, 29, 0));
+  assert.equal(clock.sample.claimType, "price_promotion");
+
+  const pastClock = await capture({claims:["Sale ends at 9:00 AM IST"]});
+  assert.equal(pastClock.sample.end, null);
+
+  const dated = await capture({claims:["Offer valid until 31 Dec 2026 23:59 IST"]});
+  assert.equal(dated.sample.end, Date.UTC(2026, 11, 31, 18, 29, 0));
+  assert.equal(dated.sample.claimType, "price_promotion");
+
+  const hm = await capture({claims:["Offer ends in 2h 30m"]});
+  assert.equal(hm.sample.end, now + (2 * 3600 + 30 * 60) * 1000);
+  assert.equal(hm.sample.claimType, "price_promotion");
+});
+test("same-day dispatch and non-price deadlines never trigger false price-urgency signals", async () => {
+  const before = await capture({
+    reference:"",
+    claims:["Delivery in 1 day", "Order within 15:00 for same-day dispatch"]
+  }, now);
+  assert.equal(before.sample.claimType, "same_day_dispatch");
+  assert.equal(before.sample.end, null);
+  assert.equal(before.sample.claimEnd, now + 15 * 60 * 1000);
+
+  const after = await capture({
+    reference:"",
+    claims:["Delivery in 2 days"]
+  }, now + 16 * 60 * 1000);
+  const result = assess([before.sample, after.sample]);
+  assert.equal(result.signals.length, 0);
+  assert.match(result.notes.join(" "), /Dispatch cutoff passed and the delivery estimate updated from 1 to 2 days\. Unchanged product price is expected\./);
+
+  const freeShip = await capture({claims:["Free delivery offer ends in 15:00"]});
+  assert.equal(freeShip.sample.claimType, "free_delivery");
+  assert.equal(freeShip.sample.end, null);
+
+  const coupon = await capture({claims:["Promo code expires in 15:00"]});
+  assert.equal(coupon.sample.claimType, "coupon_or_bundle");
+  assert.equal(coupon.sample.end, null);
+
+  const cart = await capture({claims:["Cart reserved for 10:00"]});
+  assert.equal(cart.sample.claimType, "cart_reservation");
+  assert.equal(cart.sample.end, null);
+});
+test("single 24-hour flash sale crossing midnight IST does not trigger recurring final-day signal", async () => {
+  // 2026-12-21 17:30 UTC = 23:00 IST; +11h = 2026-12-22 10:00 IST (different Indian calendar day, < 26h span)
+  const lateNight = Date.UTC(2026, 11, 21, 17, 30);
+  const first = await capture({reference:"", claims:["Today only"]}, lateNight);
+  const nextMorning = await capture({reference:"", claims:["Today only"]}, lateNight + 11 * 3600000);
+  const midnightResult = assess([first.sample, nextMorning.sample]);
+  assert.equal(midnightResult.signals.some(s => s.kind === "final"), false);
+
+  // Spanning >= 26h across >= 2 sampled days SHOULD emit the recurring final-day signal
+  const later = await capture({reference:"", claims:["Today only"]}, lateNight + 27 * 3600000);
+  const recurringResult = assess([first.sample, later.sample]);
+  assert.equal(recurringResult.signals.some(s => s.kind === "final" && s.title === "Recurring final-day offer"), true);
+});
+test("stale deadline expired more than 7 days ago does not count unrelated future sale as unchanged expiry", async () => {
+  const first = await capture({reference:"", claims:["Offer ends in 15:00"]}, now);
+  const eightDaysLater = await capture({reference:"", claims:[]}, now + 8 * day);
+  const staleResult = assess([first.sample, eightDaysLater.sample]);
+  assert.equal(staleResult.signals.some(s => s.kind === "expiry"), false);
+
+  const oneDayLater = await capture({reference:"", claims:[]}, now + day);
+  const freshResult = assess([first.sample, oneDayLater.sample]);
+  assert.equal(freshResult.signals.some(s => s.kind === "expiry"), true);
+});

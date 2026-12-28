@@ -7,7 +7,7 @@
   const deals = globalThis.DarkLensDeals;
   const parse = globalThis.DarkLensParse;
   let prefs = {}, report = null, targets = [], host, layer, toast, timer, hideTimer;
-  let lastKey, lastEnd, lastUrl, busy, pending, suspended = false, generation = 0;
+  let lastKey, lastEnd, lastClaimEnd, lastUrl, busy, pending, suspended = false, generation = 0;
   let openUntil = 0;
   const seen = new Set();
   const send = msg => chrome.runtime.sendMessage(msg).catch(()=>false);
@@ -23,7 +23,8 @@
     const snippets = elements.filter(el => el.childElementCount <= 4 && el.textContent.length < 180 && visible(el));
     const match = re => snippets.find(el=>re.test(el.innerText));
     const anchors = {
-      timer:/\b(?:ends|expires|remaining)\b/i, expiry:/\b(?:ends|expires|remaining)\b/i,
+      timer:/\b(?:ends|expires|remaining|valid\s+(?:until|till)|until|till)\b/i,
+      expiry:/\b(?:ends|expires|remaining|valid\s+(?:until|till)|until|till)\b/i,
       final:/final day|today only|ends today|ends tonight/i, stock:/only \d+ .*left/i,
       delivery:/delivery|delivered|arrives/i, payment:/total due|grand total|amount payable/i
     };
@@ -32,7 +33,9 @@
       links.push(node);
     }
     for (const s of data.signals) {
-      const node = s.kind === "price" ? document.querySelector("del,s,.product-price") : match(anchors[s.kind]);
+      const node = s.kind === "price" ?
+        document.querySelector('del,s,[itemprop="price"],.sale-price,.product-price,.price-item--sale,.price-current,.price') :
+        (anchors[s.kind] ? match(anchors[s.kind]) : null);
       add(s, visible(node) ? node : null);
     }
     for (const box of document.querySelectorAll('input[type="checkbox"]:checked')) {
@@ -56,8 +59,10 @@
       }
     }
     targets = links;
+    const canBeClear = data.prices?.length >= 4 &&
+      (data.dealQuality === "below_usual" || (data.dealQuality === "typical" && !data.unverifiedReference));
     const level = findings.some(f=>f.strong) ? "high" : findings.length ? "review" :
-      data.prices?.length >= 4 ? "clear" : "idle";
+      canBeClear ? "clear" : "idle";
     return {...data, signals:findings, level};
   }
 
@@ -157,9 +162,10 @@
       if (revision !== generation) return null;
       const sample = entry?.sample;
       const fees = raw.claims.filter(line=>/fee|surcharge|handling charge/i.test(line));
-      const key = JSON.stringify([location.href,entry?.key,{...sample,at:null,end:null},raw.offset,fees,
+      const key = JSON.stringify([location.href,entry?.key,{...sample,at:null,end:null,claimEnd:null},raw.offset,fees,
         [...document.querySelectorAll('input[type=checkbox]:checked')].map(n=>[n.id,amount(n.labels?.[0])])]);
-      const changed = Math.abs((sample?.end || 0)-(lastEnd || 0)) > 5000;
+      const changed = Math.abs((sample?.end || 0)-(lastEnd || 0)) > 5000 ||
+        Math.abs((sample?.claimEnd || 0)-(lastClaimEnd || 0)) > 5000;
       if (!manual && key===lastKey && !changed) {
         if (targets.some(node=>node && !node.isConnected)) {
           report = inspect({...report,signals:report.signals.filter(s=>!["extra","fee"].includes(s.kind))});
@@ -176,6 +182,7 @@
       if (generation !== revision || lastUrl !== location.href) return null;
       lastKey = key;
       lastEnd = sample?.end;
+      lastClaimEnd = sample?.claimEnd;
       report = inspect(data);
       draw(!manual);
       await badge(report.level,report.signals.length);
@@ -206,7 +213,7 @@
   function reset() {
     openUntil=0; seen.clear();
     generation++;
-    report = lastKey = lastEnd = null;
+    report = lastKey = lastEnd = lastClaimEnd = null;
     targets = [];
     clearTimeout(timer);
     timer=null;

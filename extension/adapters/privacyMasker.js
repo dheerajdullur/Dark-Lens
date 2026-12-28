@@ -36,6 +36,7 @@
     "Sent only when you press Send: this painted-over picture and visible page text. Typed fields and frames stay black; plain-text names or street addresses on a page may remain visible. Stay local to send nothing.";
 
   function create(session) {
+    const Base = root.DarkLensAdapterBase;
     const { chrome } = session;
 
     function checkAborted(signal) {
@@ -44,16 +45,63 @@
       }
     }
 
+    function syncSwitches() {
+      const scanId = session.scan ? session.scan.scan_id : null;
+      if (session.switchesScanId !== scanId) {
+        session.switches.clear();
+        session.switchesScanId = scanId;
+      }
+      return scanId;
+    }
+
+    function switchKey(scanId, fieldId) {
+      return (scanId || "") + ":" + fieldId;
+    }
+
+    async function assertTabMatchesScan() {
+      const scan = session.scan;
+      const tab = session.tab;
+      const page = session.page;
+      if (!scan) {
+        return;
+      }
+      if (
+        !tab ||
+        !page ||
+        Base.documentIdOf(page.url) !== scan.document_id ||
+        (tab.url && Base.documentIdOf(tab.url) !== scan.document_id)
+      ) {
+        const err = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active page changed before masking finished.", scan);
+        session.lastError = err;
+        throw err;
+      }
+      if (chrome && chrome.tabs && typeof chrome.tabs.query === "function") {
+        const current = await Base.activeTab(session);
+        if (!current || current.id !== tab.id || !current.url || Base.documentIdOf(current.url) !== scan.document_id) {
+          const err = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active page changed before masking finished.", scan);
+          session.lastError = err;
+          throw err;
+        }
+      }
+    }
+
     /* Regions as the page lies now, measured just before the picture is taken so the two agree. */
     async function capture(signal) {
+      const scanId = syncSwitches();
       const tab = session.tab;
       if (!tab || !session.page) {
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page to picture. Read the page first.");
       }
+      await assertTabMatchesScan();
       const measured = await TabReader.measureRegions(chrome, tab.id);
-      session.regions = measured.regions.map((region, index) =>
-        Object.assign({}, region, { id: "r" + index, visible: region.kind === "text" && session.switches.get("r" + index) === true })
-      );
+      session.regions = measured.regions.map((region, index) => {
+        const id = "r" + index;
+        return Object.assign({}, region, {
+          id,
+          visible: region.kind === "text" && region.toggleable === true && session.switches.get(switchKey(scanId, id)) === true
+        });
+      });
+      session.regionsScanId = scanId;
       session.viewport = measured.viewport;
       checkAborted(signal);
       // Chrome now and then refuses a picture of a window it is still painting ("cannot be captured"
@@ -62,9 +110,19 @@
       for (let attempt = 0; attempt < 10; attempt++) {
         checkAborted(signal);
         try {
-          session.capture = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+          const raw = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+          try {
+            await assertTabMatchesScan();
+          } catch (staleErr) {
+            session.capture = null;
+            throw staleErr;
+          }
+          session.capture = raw;
           return session.capture;
         } catch (err) {
+          if (err && err.code === "STALE_OR_INVALID_RESPONSE") {
+            throw err;
+          }
           lastFailure = err;
           await new Promise((resolve) => setTimeout(resolve, 500)); // Chrome allows two pictures a second
         }
@@ -74,10 +132,16 @@
     }
 
     async function maskedImage(signal) {
-      if (!session.capture) {
+      const scanId = syncSwitches();
+      if (!session.capture || session.regionsScanId !== scanId) {
+        session.capture = null;
         await capture(signal);
       }
-      return session.maskImpl(session.capture, session.regions, session.viewport);
+      await assertTabMatchesScan();
+      const safeRegions = session.regions.map((region) =>
+        region.kind !== "text" ? Object.assign({}, region, { visible: false }) : region
+      );
+      return session.maskImpl(session.capture, safeRegions, session.viewport);
     }
 
     function fieldOf(region, viewport) {
@@ -105,11 +169,13 @@
     async function buildMaskedPreview(options) {
       const signal = options && options.signal;
       checkAborted(signal);
+      syncSwitches();
+      await assertTabMatchesScan();
       const page = session.page;
-      // A sale page sends no picture, so none is taken.
       // A sale page sends no picture, so none is taken and nothing is measured.
       const sale = Boolean(page && page.page_type === "sale");
       const image = sale ? null : await maskedImage(signal);
+      await assertTabMatchesScan();
       const viewport = session.viewport || { width: 0, height: 0 };
       const width = viewport.width;
       const height = viewport.height;
@@ -128,10 +194,15 @@
     }
 
     function applyOptionalMasks(fields, fieldId, enabled) {
+      const scanId = syncSwitches();
       const field = (fields || []).find((own) => own.id === fieldId);
       if (field && field.optional) {
-        session.switches.set(fieldId, !enabled);
-        session.regions = session.regions.map((region) => (region.id === fieldId ? Object.assign({}, region, { visible: !enabled }) : region));
+        session.switches.set(switchKey(scanId, fieldId), !enabled);
+        session.regions = session.regions.map((region) =>
+          region.id === fieldId && region.kind === "text" && region.toggleable === true
+            ? Object.assign({}, region, { visible: !enabled })
+            : region
+        );
       }
       return (fields || []).map((own) => (own.id === fieldId && own.optional ? Object.assign({}, own, { enabled: Boolean(enabled) }) : own));
     }

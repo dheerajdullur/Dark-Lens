@@ -323,6 +323,46 @@ def test_gemini_config_sets_store_false_when_supported(monkeypatch: pytest.Monke
     assert getattr(cfg, "store", None) is False
 
 
+def test_gemini_thinking_config_matches_model_family(monkeypatch: pytest.MonkeyPatch) -> None:
+    from google.genai import types
+
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    fake = _use_gemini(monkeypatch, answer=GeminiAnswer(findings=[]))
+    client.post("/analyze", json=CHECKOUT)
+    helium_cfg = fake.calls[-1]["config"].thinking_config
+    assert helium_cfg is not None
+    assert helium_cfg.thinking_level == types.ThinkingLevel.MINIMAL
+    assert helium_cfg.thinking_budget is None
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
+    client.post("/analyze", json=CHECKOUT)
+    flash25_cfg = fake.calls[-1]["config"].thinking_config
+    assert flash25_cfg is not None
+    assert flash25_cfg.thinking_budget == 0
+    assert flash25_cfg.thinking_level is None
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3-flash")
+    client.post("/analyze", json=CHECKOUT)
+    gemini3_cfg = fake.calls[-1]["config"].thinking_config
+    assert gemini3_cfg is not None
+    assert gemini3_cfg.thinking_level == types.ThinkingLevel.MINIMAL
+    assert gemini3_cfg.thinking_budget is None
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.0-flash")
+    client.post("/analyze", json=CHECKOUT)
+    assert fake.calls[-1]["config"].thinking_config is None
+
+
+def test_gemini_system_instruction_uses_neutral_non_accusatory_guardrails() -> None:
+    instruction = gemini_client.SYSTEM_INSTRUCTION.casefold()
+    assert "interface patterns" in instruction
+    assert "tricks" not in instruction
+    for banned_label in ('"scam"', '"fraud"', '"fake"', '"cheating"', "illegal"):
+        assert banned_label in instruction
+    assert "seller intent" in instruction
+    assert "observable page behaviour" in instruction
+
+
 def test_cors_locks_to_allowed_extension_id(monkeypatch: pytest.MonkeyPatch) -> None:
     from backend import app as app_mod
 

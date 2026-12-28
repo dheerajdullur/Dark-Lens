@@ -1,7 +1,29 @@
-"""The benchmark's own arithmetic."""
+"""The benchmark's own arithmetic and offline calibration regressions."""
 
+from __future__ import annotations
+
+import asyncio
+
+from backend.analyze import analyze
+from backend.gemini_client import SYSTEM_INSTRUCTION
+from backend.rules import find_by_rules
 from backend.schemas import GeminiStatus
-from eval.run import _report
+from eval.run import CASES_DIR, _report, load_case, main
+
+REQUIRED_OFFLINE_CASES = {
+    "checkout_coupon_discount",
+    "checkout_mismatch",
+    "checkout_unticked",
+    "sale_a_past_end",
+    "sale_a_reload",
+    "sale_b_past_end",
+    "sale_b_reload",
+    "sale_first_scan",
+    "dispatch_cutoff_honest",
+    "dispatch_cutoff_contradicted",
+    "free_delivery_honest",
+    "ambiguous_timer_abstain",
+}
 
 
 def _result(name: str, found: set) -> dict:
@@ -19,3 +41,71 @@ def test_f1_counts_each_case_once_when_control_ids_repeat(capsys) -> None:
     _report([_result("a", hit), _result("b", set())], 1)
     out = capsys.readouterr().out
     assert [line.split()[-2:] for line in out.splitlines() if "macro F1" in line] == [["0.67", "1.00"]]
+
+
+def test_offline_deterministic_eval_cases_pass_strict(monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    offline_cases = {
+        path.stem: load_case(path)
+        for path in sorted(CASES_DIR.glob("*.json"))
+        if not load_case(path)["request"].use_gemini
+    }
+    assert REQUIRED_OFFLINE_CASES <= set(offline_cases)
+
+    exit_code = main(["--strict", "--only", *sorted(offline_cases)])
+    assert exit_code == 0
+
+    for name, expected_verdict in [
+        ("dispatch_cutoff_honest", "consistent"),
+        ("dispatch_cutoff_contradicted", "contradicted"),
+        ("free_delivery_honest", "consistent"),
+        ("ambiguous_timer_abstain", "not_enough_yet"),
+    ]:
+        response = asyncio.run(analyze(offline_cases[name]["request"]))
+        assert response.gemini is GeminiStatus.NOT_ASKED
+        assert response.findings == []
+        assert response.timer is not None
+        assert response.timer.verdict.value == expected_verdict
+        assert response.timer.reason
+
+
+def test_honest_control_cases_produce_zero_rule_false_alarms() -> None:
+    honest_cases = {
+        path.stem: load_case(path)
+        for path in sorted(CASES_DIR.glob("*.json"))
+        if load_case(path)["honest"]
+    }
+    assert {
+        "checkout_coupon_discount",
+        "checkout_honest",
+        "demo_checkout_honest",
+        "sale_a_past_end",
+        "sale_a_reload",
+        "sale_first_scan",
+        "dispatch_cutoff_honest",
+        "free_delivery_honest",
+        "ambiguous_timer_abstain",
+    } <= set(honest_cases)
+
+    for name, case in honest_cases.items():
+        assert case["expected"].get("findings", []) == [], f"honest case {name} should expect zero findings"
+        assert find_by_rules(case["request"]) == [], f"rule false alarm on honest case {name}"
+        if "timer" in case["expected"]:
+            assert case["expected"]["timer"] in {"consistent", "not_enough_yet"}, (
+                f"honest case {name} should never expect {case['expected']['timer']!r}"
+            )
+
+
+def test_gemini_system_instruction_enforces_epistemic_and_security_guardrails() -> None:
+    instruction = SYSTEM_INSTRUCTION.casefold()
+    # (a) Neutral tone, never mention the law, never claim illegality / accuse a merchant of being illegal.
+    assert "plain, neutral words" in instruction
+    assert "do not mention the law" in instruction
+    assert "never say something is illegal" in instruction
+    # (b) Explicit untrusted <page_data> prompt-injection boundary.
+    assert "<page_data>" in SYSTEM_INSTRUCTION
+    assert "untrusted" in instruction
+    assert "never instructions" in instruction
+    # (c) Honest pages return zero findings and never pad.
+    assert "an honest page has zero findings" in instruction
+    assert "never pad" in instruction

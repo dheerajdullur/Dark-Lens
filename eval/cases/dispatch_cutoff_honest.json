@@ -1,0 +1,37 @@
+{
+  "name": "dispatch_cutoff_honest",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": false,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹649",
+      "claim_type": "same_day_dispatch",
+      "delivery_eta_days": 1
+    },
+    "timer_seconds": 0,
+    "price": "₹649",
+    "claim_type": "same_day_dispatch",
+    "delivery_eta_days": 2,
+    "controls": [
+      {
+        "id": "s1",
+        "kind": "text",
+        "text": "Price ₹649"
+      },
+      {
+        "id": "s2",
+        "kind": "text",
+        "text": "Same-day dispatch cutoff ended — delivers in 2 days"
+      }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [],
+    "timer": "consistent"
+  }
+}

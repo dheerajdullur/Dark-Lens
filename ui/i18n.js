@@ -16,15 +16,15 @@
       privacyNote: "Checkouts show a masked preview before sending. Sale checks send timing and price data without page text or pictures.",
       startTitle: "Check before you buy",
       startBody:
-        "See what is pressuring you to act, review masked info before any cloud check, and verify checkout changes after you choose.",
+        "Review visible pricing cues and preselected extras, inspect a masked preview before any checkout cloud check, and compare checkout totals after you choose.",
       startChecks: [
         "Preselected extras & recurring charges",
-        "Countdown shifts vs. real expiry",
-        "Faint fees & pressured opt-out wording",
+        "Countdown shifts & post-expiry price checks",
+        "Small or faint fees & decline wording",
       ],
       startLimits:
-        "No auto-clicking. Cannot verify warehouse stock or make legal verdicts.",
-      viewSampleEmpty: "Preview clean store state",
+        "No auto-clicking. Checks visible page items only — cannot verify seller trustworthiness, stock, order fulfilment, or legal compliance.",
+      viewSampleEmpty: "Preview no-flags state",
       cancelBtn: "Cancel",
       stayLocalBtn: "Stay local only",
       sendRedactedBtn: "Send redacted check",
@@ -35,9 +35,9 @@
       tryAgain: "Try again",
       nothingTitle: "Nothing flagged on this page",
       nothingBody:
-        "We found no pressure cues or unexpected charges in the visible page content.",
+        "No flags were found in the visible page items checked. This cannot verify merchant trustworthiness, stock, or order fulfilment.",
       footerLocal: "Local mode ready",
-      footerCloud: "Redacted preview required",
+      footerCloud: "Checkout preview before upload",
       footerMock: "Adapter: mock",
       findingMessages: {
         optional_annual_extra_selected:
@@ -52,31 +52,32 @@
       appSub: "ऑफ़र व चेकआउट जांच · बीटा",
       mockBanner: "मॉक / नमूना डेटा — बैकएंड की ज़रूरत नहीं",
       reviewBtn: "इस ऑफ़र की जांच करें",
-      privacyNote: "पहले स्थानीय जांच। आपकी मंज़ूरी के बिना कुछ भी अपलोड नहीं होगा।",
+      privacyNote:
+        "चेकआउट भेजने से पहले मास्क किया गया प्रीव्यू दिखता है। सेल जांच में बिना पेज टेक्स्ट या तस्वीर के केवल कीमत और समय डेटा भेजा जाता है।",
       startTitle: "खरीदने से पहले जांचें",
       startBody:
-        "देखें कि कौन-सा संकेत आपको जल्दी खरीदने के लिए दबाव डाल रहा है। किसी भी क्लाउड जांच से पहले निजी जानकारी छिपी हुई दिखेगी।",
+        "दिखाई देने वाले कीमत संकेतों और पहले से चुने विकल्पों की समीक्षा करें, किसी भी चेकआउट क्लाउड जांच से पहले मास्क किया गया प्रीव्यू देखें, और अपने चुनाव के बाद कुल बिल की तुलना करें।",
       startChecks: [
         "पहले से चुने गए अतिरिक्त शुल्क व रिन्यूअल",
-        "रीलोड पर टाइमर खिसकने की जांच",
-        "हल्के अक्षरों वाले शुल्क व दबाव वाले बटन",
+        "रीलोड व समय समाप्त होने के बाद टाइमर व कीमत की जांच",
+        "छोटे या हल्के अक्षरों वाले शुल्क व अस्वीकार विकल्प की भाषा",
       ],
       startLimits:
-        "यह खुद क्लिक नहीं करता। स्टॉक की पुष्टि या कानूनी फ़ैसला नहीं करता।",
-      viewSampleEmpty: "साफ़ स्टोर स्थिति देखें",
+        "यह खुद क्लिक नहीं करता। केवल दिखाई देने वाले पेज अंशों की जांच करता है — विक्रेता की विश्वसनीयता, स्टॉक, डिलीवरी या कानूनी स्थिति की पुष्टि नहीं करता।",
+      viewSampleEmpty: "बिना चेतावनी वाली स्थिति देखें",
       cancelBtn: "रद्द करें",
       stayLocalBtn: "केवल स्थानीय रखें",
       sendRedactedBtn: "मास्क की गई जांच भेजें",
-      showFairPath: "सही विकल्प दिखाएं",
+      showFairPath: "कम शुल्क वाला विकल्प दिखाएं",
       compareBtn: "पहले और बाद की तुलना",
       rescanBtn: "फिर से जांचें",
       backToStart: "शुरू पर लौटें",
       tryAgain: "फिर प्रयास करें",
-      nothingTitle: "इस पेज पर कोई चेतावनी नहीं मिली",
+      nothingTitle: "जांचे गए अंशों में कोई चेतावनी नहीं मिली",
       nothingBody:
-        "दिखाई दे रहे कंटेंट में कोई दबाव वाला संकेत या अतिरिक्त शुल्क नहीं मिला।",
+        "जांचे गए दिखाई देने वाले अंशों में कोई चेतावनी नहीं मिली। यह विक्रेता की विश्वसनीयता, स्टॉक या ऑर्डर डिलीवरी की पुष्टि नहीं कर सकता।",
       footerLocal: "स्थानीय मोड तैयार",
-      footerCloud: "भेजने से पहले प्रीव्यू ज़रूरी",
+      footerCloud: "चेकआउट के लिए मास्क प्रीव्यू ज़रूरी",
       footerMock: "एडॉप्टर: मॉक",
       findingMessages: {
         optional_annual_extra_selected:
@@ -91,31 +92,32 @@
       appSub: "ఆఫర్ & చెకౌట్ తనిఖీ · బీటా",
       mockBanner: "మాక్ / నమూనా డేటా — బ్యాకెండ్ అవసరం లేదు",
       reviewBtn: "ఈ ఆఫర్‌ను తనిఖీ చేయండి",
-      privacyNote: "మొదట లోకల్ తనిఖీ. మీ అనుమతి లేకుండా ఏదీ అప్‌లోడ్ కాదు.",
+      privacyNote:
+        "చెకౌట్ పంపే ముందు మాస్క్ చేసిన ప్రివ్యూ కనిపిస్తుంది. సేల్ తనిఖీలు పేజీ టెక్స్ట్ లేదా చిత్రాలు లేకుండా ధర మరియు సమయ డేటాను మాత్రమే పంపుతాయి.",
       startTitle: "కొనే ముందు తనిఖీ చేయండి",
       startBody:
-        "మిమ్మల్ని త్వరగా కొనమని ఒత్తిడి చేస్తున్న అంశాలను చూడండి. క్లౌడ్ తనిఖీకి ముందే వ్యక్తిగత వివరాలు దాచిన ప్రివ్యూ కనిపిస్తుంది.",
+        "కనిపించే ధర సంకేతాలు మరియు ముందే ఎంపికైన అదనపు అంశాలను పరిశీలించండి, చెకౌట్ క్లౌడ్ తనిఖీకి ముందు మాస్క్ చేసిన ప్రివ్యూ చూడండి, మీ ఎంపిక తర్వాత మొత్తాన్ని పోల్చండి.",
       startChecks: [
         "ముందే ఎంపికైన అదనపు చార్జీలు & రెన్యూవల్స్",
-        "రీలోడ్ తర్వాత టైమర్ మార్పుల తనిఖీ",
-        "మసక ఫీజులు & ఒత్తిడితో కూడిన బటన్లు",
+        "రీలోడ్ మరియు గడువు ముగిసిన తర్వాత టైమర్ & ధర తనిఖీ",
+        "చిన్న లేదా మసక ఫీజులు & తిరస్కరణ ఎంపిక పదజాలం",
       ],
       startLimits:
-        "ఇది మీ తరపున క్లిక్ చేయదు. స్టాక్ నిర్ధారణ లేదా చట్టపరమైన తీర్పు ఇవ్వదు.",
-      viewSampleEmpty: "క్లీన్ స్టోర్ స్థితిని చూడండి",
+        "ఇది మీ తరపున క్లిక్ చేయదు. కనిపించే పేజీ అంశాలను మాత్రమే తనిఖీ చేస్తుంది — విక్రేత విశ్వసనీయత, స్టాక్, ఆర్డర్ డెలివరీ లేదా చట్టపరమైన అంశాలను నిర్ధారించదు.",
+      viewSampleEmpty: "హెచ్చరికలు లేని స్థితిని చూడండి",
       cancelBtn: "రద్దు చేయండి",
       stayLocalBtn: "లోకల్‌గానే ఉంచండి",
       sendRedactedBtn: "మాస్క్ చేసిన తనిఖీ పంపండి",
-      showFairPath: "సరైన ఎంపిక చూపించు",
+      showFairPath: "తక్కువ చార్జీ ఎంపిక చూపించు",
       compareBtn: "ముందు & తర్వాత పోల్చండి",
       rescanBtn: "మళ్లీ తనిఖీ చేయండి",
       backToStart: "మొదటికి వెళ్ళండి",
       tryAgain: "మళ్లీ ప్రయత్నించండి",
-      nothingTitle: "ఈ పేజీలో హెచ్చరికలు లేవు",
+      nothingTitle: "తనిఖీ చేసిన అంశాలలో హెచ్చరికలు లేవు",
       nothingBody:
-        "కనిపిస్తున్న కంటెంట్‌లో ఎలాంటి ఒత్తిడి సంకేతాలు లేదా అదనపు చార్జీలు కనిపించలేదు.",
+        "తనిఖీ చేసిన కనిపించే అంశాలలో ఎటువంటి హెచ్చరికలు కనిపించలేదు. ఇది విక్రేత విశ్వసనీయత, స్టాక్ లేదా ఆర్డర్ డెలివరీని నిర్ధారించలేదు.",
       footerLocal: "లోకల్ మోడ్ సిద్ధం",
-      footerCloud: "పంపే ముందు ప్రివ్యూ తప్పనిసరి",
+      footerCloud: "చెకౌట్ కోసం మాస్క్ ప్రివ్యూ తప్పనిసరి",
       footerMock: "అడాప్టర్: మాక్",
       findingMessages: {
         optional_annual_extra_selected:

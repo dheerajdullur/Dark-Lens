@@ -1,0 +1,37 @@
+{
+  "name": "dispatch_cutoff_contradicted",
+  "honest": false,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": false,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹649",
+      "claim_type": "same_day_dispatch",
+      "delivery_eta_days": 1
+    },
+    "timer_seconds": 0,
+    "price": "₹649",
+    "claim_type": "same_day_dispatch",
+    "delivery_eta_days": 1,
+    "controls": [
+      {
+        "id": "s1",
+        "kind": "text",
+        "text": "Price ₹649"
+      },
+      {
+        "id": "s2",
+        "kind": "text",
+        "text": "Order within 0:00 for same-day dispatch — delivers in 1 day"
+      }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [],
+    "timer": "contradicted"
+  }
+}

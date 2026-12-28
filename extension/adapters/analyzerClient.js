@@ -22,6 +22,7 @@
   const Payload = root.DarkLensPayload;
   const Api = root.DarkLensApi;
   const TabReader = root.DarkLensTabReader;
+  const Mask = root.DarkLensMask;
   const { DarkLensError, abortError } = root.DarkLensErrors;
 
   const TIMEOUT_MS = 8000; // the panel's error is named for it
@@ -36,9 +37,9 @@
     basket_sneaking: { category: "selected_recurring_extra", title: "An optional add-on is ticked for you", impact: "high", message_key: "optional_annual_extra_selected", missing: ["whether you chose it before this scan"] },
     drip_pricing: { category: "late_or_faint_fee", title: "A fee in small or faint print", impact: "moderate", message_key: null, missing: ["whether the fee was shown on an earlier page"] },
     confirm_shaming: { category: "confirm_shaming", title: "The no option is worded to make you feel bad", impact: "moderate", message_key: null, missing: ["what declining actually changes"] },
-    false_urgency: { category: "deadline_shift", title: "The countdown does not behave like a real one", impact: "moderate", message_key: "timer_shifted_reload", missing: ["when the sale really ends"] },
-    interface_interference: { category: "visual_asymmetry", title: "Made hard to see", impact: "moderate", message_key: null, missing: [] },
-    subscription_trap: { category: "hard_to_cancel", title: "Hard to cancel", impact: "high", message_key: null, missing: ["the cancellation process"] },
+    false_urgency: { category: "deadline_shift", title: "Countdown deadline changed or held past expiry", impact: "moderate", message_key: "timer_shifted_reload", missing: ["when the sale really ends"] },
+    interface_interference: { category: "visual_asymmetry", title: "Decline option is small or low-contrast", impact: "moderate", message_key: null, missing: [] },
+    subscription_trap: { category: "hard_to_cancel", title: "Recurring or cancellation terms to review", impact: "high", message_key: null, missing: ["the cancellation process"] },
     stock_claim: { category: "unverified_scarcity", title: "A stock claim cannot be checked", impact: "info", message_key: "unknown_stock", missing: ["live stock, which a browser cannot see"] }
   };
   const MODE_LABEL = { used: "Gemini", not_asked: "Rules and arithmetic, Gemini not asked", failed: "Rules and arithmetic (Gemini failed)" };
@@ -46,7 +47,7 @@
   /* Badges, by the rule that only says what we can stand behind: a ticked box or a print size read
    * from the page is OBSERVED; an add-on whose rupees add up in the backend's sum is VERIFIED;
    * wording judged by Gemini is SUSPECTED and never VERIFIED. */
-  function badgesFor(type, { verified, counted }) {
+  function badgesFor(type, { verified, counted, timerVerdict } = {}) {
     switch (type) {
       case "basket_sneaking":
         return { assessment: ASSESSMENT.OBSERVED, verification: verified && counted ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN };
@@ -56,6 +57,11 @@
         return { assessment: ASSESSMENT.OBSERVED, verification: VERIFICATION.SUSPECTED };
       case "stock_claim":
         return { assessment: ASSESSMENT.INSUFFICIENT, verification: VERIFICATION.UNCERTAIN };
+      case "false_urgency":
+        if (timerVerdict === "contradicted") {
+          return { assessment: ASSESSMENT.CONTRADICTED, verification: VERIFICATION.SUSPECTED };
+        }
+        return { assessment: ASSESSMENT.SUSPECTED, verification: VERIFICATION.SUSPECTED };
       default:
         return { assessment: ASSESSMENT.SUSPECTED, verification: VERIFICATION.SUSPECTED };
     }
@@ -115,12 +121,12 @@
     });
   }
 
-  function toFinding(finding, index, { request, page, verified }) {
+  function toFinding(finding, index, { request, page, verified, timerVerdict }) {
     const known = TYPES[finding.type] || { category: finding.type, title: finding.type, impact: "moderate", message_key: null, missing: [] };
     const counted = request.lines.some((line) => line.control_id === finding.control_id &&
       (finding.type !== "basket_sneaking" || (line.optional &&
         request.controls.some(c => c.id === line.control_id && c.checked === true))));
-    const badges = badgesFor(finding.type, { verified, counted });
+    const badges = badgesFor(finding.type, { verified, counted, timerVerdict });
     const evidence = [finding.control_id];
     if (finding.type === "basket_sneaking" && page.total_control) {
       evidence.push(page.total_control); // the total the add-on sits in
@@ -225,7 +231,10 @@
   }
 
   function notCoveredOf({ timer, gemini }) {
-    const out = ["Embedded frames and other pages of the shop"];
+    const out = [
+      "Embedded frames and other pages of the shop",
+      "Seller trustworthiness, live stock, and order fulfilment"
+    ];
     if (gemini !== "used") {
       out.push("Wording and pictures");
     }
@@ -241,7 +250,13 @@
     const fromGemini = Array.isArray(answer.findings) ? answer.findings : [];
     const findings = fromGemini.map((finding, index) => toFinding(finding, index, { request, page, verified }));
     if (timer && (timer.verdict === "suspicious" || timer.verdict === "contradicted")) {
-      findings.push(toFinding({ type: "false_urgency", control_id: page.timer_control || null, explanation: timer.reason }, fromGemini.length, { request, page, verified }));
+      findings.push(
+        toFinding(
+          { type: "false_urgency", control_id: page.timer_control || null, explanation: timer.reason },
+          fromGemini.length,
+          { request, page, verified, timerVerdict: timer.verdict }
+        )
+      );
     }
     // The costliest cards first; the order within a rank is the backend's.
     const rank = { high: 0, moderate: 1, info: 2 };
@@ -266,7 +281,7 @@
       deadline_reason: "Not checked: this scan stayed on the device.",
       page_facts: Payload.recordOf(request, null, 0).request,
       checkedItems: ["Tick boxes read on this device", "Print size read on this device", "Stock claims noted, never judged", timerSamples ? "Countdown watched for 4 seconds" : "No countdown on this page"],
-      notCovered: ["Totals in rupees", "The countdown's end time", "Wording and pictures", "Embedded frames"]
+      notCovered: ["Totals in rupees", "The countdown's end time", "Wording and pictures", "Embedded frames", "Seller trustworthiness, live stock, and order fulfilment"]
     });
   }
 
@@ -397,6 +412,47 @@
       return answer;
     }
 
+    async function revalidateBeforeSend(scan, page, sale) {
+      if (!scan || !session.scan || session.scan.scan_id !== scan.scan_id || !Base.isLatest(session, scan)) {
+        const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The scan is no longer current before sending.", scan);
+        session.lastError = error;
+        throw error;
+      }
+      if (!session.tab || !page || Base.documentIdOf(page.url) !== scan.document_id) {
+        const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active page changed before sending.", scan);
+        session.lastError = error;
+        throw error;
+      }
+      if (chrome && chrome.tabs && typeof chrome.tabs.query === "function") {
+        const currentTab = await Base.activeTab(session);
+        if (!currentTab || currentTab.id !== session.tab.id || !currentTab.url || Base.documentIdOf(currentTab.url) !== scan.document_id) {
+          const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "The active tab or page changed before sending.", scan);
+          session.lastError = error;
+          throw error;
+        }
+      }
+      if (!sale) {
+        if (!Array.isArray(session.regions) || session.regionsScanId !== scan.scan_id) {
+          const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "Privacy mask regions do not match the current scan.", scan);
+          session.lastError = error;
+          throw error;
+        }
+        if (session.switches && session.switches.size > 0 && session.switchesScanId !== scan.scan_id) {
+          session.switches.clear();
+          const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "Privacy mask state did not match the current scan.", scan);
+          session.lastError = error;
+          throw error;
+        }
+        for (const region of session.regions) {
+          if (region.kind !== "text" && (region.visible === true || (Mask && Mask.isShown(region)))) {
+            const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "Non-text private region was marked visible.", scan);
+            session.lastError = error;
+            throw error;
+          }
+        }
+      }
+    }
+
     async function analyze(options) {
       const signal = options && options.signal;
       const scan = await ensureScan(signal);
@@ -407,13 +463,21 @@
         return result;
       }
       const sale = page.page_type === "sale";
+      await revalidateBeforeSend(scan, page, sale);
       let screenshot = null;
       if (!sale) {
-        // One call builds/reuses the masked capture; no redundant double-build.
-        screenshot = await root.DarkLensPrivacyMasker.create(session).buildMaskedPreview({ signal }).then((preview) => preview.summary.imageDataUrl);
+        // Re-confirm masked screenshot against current session.regions and session.scan (covers retries too).
+        const preview = await root.DarkLensPrivacyMasker.create(session).buildMaskedPreview({ signal });
+        if (!preview || !preview.summary || preview.summary.scan_id !== scan.scan_id || !preview.summary.imageDataUrl) {
+          const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "Masked screenshot does not match the current scan.", scan);
+          session.lastError = error;
+          throw error;
+        }
+        screenshot = preview.summary.imageDataUrl;
       }
       const previous = await Comparison.previousScanOf(session, page);
       const request = Object.assign(Payload.build(page, { previous, useGemini: !sale, screenshot }), scan);
+      await revalidateBeforeSend(scan, page, sale);
       const answer = await fetchAnswer(request, signal, scan);
       const result = toResult(answer, { request, page, scan, mode: "cloud-deep-scan", tab: session.tab });
       session.lastResult = result;

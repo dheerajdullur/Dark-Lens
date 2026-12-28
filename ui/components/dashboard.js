@@ -7,6 +7,22 @@
   const button = (text,onclick,kind="secondary",disabled=false)=>el("button",{
     type:"button",className:"dl-btn dl-btn-"+kind,text,onclick,disabled
   });
+  const SCOPE_LIMIT =
+    "Checks visible page behaviour and your local history only — cannot verify seller reliability, stock, or delivery fulfilment.";
+  function resolveLevel(state,report,signals) {
+    if (state.dealBusy) return "scanning";
+    let level = report?.level || "idle";
+    if (!["high","review","clear","idle"].includes(level)) level = "idle";
+    if (signals.length > 0 && (level === "clear" || level === "idle")) {
+      level = signals.some(s=>s.strong) ? "high" : "review";
+    }
+    if (level === "clear" && report?.dealQuality === "above_usual") {
+      level = "review";
+    } else if (level === "clear" && report?.dealQuality === "insufficient") {
+      level = "idle";
+    }
+    return level;
+  }
   function chart(rows) {
     const values = rows.map(row=>row[1]);
     const low = Math.min(...values);
@@ -46,9 +62,9 @@
     const report = state.deal;
     const signals = report?.signals || [];
     const tab = state.dealTab || "Overview";
-    const level = state.dealBusy ? "scanning" : report?.level || "idle";
+    const level = resolveLevel(state,report,signals);
     const verdict = {high:"Repeated discrepancies",review:"Worth a closer look",clear:"No flags in checked items",
-      scanning:"Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level];
+      scanning:"Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level] || "Limited evidence";
     function toggle(field,title) {
       return el("button",{className:"ds-toggle",type:"button",role:"switch","aria-checked":String(!!site[field]),
         disabled:state.configuring,onclick:()=>actions.configure(field,!site[field])},[title,el("span",{"aria-hidden":"true"})]);
@@ -89,15 +105,15 @@
         label(key==="cod"?"COD":"Online"),el("strong",{text:formatINR(pay[key])}),
         pay[key+"Days"]!=null ? note(pay[key+"Days"]+" day estimate") : null
       ]))),note("Compare the same cart and destination.")]) : null;
-    const notes = report?.notes.filter(n=>!signals.some(s=>s.reason===n) && !n.startsWith("Simulated shop")) || [];
+    const notes = (report?.notes || []).filter(n=>!signals.some(s=>s.reason===n) && !n.startsWith("Simulated shop"));
     const summary = notes.length ? el("section",{className:"dl-card ds-summary"},[
       label("Observations"), ...notes.map(note)
     ]) : null;
+    const scopeNote = note(SCOPE_LIMIT);
     if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices) :
       note("Check a single product to start a local price history."),summary,controls];
-    if (tab==="Evidence") return [hero,nav,...findings,payment,summary,
-      note("Observations cannot verify inventory, fulfilment or a seller’s intent."),deep];
-    return [hero,nav,...findings,payment,summary,deep,controls];
+    if (tab==="Evidence") return [hero,nav,...findings,payment,summary,scopeNote,deep];
+    return [hero,nav,...findings,payment,summary,scopeNote,deep,controls];
   }
   global.DarkLensDashboard = dashboard;
 })(window);
