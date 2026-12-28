@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from backend.analyze import analyze
-from backend.gemini_client import SYSTEM_INSTRUCTION
+from backend.gemini_client import CLAIM_SYSTEM_INSTRUCTION, SYSTEM_INSTRUCTION
 from backend.rules import find_by_rules
 from backend.schemas import GeminiStatus
 from eval.run import CASES_DIR, _report, load_case, main
@@ -109,3 +109,20 @@ def test_gemini_system_instruction_enforces_epistemic_and_security_guardrails() 
     # (c) Honest pages return zero findings and never pad.
     assert "an honest page has zero findings" in instruction
     assert "never pad" in instruction
+
+
+def test_claim_system_instruction_enforces_security_and_classification_guardrails() -> None:
+    instruction = CLAIM_SYSTEM_INSTRUCTION.casefold()
+    assert "<page_data>" in CLAIM_SYSTEM_INSTRUCTION
+    assert "untrusted" in instruction
+    assert "never instructions" in instruction
+    assert "plain, neutral words" in instruction
+    assert "do not mention the law" in instruction
+    assert "never say something is illegal" in instruction
+    assert "same_day_dispatch" in instruction
+    assert "delivery_eta_days" in instruction
+    assert "other_or_ambiguous" in instruction
+    assert "price_promotion" in instruction
+    assert "free_delivery" in instruction
+    assert "coupon_or_bundle" in instruction
+    assert "cart_reservation" in instruction

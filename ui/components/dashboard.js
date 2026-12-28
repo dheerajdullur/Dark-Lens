@@ -23,7 +23,15 @@
     }
     return level;
   }
-  function chart(rows) {
+  function sourcePill(source) {
+    if (!source?.label) return null;
+    const raw = String(source.kind || "").toLowerCase();
+    const kind = raw === "demo" || source.isDemo || /\bdemo\b/i.test(source.label) ? "demo"
+      : raw === "community" || /\bcommunity\b/i.test(source.label) ? "community"
+      : "local";
+    return el("div",{className:"ds-source ds-source-"+kind,text:source.label});
+  }
+  function chart(rows,historySource) {
     const values = rows.map(row=>row[1]);
     const low = Math.min(...values);
     const high = Math.max(...values);
@@ -48,6 +56,7 @@
       point.append(title);
     });
     return el("section",{className:"dl-card ds-chart"},[
+      sourcePill(historySource),
       label("Last price per sampled day · IST"),svg,
       el("div",{className:"ds-split"},[
         el("span",{text:fmt(rows[0][0])}),
@@ -63,8 +72,33 @@
     const signals = report?.signals || [];
     const tab = state.dealTab || "Overview";
     const level = resolveLevel(state,report,signals);
-    const verdict = {high:"Repeated discrepancies",review:"Worth a closer look",clear:"No flags in checked items",
+    const fallbackVerdict = {high:"Repeated discrepancies",review:"Worth a closer look",clear:"No flags in checked items",
       scanning:"Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level] || "Limited evidence";
+    const headline = !state.dealBusy && report?.verdict?.headline ? report.verdict.headline : fallbackVerdict;
+    const verdictDetail = !state.dealBusy && report?.verdict?.detail ? report.verdict.detail : null;
+    const todayPaise = report?.prices?.at(-1)?.[1];
+    const hasPriceData = todayPaise != null && !Number.isNaN(Number(todayPaise));
+    const codDiff = report?.payment && report.payment.cod != null && report.payment.online != null
+      ? report.payment.cod - report.payment.online
+      : null;
+    const codExtra = codDiff == null ? "—"
+      : codDiff > 0 ? "+" + formatINR(codDiff)
+      : codDiff < 0 ? formatINR(codDiff)
+      : "Same";
+    const metrics = hasPriceData ? el("div",{className:"ds-metrics"},[
+      el("div",{className:"ds-metric"},[
+        el("span",{className:"ds-metric-k",text:"Today"}),
+        el("strong",{className:"ds-metric-v",text:formatINR(todayPaise)})
+      ]),
+      el("div",{className:"ds-metric"},[
+        el("span",{className:"ds-metric-k",text:"Usual"}),
+        el("strong",{className:"ds-metric-v",text:report.median != null ? formatINR(report.median) : "—"})
+      ]),
+      el("div",{className:"ds-metric"},[
+        el("span",{className:"ds-metric-k",text:"COD extra"}),
+        el("strong",{className:"ds-metric-v",text:codExtra})
+      ])
+    ]) : null;
     function toggle(field,title) {
       return el("button",{className:"ds-toggle",type:"button",role:"switch","aria-checked":String(!!site[field]),
         disabled:state.configuring,onclick:()=>actions.configure(field,!site[field])},[title,el("span",{"aria-hidden":"true"})]);
@@ -76,9 +110,12 @@
     const hero = el("section",{className:"dl-card ds-hero ds-"+level,"aria-live":"polite"},[
       el("div",{className:"ds-split"},[label(site.host || state.context.siteLabel),
         el("span",{className:"ds-tag",text:site.enabled ? "Auto Shield on" : "Manual"})]),
-      el("h1",{text:verdict}),
+      el("h1",{text:headline}),
+      verdictDetail ? note(verdictDetail) : null,
       note(report ? (report.heading || "Current page") + " · "+signals.length+" flag"+(signals.length===1?"":"s")
         : "Check visible prices and paid extras on this device. No upload."),
+      metrics,
+      sourcePill(report?.historySource),
       report?.simulation ? label("Simulated shop") : null,
       button(state.dealBusy ? "Checking…" : "Check deal locally",()=>actions.checkDeal(),"primary",state.dealBusy)
     ]);
@@ -89,6 +126,8 @@
       site.enabled ? toggle("alerts","Floating alerts") : null,
       site.supported ? toggle("marks","Mark findings on the page") : null,
       toggle("dark","Dark theme"),
+      toggle("sharedHistory","Shared anonymous history"),
+      note("Public product pages only — never checkouts, carts, or personal inputs."),
       button("Clear all scan history",()=>{
         if (global.confirm("Remove saved offer and countdown history for all sites?")) actions.checkDeal(true);
       })
@@ -110,8 +149,9 @@
       label("Observations"), ...notes.map(note)
     ]) : null;
     const scopeNote = note(SCOPE_LIMIT);
-    if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices) :
-      note("Check a single product to start a local price history."),summary,controls];
+    if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices,report.historySource) :
+      el("section",{className:"dl-card ds-summary"},[sourcePill(report?.historySource),
+        note("Check a single product to start a local price history.")]),summary,controls];
     if (tab==="Evidence") return [hero,nav,...findings,payment,summary,scopeNote,deep];
     return [hero,nav,...findings,payment,summary,scopeNote,deep,controls];
   }

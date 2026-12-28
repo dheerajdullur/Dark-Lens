@@ -160,7 +160,9 @@
     } else if (gemini === "used") {
       if (usedScreenshot === false) {
         coverage.push("wording_only");
-        limitations.push("The screenshot check timed out; Gemini read the visible page text only.");
+        if (request && request.screenshot) {
+          limitations.push("The screenshot check timed out; Gemini read the visible page text only.");
+        }
       } else {
         coverage.push("wording_and_picture");
       }
@@ -182,13 +184,21 @@
     return { coverage, limitations };
   }
 
-  function checkedItems(page, money, timer) {
+  function checkedItems(page, money, timer, claims) {
     const items = [];
     if (money && money.status === "verified") {
       items.push("The page's lines add up to the total shown");
     }
     if (timer && timer.verdict === "consistent") {
       items.push(timer.reason || "The end time did not move since the last scan");
+    }
+    const claimList = Array.isArray(claims) ? claims : [];
+    const seenClaimTypes = new Set();
+    for (const claim of claimList) {
+      if (claim && claim.claim_type && !seenClaimTypes.has(claim.claim_type)) {
+        seenClaimTypes.add(claim.claim_type);
+        items.push("Gemini identified countdown claim: " + claim.claim_type);
+      }
     }
     const ticked = page.lines.filter((line) => line.optional).length;
     items.push(ticked ? ticked + " optional add-on" + (ticked === 1 ? "" : "s") + " looked at" : "No optional add-ons on the bill");
@@ -205,6 +215,7 @@
     const money = answer.money || null;
     const verified = Boolean(money && money.status === "verified");
     const timer = request.page_type === "sale" ? answer.timer || null : null;
+    const claims = Array.isArray(answer.claims) ? answer.claims : [];
     const { coverage, limitations } = coverageAndLimitations({
       request,
       money,
@@ -221,11 +232,12 @@
       coverage,
       limitations,
       findings: timerCard(answer, { request, page, timer, verified }),
+      claims,
       money: request.page_type === "sale" ? null : moneyView(money, request),
       deadline_assessment: timer ? DEADLINE[timer.verdict] || ASSESSMENT.INSUFFICIENT : ASSESSMENT.INSUFFICIENT,
       deadline_reason: timer ? timer.reason || "" : "No countdown was compared on this page.",
       page_facts: Payload.recordOf(request, null, 0).request,
-      checkedItems: checkedItems(page, money, timer),
+      checkedItems: checkedItems(page, money, timer, claims),
       notCovered: notCoveredOf({ timer, gemini: answer.gemini })
     });
   }
@@ -476,13 +488,18 @@
         screenshot = preview.summary.imageDataUrl;
       }
       const previous = await Comparison.previousScanOf(session, page);
-      const request = Object.assign(Payload.build(page, { previous, useGemini: !sale, screenshot }), scan);
+      const useGemini = !sale || (Array.isArray(page.controls) && page.controls.length > 0);
+      const request = Object.assign(Payload.build(page, { previous, useGemini, screenshot }), scan);
       await revalidateBeforeSend(scan, page, sale);
       const answer = await fetchAnswer(request, signal, scan);
       const result = toResult(answer, { request, page, scan, mode: "cloud-deep-scan", tab: session.tab });
       session.lastResult = result;
       session.lastScan = { page, request, result };
-      await Comparison.rememberScan(session, page, request, result);
+      const claimTypes = [...new Set(result.claims.map((c) => c && c.claim_type).filter(Boolean))];
+      const requestToRemember = !request.claim_type && claimTypes.length === 1
+        ? Object.assign({}, request, { claim_type: claimTypes[0] })
+        : request;
+      await Comparison.rememberScan(session, page, requestToRemember, result);
       return result;
     }
 

@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 require("../extension/core/parse");
 require("../extension/adapters/errors");
 const {recheckOf} = require("../extension/adapters/comparisonProvider");
-const {observe, assess, save, create} = require("../extension/core/deals");
+require("../extension/core/api");
+const {observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, save, create} = require("../extension/core/deals");
 const day = 86400000;
 const now = Date.UTC(2026,11,21,6);
 const raw = {
@@ -192,4 +193,267 @@ test("stale deadline expired more than 7 days ago does not count unrelated futur
   const oneDayLater = await capture({reference:"", claims:[]}, now + day);
   const freshResult = assess([first.sample, oneDayLater.sample]);
   assert.equal(freshResult.signals.some(s => s.kind === "expiry"), true);
+});
+
+test("isPublicOfferUrl blocks private paths, private inputs, and non-http protocols while allowing public offers", () => {
+  const blocked = [
+    "https://shop.test/checkout",
+    "https://shop.test/checkout.html",
+    "https://shop.test/cart",
+    "https://shop.test/cart/summary",
+    "https://shop.test/basket",
+    "https://shop.test/payment",
+    "https://shop.test/pay/upi",
+    "https://shop.test/billing/address",
+    "https://shop.test/account/settings",
+    "https://shop.test/profile",
+    "https://shop.test/order/12345",
+    "https://shop.test/orders",
+    "file:///C:/offers.html",
+    "chrome://extensions",
+    ""
+  ];
+  for (const url of blocked) {
+    assert.equal(isPublicOfferUrl(url), false, "must block " + url);
+  }
+  assert.equal(isPublicOfferUrl("https://shop.test/offers.html?shop=bars", { hasPrivateInputs: true }), false);
+  assert.equal(isPublicOfferUrl("http://127.0.0.1:8080/offers.html?shop=bars", { hasPrivateInputs: false }), true);
+  assert.equal(isPublicOfferUrl("https://shop.test/offers.html?shop=bars"), true);
+});
+
+test("assessWithShared implements 3-tier Day-1 merge: Tier 1 local, Tier 2 community/demo, Tier 3 cold start", async () => {
+  const sharedDemo = {
+    product_key: "a".repeat(64),
+    source: "demo_seeded",
+    is_demo: true,
+    sampled_days: 4,
+    total_observations: 12,
+    distinct_contributors: 3,
+    quorum_met: true,
+    median_paise: 8900,
+    min_paise: 8900,
+    max_paise: 8900,
+    reference_paise: 22500,
+    deadline_extensions: 3,
+    claim_types: ["price_promotion"],
+    daily: [
+      { day_ist: "2026-12-17", median_paise: 8900, observations: 3 },
+      { day_ist: "2026-12-18", median_paise: 8900, observations: 3 },
+      { day_ist: "2026-12-19", median_paise: 8900, observations: 3 },
+      { day_ist: "2026-12-20", median_paise: 8900, observations: 3 }
+    ]
+  };
+
+  // Tier 2 (demo_seeded Day-1 merge)
+  const day1 = await capture({ price: "₹89", reference: "₹225", claims: ["Offer ends in 15:00"] }, now);
+  const demoMerged = assessWithShared([day1.sample], sharedDemo);
+  assert.equal(demoMerged.historySource.tier, "demo_seeded");
+  assert.equal(demoMerged.historySource.label, "Demo community sample (12 checks across 4 days)");
+  assert.equal(demoMerged.median, 8900);
+  assert.equal(demoMerged.dealQuality, "typical");
+  assert.equal(demoMerged.rows.length, 1, "community history must never be silently merged into local rows");
+  assert.equal(demoMerged.prices.length, 5, "Day-1 chart renders 4 shared daily points plus today");
+  assert.equal(demoMerged.prices.at(-1)[1], 8900);
+  assert.ok(demoMerged.signals.some(s => s.kind === "price" && /Demo community history/.test(s.reason)));
+  assert.ok(demoMerged.signals.some(s => s.kind === "timer" && /Demo community history/.test(s.reason)));
+  assert.equal(demoMerged.verdict.code, "wait");
+  assert.equal(demoMerged.verdict.tone, "high");
+
+  // Tier 2 (production community above_usual)
+  const sharedCommunity = {
+    ...sharedDemo,
+    source: "community",
+    is_demo: false,
+    total_observations: 9,
+    sampled_days: 4,
+    median_paise: 7900,
+    max_paise: 8200,
+    deadline_extensions: 0,
+    daily: [
+      { day_ist: "2026-12-17", median_paise: 7900, observations: 2 },
+      { day_ist: "2026-12-18", median_paise: 7900, observations: 2 },
+      { day_ist: "2026-12-19", median_paise: 8200, observations: 3 },
+      { day_ist: "2026-12-20", median_paise: 7900, observations: 2 }
+    ]
+  };
+  const commMerged = assessWithShared([day1.sample], sharedCommunity);
+  assert.equal(commMerged.historySource.tier, "community");
+  assert.equal(commMerged.historySource.label, "Community-observed (9 checks across 4 days)");
+  assert.equal(commMerged.dealQuality, "above_usual");
+  assert.equal(commMerged.median, 7900);
+  assert.ok(commMerged.signals.some(s => s.kind === "price" && /Community history/.test(s.reason)));
+  assert.equal(commMerged.verdict.code, "above_usual");
+
+  // Tier 3 (cold start when quorum_met is false)
+  const cold = assessWithShared([day1.sample], { ...sharedCommunity, quorum_met: false });
+  assert.equal(cold.historySource.tier, "cold_start");
+  assert.equal(cold.historySource.label, "Limited evidence (Day-1 visit)");
+  assert.equal(cold.dealQuality, "insufficient");
+  assert.equal(cold.median, null);
+  assert.equal(cold.verdict.code, "limited");
+
+  // Tier 1 (local history takes precedence when >= 3 earlier local days exist)
+  const local4 = [
+    await capture({ price: "₹120", reference: "₹225", claims: [] }, now),
+    await capture({ price: "₹120", reference: "₹225", claims: [] }, now + day),
+    await capture({ price: "₹120", reference: "₹225", claims: [] }, now + 2 * day),
+    await capture({ price: "₹89", reference: "₹225", claims: [] }, now + 3 * day)
+  ];
+  const localWins = assessWithShared(local4.map(r => r.sample), sharedCommunity);
+  assert.equal(localWins.historySource.tier, "local");
+  assert.equal(localWins.historySource.label, "Observed on your device");
+  assert.equal(localWins.median, 12000, "local median takes precedence over shared median");
+  assert.equal(localWins.dealQuality, "below_usual");
+  assert.equal(localWins.verdict.code, "favorable");
+});
+
+test("buyOrWaitVerdict covers all 6 deterministic priority paths", () => {
+  // Priority 1: timer/expiry + typical / above_usual / price signal
+  const p1 = buyOrWaitVerdict({
+    dealQuality: "typical",
+    signals: [{ kind: "timer", title: "Deadline extended", reason: "Moved later" }, { kind: "payment", title: "Payment totals differ", reason: "COD more" }]
+  });
+  assert.equal(p1.code, "wait");
+  assert.equal(p1.headline, "No rush — consider waiting");
+  assert.equal(p1.tone, "high");
+
+  const p1b = buyOrWaitVerdict({
+    dealQuality: "insufficient",
+    signals: [{ kind: "expiry", title: "Price held after expiry", reason: "Same price" }, { kind: "price", title: "This price is common", reason: "Common" }]
+  });
+  assert.equal(p1b.code, "wait");
+
+  // Priority 2: above_usual
+  const p2 = buyOrWaitVerdict({
+    dealQuality: "above_usual",
+    median: 7900,
+    signals: [{ kind: "price", title: "Higher than observed usual price", reason: "Above median" }, { kind: "payment", title: "Payment totals differ", reason: "COD more" }]
+  });
+  assert.equal(p2.code, "above_usual");
+  assert.equal(p2.headline, "Higher than usual — consider waiting");
+  assert.equal(p2.tone, "review");
+
+  // Priority 3: payment gap (payment OR payment-linked delivery)
+  const p3a = buyOrWaitVerdict({
+    dealQuality: "insufficient",
+    signals: [{ kind: "payment", title: "Payment totals differ", reason: "COD is ₹50 more" }, { kind: "fee", title: "Hard-to-read fee", reason: "Small print" }]
+  });
+  assert.equal(p3a.code, "compare_payment");
+  assert.equal(p3a.headline, "Compare payment terms first");
+  assert.equal(p3a.tone, "review");
+
+  const p3b = buyOrWaitVerdict({
+    dealQuality: "insufficient",
+    signals: [{ kind: "delivery", title: "Delivery estimates differ by payment method", reason: "COD shows 7 days vs online 1 day" }]
+  });
+  assert.equal(p3b.code, "compare_payment");
+
+  // Priority 4: paid extra / hidden fee
+  const p4a = buyOrWaitVerdict({
+    dealQuality: "insufficient",
+    signals: [{ kind: "extra", title: "Paid extra selected", reason: "₹399 selected" }]
+  });
+  assert.equal(p4a.code, "review_charges");
+  assert.equal(p4a.headline, "Review charges before paying");
+  assert.equal(p4a.tone, "review");
+
+  const p4b = buyOrWaitVerdict({
+    dealQuality: "insufficient",
+    signals: [{ kind: "fee", title: "Hard-to-read fee", reason: "₹49 in small print" }]
+  });
+  assert.equal(p4b.code, "review_charges");
+
+  // Priority 5: below_usual AND signals.length === 0
+  const p5 = buyOrWaitVerdict({
+    dealQuality: "below_usual",
+    median: 12000,
+    signals: []
+  });
+  assert.equal(p5.code, "favorable");
+  assert.equal(p5.headline, "Below observed usual price");
+  assert.equal(p5.tone, "clear");
+
+  // Priority 6: otherwise (including insufficient or non-priority signal)
+  const p6 = buyOrWaitVerdict({ dealQuality: "insufficient", signals: [] });
+  assert.equal(p6.code, "limited");
+  assert.equal(p6.headline, "Limited evidence so far");
+  assert.equal(p6.tone, "idle");
+
+  const p6WithStock = buyOrWaitVerdict({
+    dealQuality: "below_usual",
+    signals: [{ kind: "stock", title: "Repeated stock claim", reason: "2 left" }]
+  });
+  assert.equal(p6WithStock.code, "limited", "below_usual with remaining signals must not claim favorable");
+});
+
+test("deals.create(session).scan() queries shared history for public demo offers, never for checkouts, and degrades silently", async () => {
+  const savedBase = globalThis.DarkLensAdapterBase;
+  globalThis.DarkLensAdapterBase = { activeTab: async () => ({ id: 1 }) };
+  try {
+    const data = {};
+    const storage = {
+      get: async (k) => (k === null ? { ...data } : { [k]: data[k] }),
+      set: async (obj) => Object.assign(data, obj),
+      remove: async (keys) => keys.forEach(k => delete data[k])
+    };
+    const publicRaw = { ...raw, url: "http://127.0.0.1:8080/offers.html?shop=bars", hasPrivateInputs: false };
+    const fetched = [];
+    const session = {
+      chrome: { scripting: { executeScript: async () => [{ result: publicRaw }] } },
+      storage,
+      backendUrl: "http://127.0.0.1:8000",
+      now: () => now,
+      fetchImpl: async (url, init) => {
+        fetched.push({ url, method: init.method });
+        return {
+          ok: true,
+          json: async () => ({
+            product_key: "0".repeat(64),
+            source: "demo_seeded",
+            is_demo: true,
+            sampled_days: 4,
+            total_observations: 12,
+            distinct_contributors: 3,
+            quorum_met: true,
+            median_paise: 8900,
+            min_paise: 8900,
+            max_paise: 8900,
+            reference_paise: 22500,
+            deadline_extensions: 3,
+            claim_types: ["price_promotion"],
+            daily: [{ day_ist: "2026-12-20", median_paise: 8900, observations: 3 }]
+          })
+        };
+      }
+    };
+    const report = await create(session).scan();
+    assert.equal(fetched.length, 1);
+    assert.match(fetched[0].url, /\/history\/[0-9a-f]{64}\?demo=true$/);
+    assert.equal(report.isPublic, true);
+    assert.match(report.productKey, /^[0-9a-f]{64}$/);
+    assert.equal(report.historySource.tier, "demo_seeded");
+
+    // Private checkout URL must NEVER contact backend
+    fetched.length = 0;
+    session.chrome.scripting.executeScript = async () => [{ result: { ...raw, url: "http://127.0.0.1:8080/checkout.html", hasPrivateInputs: false } }];
+    const checkoutReport = await create(session).scan();
+    assert.equal(fetched.length, 0);
+    assert.equal(checkoutReport.isPublic, false);
+
+    // Unreachable backend degrades silently to local-only
+    session.chrome.scripting.executeScript = async () => [{ result: publicRaw }];
+    session.fetchImpl = async () => { throw new TypeError("Failed to fetch"); };
+    const offlineReport = await create(session).scan();
+    assert.equal(offlineReport.historySource.tier, "cold_start");
+    assert.equal(offlineReport.verdict.code, "limited");
+  } finally {
+    globalThis.DarkLensAdapterBase = savedBase;
+  }
+});
+
+test("recheckOf uses calm TOTAL INCREASED badge when total goes up", () => {
+  const book = { label: "Book", amount: "₹100" };
+  const bill = (lines, total) => ({ page: { lines, controls: [] }, result: { money: { due_now_paise: total } } });
+  const more = recheckOf(bill([book], 10000), bill([book, { label: "Delivery", amount: "₹50" }], 15000));
+  assert.equal(more.badge, "TOTAL INCREASED");
 });

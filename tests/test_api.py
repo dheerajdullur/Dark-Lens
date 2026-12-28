@@ -15,7 +15,18 @@ from fastapi.testclient import TestClient
 from backend import gemini_client
 from backend.analyze import analyze
 from backend.app import app
-from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse, GeminiAnswer, GeminiFinding, GeminiStatus
+from backend.schemas import (
+    MAX_BODY_BYTES,
+    AnalyzeRequest,
+    AnalyzeResponse,
+    ClaimType,
+    CommercialClaim,
+    Control,
+    GeminiAnswer,
+    GeminiClaimAnswer,
+    GeminiFinding,
+    GeminiStatus,
+)
 
 client = TestClient(app)
 
@@ -135,6 +146,7 @@ def test_answer_is_exactly_the_contract_and_null_where_the_plan_says() -> None:
     assert sale.status_code == 200
     assert sale.json() == {
         "findings": [],
+        "claims": [],
         "timer": {"verdict": "consistent", "reason": ""},
         "money": None,
         "gemini": "not_asked",
@@ -143,7 +155,8 @@ def test_answer_is_exactly_the_contract_and_null_where_the_plan_says() -> None:
 
     quiet = {**CHECKOUT, "use_gemini": False}
     checkout = client.post("/analyze", json=quiet).json()
-    assert set(checkout) == {"findings", "timer", "money", "gemini", "used_screenshot"}
+    assert set(checkout) == {"findings", "claims", "timer", "money", "gemini", "used_screenshot"}
+    assert checkout["claims"] == []
     assert checkout["timer"] is None
     assert checkout["used_screenshot"] is False
     assert checkout["money"] == {
@@ -379,3 +392,223 @@ def test_rate_limiter_returns_429_when_exceeded(monkeypatch: pytest.MonkeyPatch)
     assert client.post("/analyze", json=SALE).status_code == 200
     assert client.post("/analyze", json=SALE).status_code == 429
     app_mod._hits.clear()
+
+
+def test_ground_findings_drops_accusatory_explanations() -> None:
+    controls = [
+        Control(id="c1", kind="checkbox", text="Protection plan ₹399/year", checked=True),
+        Control(id="c2", kind="text", text="Processing fee ₹49", font_px=8, contrast=2.4),
+        Control(id="c3", kind="link", text="No thanks, I prefer risking my purchase"),
+        Control(id="c4", kind="text", text="Auto-renews at ₹999/year"),
+    ]
+    proposed = [
+        GeminiFinding(
+            type="basket_sneaking",
+            control_id="c1",
+            quote="Protection plan",
+            explanation="This pre-checked add-on is a scam.",
+        ),
+        GeminiFinding(
+            type="drip_pricing",
+            control_id="c2",
+            quote="Processing fee",
+            explanation="Hiding this fee is fraud against shoppers.",
+        ),
+        GeminiFinding(
+            type="confirm_shaming",
+            control_id="c3",
+            quote="I prefer risking my purchase",
+            explanation="This guilt-trip wording is illegal under consumer rules.",
+        ),
+        GeminiFinding(
+            type="subscription_trap",
+            control_id="c4",
+            quote="Auto-renews",
+            explanation="The plan renews automatically at ₹999 per year.",
+        ),
+    ]
+    kept = gemini_client.ground_findings(proposed, controls)
+    assert [(f.type.value, f.control_id) for f in kept] == [("subscription_trap", "c4")]
+
+
+def test_ground_claims_drops_ungrounded_invented_and_accusatory_claims() -> None:
+    controls = [
+        Control(id="s1", kind="text", text="Order in 15:00 for same-day dispatch — arrives tomorrow"),
+        Control(id="s2", kind="text", text="Ends in 15:00"),
+    ]
+    proposed = [
+        CommercialClaim(
+            control_id="s1",
+            quote="same-day   DISPATCH",
+            claim_type=ClaimType.SAME_DAY_DISPATCH,
+            target_metric="delivery_eta_days",
+            explanation="Timer states a cutoff for same-day dispatch.",
+        ),
+        CommercialClaim(
+            control_id="s1",
+            quote="same-day dispatch",
+            claim_type=ClaimType.SAME_DAY_DISPATCH,
+            target_metric="delivery_eta_days",
+            explanation="Duplicate claim for the same control and type.",
+        ),
+        CommercialClaim(
+            control_id="s99",
+            quote="same-day dispatch",
+            claim_type=ClaimType.SAME_DAY_DISPATCH,
+            target_metric="delivery_eta_days",
+            explanation="Invented control id.",
+        ),
+        CommercialClaim(
+            control_id="s1",
+            quote="50% off expires soon",
+            claim_type=ClaimType.PRICE_PROMOTION,
+            target_metric="product_price",
+            explanation="Quote is not in the control text.",
+        ),
+        CommercialClaim(
+            control_id="s2",
+            quote="",
+            claim_type=ClaimType.OTHER_OR_AMBIGUOUS,
+            target_metric="unknown",
+            explanation="Empty quote.",
+        ),
+        CommercialClaim(
+            control_id="s2",
+            quote="Ends in 15:00",
+            claim_type=ClaimType.OTHER_OR_AMBIGUOUS,
+            target_metric="unknown",
+            explanation="This countdown is a fraudulent scam.",
+        ),
+    ]
+    kept = gemini_client.ground_claims(proposed, controls)
+    assert len(kept) == 1
+    assert kept[0].control_id == "s1"
+    assert kept[0].quote == "same-day DISPATCH"
+    assert kept[0].claim_type is ClaimType.SAME_DAY_DISPATCH
+    assert kept[0].target_metric == "delivery_eta_days"
+
+
+def test_sale_page_claim_bridge_verifies_same_day_dispatch_without_false_contradiction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t0 = 1_798_435_800_000
+    fake = _use_gemini(
+        monkeypatch,
+        answer=GeminiClaimAnswer(
+            claims=[
+                CommercialClaim(
+                    control_id="s1",
+                    quote="Order in 15:00 for same-day dispatch",
+                    claim_type=ClaimType.SAME_DAY_DISPATCH,
+                    target_metric="delivery_eta_days",
+                    explanation="Countdown applies to same-day dispatch cutoff.",
+                )
+            ]
+        ),
+    )
+    payload = {
+        "page_type": "sale",
+        "use_gemini": True,
+        "time_ms": t0 + 960_000,
+        "previous": {
+            "time_ms": t0,
+            "timer_seconds": 900,
+            "price": "₹649",
+            "delivery_eta_days": 1,
+        },
+        "timer_seconds": 0,
+        "price": "₹649",
+        "delivery_eta_days": 2,
+        "controls": [
+            {"id": "s1", "kind": "text", "text": "Order in 15:00 for same-day dispatch — arrives tomorrow"},
+        ],
+        "lines": [],
+        "screenshot": "data:image/png;base64," + PNG_1PX,
+    }
+    response = client.post("/analyze", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["gemini"] == "used"
+    assert data["used_screenshot"] is False
+    assert data["findings"] == []
+    assert data["timer"]["verdict"] == "consistent"
+    assert len(data["claims"]) == 1
+    assert data["claims"][0] == {
+        "control_id": "s1",
+        "quote": "Order in 15:00 for same-day dispatch",
+        "claim_type": "same_day_dispatch",
+        "target_metric": "delivery_eta_days",
+        "explanation": "Countdown applies to same-day dispatch cutoff.",
+    }
+    # Fast path is strictly text-only even when a screenshot is attached.
+    assert len(fake.calls) == 1
+    assert len(fake.calls[0]["contents"]) == 1
+    assert fake.calls[0]["contents"][0].startswith("<page_data>")
+    assert fake.calls[0]["config"].response_schema is GeminiClaimAnswer
+    assert getattr(fake.calls[0]["config"], "store", None) is False
+
+
+def test_sale_page_conflicting_claims_abstain_instead_of_guessing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t0 = 1_798_435_800_000
+    _use_gemini(
+        monkeypatch,
+        answer=GeminiClaimAnswer(
+            claims=[
+                CommercialClaim(
+                    control_id="s1",
+                    quote="Flash price ends in 15:00",
+                    claim_type=ClaimType.PRICE_PROMOTION,
+                    target_metric="product_price",
+                    explanation="States a price promotion deadline.",
+                ),
+                CommercialClaim(
+                    control_id="s2",
+                    quote="Order in 15:00 for same-day dispatch",
+                    claim_type=ClaimType.SAME_DAY_DISPATCH,
+                    target_metric="delivery_eta_days",
+                    explanation="States a dispatch cutoff.",
+                ),
+            ]
+        ),
+    )
+    payload = {
+        "page_type": "sale",
+        "use_gemini": True,
+        "time_ms": t0 + 960_000,
+        "previous": {"time_ms": t0, "timer_seconds": 900, "price": "₹649"},
+        "timer_seconds": 0,
+        "price": "₹649",
+        "controls": [
+            {"id": "s1", "kind": "text", "text": "Flash price ends in 15:00"},
+            {"id": "s2", "kind": "text", "text": "Order in 15:00 for same-day dispatch"},
+        ],
+        "lines": [],
+    }
+    data = client.post("/analyze", json=payload).json()
+    assert data["gemini"] == "used"
+    assert len(data["claims"]) == 2
+    assert data["timer"]["verdict"] == "not_enough_yet"
+
+
+def test_sale_page_gemini_failure_still_runs_deterministic_timer_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t0 = 1_798_435_800_000
+    _use_gemini(monkeypatch, error=RuntimeError("503 upstream"))
+    payload = {
+        "page_type": "sale",
+        "use_gemini": True,
+        "time_ms": t0 + 960_000,
+        "previous": {"time_ms": t0, "timer_seconds": 900, "price": "₹649"},
+        "timer_seconds": 0,
+        "price": "₹649",
+        "controls": [{"id": "s1", "kind": "text", "text": "Sale ends in 00:00"}],
+        "lines": [],
+    }
+    data = client.post("/analyze", json=payload).json()
+    assert data["gemini"] == "failed"
+    assert data["claims"] == []
+    assert data["findings"] == []
+    assert data["timer"]["verdict"] == "contradicted"

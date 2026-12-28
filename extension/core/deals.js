@@ -14,6 +14,36 @@
     sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11
   };
   const DEADLINE_CUE_RE = /\b(?:ends?|ending|expires?|expiring|valid\s+(?:until|till|through|for)|until|till|within|left|remaining|countdown|timer|hurry|last\s+chance|cutoff|cut-off|closes?|closing|reserved\s+for|holding\s+(?:your|for))\b/i;
+  const PRIVATE_PATH_RE = /\/(checkout|cart|basket|payment|pay|billing|account|profile|order|orders)\b/i;
+
+  function isPublicOfferUrl(url, raw) {
+    if (!url || raw?.hasPrivateInputs === true) return false;
+    let parsed;
+    try {
+      parsed = new URL(String(url));
+    } catch (_) {
+      return false;
+    }
+    if (!/^https?:$/.test(parsed.protocol)) return false;
+    if (PRIVATE_PATH_RE.test(parsed.pathname)) return false;
+    return true;
+  }
+
+  function isDemoHost(urlOrHost) {
+    if (!urlOrHost) return false;
+    let host = String(urlOrHost);
+    if (/^https?:\/\//i.test(host)) {
+      try { host = new URL(host).hostname; } catch (_) { return false; }
+    }
+    return host === "127.0.0.1" || host === "localhost";
+  }
+
+  function istDayKey(at) {
+    const shifted = new Date(at + 19800000);
+    return shifted.getUTCFullYear() + "-" +
+      String(shifted.getUTCMonth() + 1).padStart(2, "0") + "-" +
+      String(shifted.getUTCDate()).padStart(2, "0");
+  }
 
   function classifyClaim(text) {
     if (/dispatch|ships?\s+(?:today|within)|order\s+within.*(?:delivery|tomorrow|dispatch)|delivery\s+by/i.test(text)) return "same_day_dispatch";
@@ -256,13 +286,17 @@
       if (entry && !claims.includes(entry)) claims.push(entry);
     }
     const demo = ["127.0.0.1","localhost"].includes(location.hostname) && location.pathname === "/offers.html";
+    const hasPrivateInputs = Boolean(
+      document.querySelector('input[type="password"],input[autocomplete*="cc-"],input[name*="card" i],input[name*="cvv" i]')
+    );
     return {
       url: location.href, title, sku, price, variants, quantity, unknownQty, method,
       reference: one("del,s,.compare-at-price,.price-item--regular"),
       total: one(".grand-total,.order-total,#total,[data-order-total]"),
       claims,
       offset: demo ? Number(document.body.dataset.minutes || 0) : null,
-      hidden: document.hidden
+      hidden: document.hidden,
+      hasPrivateInputs
     };
   }
 
@@ -288,7 +322,9 @@
     const identity = raw.sku ? [url.origin, raw.sku, url.searchParams.get("variant")] : [url.href];
     const id = JSON.stringify([identity, raw.title, raw.variants, raw.quantity]);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
-    const key = PREFIX + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,"0")).join("");
+    const productKey = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,"0")).join("");
+    const key = PREFIX + productKey;
+    const isPublic = isPublicOfferUrl(raw.url, raw);
     const simulation = raw.offset !== null;
     const at = now + (simulation ? raw.offset * 60000 : 0);
     if (!Number.isSafeInteger(at)) return null;
@@ -328,7 +364,72 @@
       stock: scarcity == null ? null : Number(scarcity), eta: unique(eta),
       conflicting: new Set(eta).size > 1, simulation
     };
-    return { key, sample };
+    return { key, productKey, isPublic, sample };
+  }
+
+  function buyOrWaitVerdict(report) {
+    const signals = Array.isArray(report?.signals) ? report.signals : [];
+    const dealQuality = report?.dealQuality || "insufficient";
+    const hasTimerIssue = signals.some(s => s.kind === "timer" || s.kind === "expiry");
+    const hasPriceSignal = signals.some(s => s.kind === "price");
+    const hasPaymentGap = signals.some(s =>
+      s.kind === "payment" ||
+      (s.kind === "delivery" && /payment|cod|online/i.test((s.title || "") + " " + (s.reason || "")))
+    );
+    const hasChargeIssue = signals.some(s => s.kind === "extra" || s.kind === "fee");
+
+    if (hasTimerIssue && (dealQuality === "typical" || dealQuality === "above_usual" || hasPriceSignal)) {
+      return {
+        code: "wait",
+        headline: "No rush — consider waiting",
+        detail: "Observed deadline extensions or post-expiry pricing alongside a typical or higher-than-usual price.",
+        tone: "high"
+      };
+    }
+    if (dealQuality === "above_usual") {
+      return {
+        code: "above_usual",
+        headline: "Higher than usual — consider waiting",
+        detail: report?.median != null
+          ? "Current price is above the " + money(report.median) + " observed usual median."
+          : "Current price is above the observed usual median for this offer.",
+        tone: "review"
+      };
+    }
+    if (hasPaymentGap) {
+      return {
+        code: "compare_payment",
+        headline: "Compare payment terms first",
+        detail: "Observed totals or delivery estimates differ between online payment and COD.",
+        tone: "review"
+      };
+    }
+    if (hasChargeIssue) {
+      return {
+        code: "review_charges",
+        headline: "Review charges before paying",
+        detail: "A pre-selected paid extra or small/low-contrast fee is visible on this page.",
+        tone: "review"
+      };
+    }
+    if (dealQuality === "below_usual" && signals.length === 0) {
+      return {
+        code: "favorable",
+        headline: "Below observed usual price",
+        detail: report?.median != null
+          ? "Current price is below the " + money(report.median) + " observed usual median, with no flags in checked items."
+          : "Current price is below the observed usual median, with no flags in checked items.",
+        tone: "clear"
+      };
+    }
+    return {
+      code: "limited",
+      headline: "Limited evidence so far",
+      detail: signals.length > 0
+        ? "Some visible claims merit a closer look; review the Evidence tab for details."
+        : "Not enough price history yet to judge whether today's price is unusual.",
+      tone: "idle"
+    };
   }
 
   function assess(history) {
@@ -435,10 +536,157 @@
         previous.filter(p=>p === x.price).length > previous.length / 2) {
       signal("price","This price is common","The current price matches most earlier sampled days despite the displayed markdown.");
     }
-    return { signals, payment, simulation:x.simulation, prices:days.slice(-30).map(d=>[d.at,d.price]),
+    const historySource = previous.length >= 3
+      ? { tier: "local", label: "Observed on your device", days: daily.size }
+      : { tier: "cold_start", label: "Limited evidence (Day-1 visit)", days: daily.size };
+    const report = { signals, payment, simulation:x.simulation, prices:days.slice(-30).map(d=>[d.at,d.price]),
       heading: money(x.price) + " · " + count(daily.size,"sampled day"), notes,
       rows: days.slice(-7).reverse().map(d => new Date(d.at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"}) + " · " + money(d.price)),
-      dealQuality, median, unverifiedReference };
+      dealQuality, median, unverifiedReference, historySource };
+    report.verdict = buyOrWaitVerdict(report);
+    return report;
+  }
+
+  function assessWithShared(localSamples, sharedSummary) {
+    const base = assess(localSamples);
+    const x = localSamples.at(-1);
+    const daily = new Map();
+    for (const row of localSamples) {
+      daily.set(Math.floor((row.at + 19800000) / DAY), row);
+    }
+    const dailyCount = daily.size;
+    const localPrevious = [...daily.values()].slice(0, -1).map(d => d.price);
+
+    if (localPrevious.length >= 3) {
+      const result = {
+        ...base,
+        historySource: { tier: "local", label: "Observed on your device", days: dailyCount }
+      };
+      result.verdict = buyOrWaitVerdict(result);
+      return result;
+    }
+
+    if (sharedSummary && sharedSummary.quorum_met && sharedSummary.median_paise != null) {
+      const isDemo = Boolean(sharedSummary.is_demo);
+      const sourceName = isDemo ? "Demo community history" : "Community history";
+      const totalObs = Number(sharedSummary.total_observations || 0);
+      const sampledDays = Number(sharedSummary.sampled_days || 0);
+      const historySource = {
+        tier: isDemo ? "demo_seeded" : "community",
+        label: (isDemo ? "Demo community sample" : "Community-observed") +
+          " (" + totalObs + " checks across " + sampledDays + " days)",
+        days: sampledDays,
+        observations: totalObs
+      };
+
+      const signals = base.signals.slice();
+      const notes = base.notes.filter(n => n !== "Need 3 earlier sampled days to judge the usual price.");
+      const sharedMedian = sharedSummary.median_paise;
+      let dealQuality = "typical";
+      const unverifiedReference = Boolean(
+        x.reference > x.price &&
+        !localPrevious.some(p => p >= x.reference) &&
+        !(sharedSummary.max_paise != null && sharedSummary.max_paise >= x.reference)
+      );
+
+      notes.push(
+        sourceName + " median across " + count(sampledDays, "day") + " (" + count(totalObs, "check") + "): " +
+        money(sharedMedian) + ". Today is " +
+        (x.price === sharedMedian ? "the same." : money(Math.abs(sharedMedian - x.price)) + (x.price < sharedMedian ? " lower." : " higher."))
+      );
+
+      function addSharedSignal(kind, title, reason) {
+        signals.push({ kind, title, reason, strong: false });
+        notes.unshift(reason);
+      }
+
+      if (x.price > sharedMedian) {
+        dealQuality = "above_usual";
+        addSharedSignal(
+          "price",
+          "Higher than observed usual price",
+          sourceName + ": current price (" + money(x.price) + ") is " + money(x.price - sharedMedian) +
+            " above the " + money(sharedMedian) + " median across " + count(sampledDays, "day") + "." +
+            (x.reference > x.price ? " The listed " + money(x.reference) + " reference price is not verified." : "")
+        );
+      } else if (x.price < sharedMedian) {
+        dealQuality = "below_usual";
+      } else {
+        dealQuality = "typical";
+      }
+
+      const sharedDaily = Array.isArray(sharedSummary.daily) ? sharedSummary.daily : [];
+      const commonInShared = sharedDaily.length >= 3
+        ? sharedDaily.filter(d => d && d.median_paise === x.price).length > sharedDaily.length / 2
+        : x.price === sharedMedian;
+      if (x.reference > x.price && commonInShared && !signals.some(s => s.kind === "price" && s.title === "This price is common")) {
+        addSharedSignal(
+          "price",
+          "This price is common",
+          sourceName + " shows this price (" + money(x.price) + ") on most sampled days despite the displayed markdown."
+        );
+      }
+
+      const hasLocalExtension = signals.some(s => s.kind === "timer");
+      if (!hasLocalExtension && Number(sharedSummary.deadline_extensions || 0) >= 2) {
+        const extCount = Number(sharedSummary.deadline_extensions);
+        addSharedSignal(
+          "timer",
+          "Deadline extended",
+          sourceName + " recorded deadline extensions " + count(extCount, "time") + " across earlier checks."
+        );
+      }
+
+      let prices = base.prices;
+      if (dailyCount < 2 && sharedDaily.length > 0) {
+        const todayKey = istDayKey(x.at);
+        const series = [];
+        for (const pt of sharedDaily) {
+          if (!pt || !pt.day_ist || pt.median_paise == null || pt.day_ist === todayKey) continue;
+          const ts = Date.parse(pt.day_ist + "T12:00:00+05:30");
+          if (Number.isFinite(ts)) series.push([ts, pt.median_paise]);
+        }
+        series.push([x.at, x.price]);
+        prices = series.slice(-30);
+      }
+
+      const result = {
+        ...base,
+        signals,
+        notes,
+        prices,
+        dealQuality,
+        median: sharedMedian,
+        unverifiedReference,
+        historySource
+      };
+      result.verdict = buyOrWaitVerdict(result);
+      return result;
+    }
+
+    const result = {
+      ...base,
+      historySource: { tier: "cold_start", label: "Limited evidence (Day-1 visit)", days: dailyCount }
+    };
+    result.verdict = buyOrWaitVerdict(result);
+    return result;
+  }
+
+  function buildObservePayload(productKey, sample, report, isDemo) {
+    if (!productKey || !sample) return null;
+    const claimType = sample.claimType === "other" ? "other_or_ambiguous" : (sample.claimType || null);
+    const deadlineMs = sample.claimEnd != null ? sample.claimEnd : (sample.end != null ? sample.end : null);
+    const deadlineExtended = Boolean(report && Array.isArray(report.signals) && report.signals.some(s => s.kind === "timer"));
+    return {
+      product_key: productKey,
+      price_paise: sample.price,
+      reference_paise: sample.reference != null ? sample.reference : null,
+      currency: "INR",
+      claim_type: claimType,
+      deadline_ms: deadlineMs,
+      deadline_extended: deadlineExtended,
+      is_demo: Boolean(isDemo)
+    };
   }
 
   async function save(storage, entry, now) {
@@ -452,7 +700,9 @@
     const samples = prior.filter(r => r.simulation === x.simulation && r.at >= x.at-90*DAY && r.at < x.at).slice(-119);
     samples.push(x);
     await storage.set({[entry.key]: {saved:now, samples}});
-    return assess(samples);
+    const productKey = entry.productKey || (entry.key && entry.key.startsWith(PREFIX) ? entry.key.slice(PREFIX.length) : null);
+    const isPublic = entry.isPublic !== undefined ? Boolean(entry.isPublic) : false;
+    return Object.assign(assess(samples), { productKey, isPublic });
   }
 
   function create(session) {
@@ -461,9 +711,39 @@
         const tab = await root.DarkLensAdapterBase.activeTab(session);
         const [frame] = await session.chrome.scripting.executeScript({target:{tabId:tab.id}, func:readOffer});
         const now = session.now();
-        const entry = await observe(frame.result, now);
+        const raw = frame.result;
+        const entry = await observe(raw, now);
         if (!entry) return {heading:"Couldn’t isolate a product", notes:["Open one product with a visible name and INR price. Ambiguous prices or quantities are skipped."], rows:[]};
-        return save(session.storage, entry, now);
+        const localReport = await save(session.storage, entry, now);
+        const isDemo = isDemoHost(raw.url);
+        const optedInRes = session.storage ? await session.storage.get("sharedHistoryOptIn").catch(() => null) : null;
+        const optedIn = optedInRes && typeof optedInRes.sharedHistoryOptIn === "boolean" ? optedInRes.sharedHistoryOptIn : undefined;
+        const sharedEnabled = optedIn !== undefined ? optedIn : isDemo;
+        if (sharedEnabled && entry.isPublic && entry.productKey && session.backendUrl && root.DarkLensApi) {
+          const stored = await session.storage.get(entry.key).catch(() => null);
+          const samples = stored && stored[entry.key] && Array.isArray(stored[entry.key].samples)
+            ? stored[entry.key].samples
+            : [entry.sample];
+          const sharedSummary = await root.DarkLensApi.getHistory(session.backendUrl, entry.productKey, {
+            demo: isDemo,
+            fetchImpl: session.fetchImpl
+          }).catch(() => null);
+          if (optedIn === true) {
+            const payload = buildObservePayload(entry.productKey, entry.sample, localReport, isDemo);
+            if (payload) {
+              await root.DarkLensApi.observeHistory(session.backendUrl, payload, {
+                fetchImpl: session.fetchImpl
+              }).catch(() => null);
+            }
+          }
+          if (sharedSummary) {
+            return Object.assign(assessWithShared(samples, sharedSummary), {
+              productKey: entry.productKey,
+              isPublic: entry.isPublic
+            });
+          }
+        }
+        return localReport;
       },
       async clear() {
         const keys = Object.keys(await session.storage.get(null));
@@ -471,6 +751,6 @@
       }
     };
   }
-  root.DarkLensDeals = {create, observe, assess, save, readOffer};
+  root.DarkLensDeals = {create, observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, buildObservePayload, save, readOffer};
   if (typeof module === "object") module.exports = root.DarkLensDeals;
 })(globalThis);

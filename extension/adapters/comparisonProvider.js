@@ -88,7 +88,7 @@
     return {
       id: "recheck",
       label: "Checkout total recheck",
-      badge: observed > 0 ? "VERIFIED CHANGE" : observed < 0 ? "YOU PAY MORE" : "NO CHANGE",
+      badge: observed > 0 ? "VERIFIED CHANGE" : observed < 0 ? "TOTAL INCREASED" : "NO CHANGE",
       userAction:
         observed > 0
           ? "The total on the page went down by " + rupee(observed) + " since the last check."

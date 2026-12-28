@@ -21,7 +21,7 @@
         el("div", { className: "dl-brand-mark" }, [createBrandIcon()]),
         el("div", { className: "dl-brand-text" }, [
           el("div", { className: "dl-brand-name", text: "DarkLens" }),
-          el("div", { className: "dl-brand-sub", text: state.isMock ? t.appSub : "Offer & checkout protection" }),
+          el("div", { className: "dl-brand-sub", text: state.isMock ? t.appSub : "Offer & checkout check" }),
         ]),
       ]),
       // Language toggle is shown only in mock/preview mode until live finding sentences are translated.

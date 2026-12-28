@@ -6,17 +6,21 @@ const assert = require("node:assert/strict");
 
 require("../extension/core/parse.js");
 require("../extension/core/payload.js");
+require("../extension/core/deals.js");
 require("../extension/core/store.js");
 require("../extension/core/api.js");
 require("../extension/core/mask.js");
 require("../extension/core/tabReader.js");
 require("../extension/adapters/errors.js");
+require("../extension/adapters/shield.js");
 require("../extension/adapters/pageReader.js");
 require("../extension/adapters/privacyMasker.js");
 require("../extension/adapters/analyzerClient.js");
 require("../extension/adapters/comparisonProvider.js");
 const { create } = require("../extension/adapters/index.js");
 const P = globalThis.DarkLensParse;
+const Payload = globalThis.DarkLensPayload;
+const Api = globalThis.DarkLensApi;
 
 const REQUIRED = {
   pageReader: ["getContext", "readSnapshot", "getLoadingSteps"],
@@ -586,4 +590,209 @@ test("changing active tab or URL between readSnapshot and analyze rejects withou
     (err) => err.code === "STALE_OR_INVALID_RESPONSE" && err.kind === "unexpected"
   );
   assert.equal(fetches, 0, "fetchImpl must not be called after tab switch");
+});
+
+test("payload.js sends controls on sale pages when useGemini is true and carries claim context across scans", () => {
+  const sale = {
+    page_type: "sale",
+    url: "http://127.0.0.1:8080/offers.html?shop=dispatch",
+    time_ms: 1798436400000,
+    timer_seconds: 900,
+    price: "₹649",
+    displayed_total: null,
+    claim_type: "same_day_dispatch",
+    delivery_eta_days: 1,
+    shipping_fee: "₹0",
+    currency: "INR",
+    controls: [{ id: "c1", text: "Order within 15:00 for same-day dispatch — arrives tomorrow", kind: "text" }],
+    lines: []
+  };
+  const withGemini = Payload.build(sale, { previous: null, useGemini: true, screenshot: null });
+  assert.equal(withGemini.use_gemini, true);
+  assert.deepEqual(withGemini.controls, sale.controls);
+  assert.equal(withGemini.screenshot, null);
+  assert.equal(withGemini.claim_type, "same_day_dispatch");
+  assert.equal(withGemini.delivery_eta_days, 1);
+  assert.equal(withGemini.shipping_fee, "₹0");
+  assert.equal(withGemini.currency, "INR");
+
+  const withoutGemini = Payload.build(sale, { previous: null, useGemini: false, screenshot: null });
+  assert.deepEqual(withoutGemini.controls, []);
+
+  const rec = Payload.recordOf(withGemini, null, 1000000);
+  assert.equal(rec.request.claim_type, "same_day_dispatch");
+  assert.equal(rec.request.delivery_eta_days, 1);
+  assert.equal(rec.request.shipping_fee, "₹0");
+  assert.equal(rec.request.currency, "INR");
+
+  const prev = Payload.previousScan(rec, { timeMs: sale.time_ms + 60000, realNow: 1060000 });
+  assert.equal(prev.claim_type, "same_day_dispatch");
+  assert.equal(prev.delivery_eta_days, 1);
+  assert.equal(prev.shipping_fee, "₹0");
+  assert.equal(prev.currency, "INR");
+});
+
+test("analyzerClient enables text-only Gemini claim extraction on sale pages with controls and maps claims", async () => {
+  const sale = {
+    page_type: "sale",
+    url: "http://127.0.0.1:8080/offers.html?shop=dispatch",
+    title: "Oak reading lamp",
+    time_ms: 1798436400000,
+    timer_seconds: 900,
+    timer_control: "c1",
+    price: "₹649",
+    displayed_total: null,
+    total_control: null,
+    controls: [{ id: "c1", text: "Order within 15:00 for same-day dispatch — arrives tomorrow", kind: "text" }],
+    lines: [],
+    private_regions: [],
+    viewport: { width: 1000, height: 700 }
+  };
+  const sent = [];
+  const { bundle } = bundleFor(sale, async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      json: async () => ({
+        findings: [],
+        claims: [
+          {
+            control_id: "c1",
+            quote: "Order within 15:00 for same-day dispatch — arrives tomorrow",
+            claim_type: "same_day_dispatch",
+            target_metric: "delivery_eta_days",
+            explanation: "Countdown promises same-day dispatch cutoff."
+          }
+        ],
+        timer: { verdict: "not_enough_yet", reason: "First scan on this page." },
+        money: null,
+        gemini: "used",
+        used_screenshot: false
+      })
+    };
+  });
+  await bundle.pageReader.readSnapshot({});
+  const result = await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].use_gemini, true);
+  assert.equal(sent[0].screenshot, null);
+  assert.deepEqual(sent[0].controls, sale.controls);
+  assert.equal(result.claims.length, 1);
+  assert.equal(result.claims[0].claim_type, "same_day_dispatch");
+  assert.ok(result.checkedItems.includes("Gemini identified countdown claim: same_day_dispatch"));
+  assert.ok(!result.limitations.some((line) => /screenshot check timed out/i.test(line)));
+});
+
+test("api.getHistory and api.observeHistory hit /history endpoints cleanly", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+    return { ok: true, json: async () => ({ quorum_met: true, median_paise: 8900 }) };
+  };
+  const key = "a".repeat(64);
+  const res1 = await Api.getHistory("http://127.0.0.1:8000/", key, { demo: true, fetchImpl });
+  assert.equal(res1.median_paise, 8900);
+  assert.equal(calls[0].url, "http://127.0.0.1:8000/history/" + key + "?demo=true");
+  assert.equal(calls[0].method, "GET");
+
+  const payload = { product_key: key, price_paise: 8900, is_demo: false };
+  await Api.observeHistory("http://127.0.0.1:8000", payload, { fetchImpl });
+  assert.equal(calls[1].url, "http://127.0.0.1:8000/history/observe");
+  assert.equal(calls[1].method, "POST");
+  assert.deepEqual(calls[1].body, payload);
+});
+
+test("shield adapter manages sharedHistory default/opt-in and enriches public reports without touching checkouts", async () => {
+  const now = Date.UTC(2026, 11, 21, 6);
+  const raw = {
+    title: "Cocoa oat bars",
+    url: "http://127.0.0.1:8080/offers.html?shop=bars",
+    price: "₹89",
+    reference: "₹225",
+    quantity: "",
+    variants: [],
+    offset: null,
+    method: [],
+    total: "",
+    claims: ["Offer ends in 15:00"],
+    hasPrivateInputs: false
+  };
+  const entry = await globalThis.DarkLensDeals.observe(raw, now);
+  const storage = memoryStorage();
+  const savedReport = await globalThis.DarkLensDeals.save(storage, entry, now);
+  const contentReport = Object.assign({}, savedReport, {
+    level: "review",
+    signals: savedReport.signals.concat([{ kind: "extra", title: "Paid extra selected", reason: "₹399 selected", linked: true }])
+  });
+
+  let activeUrl = raw.url;
+  const calls = [];
+  const chrome = {
+    runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    tabs: {
+      query: async () => [{ id: 7, windowId: 3, url: activeUrl, title: "Bars" }],
+      sendMessage: async () => contentReport
+    },
+    scripting: { executeScript: async () => [{}] },
+    storage
+  };
+  const bundle = create({
+    chrome,
+    storage,
+    backendUrl: "http://127.0.0.1:8000",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init.method });
+      return {
+        ok: true,
+        json: async () => ({
+          product_key: entry.productKey,
+          source: "demo_seeded",
+          is_demo: true,
+          sampled_days: 4,
+          total_observations: 12,
+          distinct_contributors: 3,
+          quorum_met: true,
+          median_paise: 8900,
+          min_paise: 8900,
+          max_paise: 8900,
+          reference_paise: 22500,
+          deadline_extensions: 3,
+          claim_types: ["price_promotion"],
+          daily: [{ day_ist: "2026-12-20", median_paise: 8900, observations: 3 }]
+        })
+      };
+    },
+    maskImpl,
+    timerGapMs: 0
+  });
+
+  // Loopback demo host defaults sharedHistory to true and enriches content-script report
+  const demoStatus = await bundle.shield.get();
+  assert.equal(demoStatus.sharedHistory, true);
+  assert.equal(calls.length, 1);
+  assert.equal(demoStatus.report.historySource.tier, "demo_seeded");
+  assert.ok(demoStatus.report.signals.some((s) => s.kind === "extra"), "preserves DOM-only extra signal");
+  assert.equal(demoStatus.report.verdict.code, "wait");
+
+  // Live HTTPS host defaults sharedHistory to false (strict opt-in)
+  calls.length = 0;
+  activeUrl = "https://shop.example/product/bars";
+  const liveStatus = await bundle.shield.get();
+  assert.equal(liveStatus.sharedHistory, false);
+  assert.equal(calls.length, 0);
+
+  // Toggling sharedHistory persists opt-in and triggers observe on scan()
+  const optedInStatus = await bundle.shield.configure("sharedHistory", true);
+  assert.equal(optedInStatus.sharedHistory, true);
+  assert.equal((await storage.get("sharedHistoryOptIn")).sharedHistoryOptIn, true);
+  calls.length = 0;
+  await bundle.shield.scan();
+  assert.equal(calls.some((c) => c.method === "GET" && c.url.includes("/history/")), true);
+  assert.equal(calls.some((c) => c.method === "POST" && c.url.endsWith("/history/observe")), true);
+
+  // Checkout URL must NEVER call /history even when sharedHistory is opted in
+  calls.length = 0;
+  activeUrl = "https://shop.example/checkout.html";
+  await bundle.shield.get();
+  assert.equal(calls.length, 0);
 });

@@ -18,9 +18,7 @@
     }
   }
 
-  /* backendUrl: e.g. "http://127.0.0.1:8000" (no trailing path). */
-  /* signal: an AbortController from the caller, so a scan can be cancelled while it waits. */
-  async function analyze(backendUrl, request, { timeoutMs = 25000, fetchImpl = globalThis.fetch, signal } = {}) {
+  async function requestJson(url, init, { timeoutMs = 4000, fetchImpl = globalThis.fetch, signal } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onCancel = () => controller.abort();
@@ -28,12 +26,7 @@
       signal.addEventListener("abort", onCancel);
     }
     try {
-      const response = await fetchImpl(backendUrl.replace(/\/+$/, "") + "/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(request),
-        signal: controller.signal
-      });
+      const response = await fetchImpl(url, Object.assign({}, init, { signal: controller.signal }));
       if (!response.ok) {
         throw new RejectedError(response.status, (await response.text()).slice(0, 200));
       }
@@ -51,7 +44,40 @@
     }
   }
 
-  const api = { analyze, RejectedError, UnreachableError };
+  /* backendUrl: e.g. "http://127.0.0.1:8000" (no trailing path). */
+  /* signal: an AbortController from the caller, so a scan can be cancelled while it waits. */
+  async function analyze(backendUrl, request, { timeoutMs = 25000, fetchImpl = globalThis.fetch, signal } = {}) {
+    return requestJson(
+      backendUrl.replace(/\/+$/, "") + "/analyze",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request)
+      },
+      { timeoutMs, fetchImpl, signal }
+    );
+  }
+
+  async function getHistory(backendUrl, productKey, { demo = false, timeoutMs = 4000, fetchImpl = globalThis.fetch, signal } = {}) {
+    const base = backendUrl.replace(/\/+$/, "");
+    const url = base + "/history/" + encodeURIComponent(String(productKey)) + "?demo=" + (demo ? "true" : "false");
+    return requestJson(url, { method: "GET" }, { timeoutMs, fetchImpl, signal });
+  }
+
+  async function observeHistory(backendUrl, payload, { timeoutMs = 4000, fetchImpl = globalThis.fetch, signal } = {}) {
+    const base = backendUrl.replace(/\/+$/, "");
+    return requestJson(
+      base + "/history/observe",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      },
+      { timeoutMs, fetchImpl, signal }
+    );
+  }
+
+  const api = { analyze, getHistory, observeHistory, RejectedError, UnreachableError };
 
   if (typeof module === "object" && module.exports) {
     module.exports = api;

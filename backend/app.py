@@ -1,4 +1,4 @@
-"""DarkLens backend: `GET /healthz` and `POST /analyze` (see README for the JSON contract)."""
+"""DarkLens backend: `GET /healthz`, `POST /analyze`, and `/history/*` endpoints."""
 
 from __future__ import annotations
 
@@ -10,12 +10,21 @@ from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.analyze import analyze
 from backend.gemini_client import get_model, load
+from backend.history_store import (
+    PRODUCT_KEY_RE,
+    HistoryObservationRequest,
+    HistoryRepository,
+    HistorySummary,
+    SQLiteHistoryStore,
+    make_contributor_hash,
+    today_ist,
+)
 from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -24,6 +33,25 @@ _log = logging.getLogger(__name__)
 _RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60"))
 _WINDOW_SECONDS = 60.0
 _hits: dict[str, deque[float]] = defaultdict(deque)
+_history_store: HistoryRepository | None = None
+
+
+def get_history_store() -> HistoryRepository:
+    global _history_store
+    if _history_store is None:
+        store = SQLiteHistoryStore()
+        store.seed_demo_history()
+        _history_store = store
+    return _history_store
+
+
+def set_history_store(store: HistoryRepository | None) -> None:
+    global _history_store
+    _history_store = store
+
+
+def _is_rate_limited_path(path: str) -> bool:
+    return path == "/analyze" or path.startswith("/history/")
 
 
 @asynccontextmanager
@@ -34,6 +62,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             "Set ALLOWED_EXTENSION_ID before exposing this backend publicly."
         )
     load()
+    get_history_store().seed_demo_history()
     yield
 
 
@@ -50,7 +79,7 @@ def _cors_origin_regex() -> str:
 @app.middleware("http")
 async def body_limit_and_rate_limit(request: Request, call_next):
     """Enforce per-IP rate limiting and stream-cap request bodies at MAX_BODY_BYTES."""
-    if _RATE_LIMIT_PER_MIN > 0 and request.url.path == "/analyze":
+    if _RATE_LIMIT_PER_MIN > 0 and _is_rate_limited_path(request.url.path):
         client_ip = request.client.host if request.client else "unknown"
         now = time.monotonic()
         # Periodically prune stale empty IP buckets so memory stays bounded on long-lived instances.
@@ -113,3 +142,35 @@ async def healthz() -> dict[str, object]:
 @app.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_route(request: AnalyzeRequest) -> AnalyzeResponse:
     return await analyze(request)
+
+
+@app.get("/history/{product_key:path}", response_model=HistorySummary)
+async def get_history_route(
+    product_key: str,
+    demo: bool = Query(default=False),
+) -> HistorySummary:
+    if not PRODUCT_KEY_RE.fullmatch(product_key):
+        raise HTTPException(
+            status_code=422,
+            detail="product_key must be a 64-character lowercase SHA-256 hex digest.",
+        )
+    return get_history_store().get_summary(product_key, is_demo=demo)
+
+
+@app.post("/history/observe", response_model=HistorySummary)
+async def observe_history_route(
+    observation: HistoryObservationRequest,
+    request: Request,
+) -> HistorySummary:
+    client_ip = request.client.host if request.client else "unknown"
+    day_ist = (
+        observation.observed_day_ist
+        if observation.is_demo and observation.observed_day_ist
+        else today_ist()
+    )
+    contributor_hash = make_contributor_hash(client_ip)
+    return get_history_store().record_observation(
+        observation,
+        contributor_hash=contributor_hash,
+        observed_day_ist=day_ist,
+    )

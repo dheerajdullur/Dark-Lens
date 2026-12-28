@@ -156,6 +156,16 @@ class Finding(BaseModel):
     explanation: str
 
 
+class CommercialClaim(BaseModel):
+    """One grounded offer or countdown claim extracted from a sale page."""
+
+    control_id: str = _SHORT
+    quote: str = Field(default="", max_length=300)
+    claim_type: ClaimType
+    target_metric: str = Field(default="", max_length=64)
+    explanation: str = Field(default="", max_length=300)
+
+
 class TimerResult(BaseModel):
     verdict: Verdict
     reason: str = ""
@@ -172,6 +182,7 @@ class MoneyResult(BaseModel):
 
 class AnalyzeResponse(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
+    claims: list[CommercialClaim] = Field(default_factory=list)
     timer: TimerResult | None = None
     money: MoneyResult | None = None
     gemini: GeminiStatus = GeminiStatus.NOT_ASKED
@@ -189,3 +200,7 @@ class GeminiFinding(BaseModel):
 
 class GeminiAnswer(BaseModel):
     findings: list[GeminiFinding] = Field(default_factory=list, max_length=30)
+
+
+class GeminiClaimAnswer(BaseModel):
+    claims: list[CommercialClaim] = Field(default_factory=list, max_length=15)

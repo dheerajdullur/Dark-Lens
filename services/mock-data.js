@@ -207,7 +207,7 @@
         counterevidence_ids: [],
         observed_quote: "Accept Risk and skip protection",
         assessment: ASSESSMENT.SUSPECTED,
-        verification: VERIFICATION.VERIFIED,
+        verification: VERIFICATION.SUSPECTED,
         impact: "moderate",
         missing: ["declining protection is safe to evaluate against terms"],
         action_label: "Highlight control",
@@ -225,7 +225,7 @@
         counterevidence_ids: [],
         observed_quote: "Sale ends in 15:00",
         assessment: ASSESSMENT.SUSPECTED,
-        verification: VERIFICATION.VERIFIED,
+        verification: VERIFICATION.SUSPECTED,
         impact: "moderate",
         missing: ["post-expiry observation past grace window"],
         action_label: null,
@@ -366,8 +366,11 @@
       renewal_with_extra: null,
     },
     findings: [],
-    deadline_assessment: ASSESSMENT.CONSISTENT,
-    limitations: ["first_visit_no_history", "cross_origin_iframe_skipped"],
+    deadline_assessment: ASSESSMENT.INSUFFICIENT,
+    limitations: [
+      "first_visit_no_history",
+      "Embedded frames and other pages of the shop were not checked.",
+    ],
   });
 
   const ERROR_SAMPLES = Object.freeze({
