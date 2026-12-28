@@ -1,6 +1,6 @@
 # DarkLens Evaluation Results
 
-> **Mode:** Offline deterministic + keyword-rules baseline (`python -m eval.run --offline`). Live Gemini scores require `GEMINI_API_KEY` and running `python -m eval.run` without `--offline`.
+> **Mode:** Live Gemini vs keyword-rules baseline (`repeat=3`).
 
 ## Corpus Coverage
 
@@ -11,47 +11,55 @@
 | Honest control cases | 15 (10 finding-eval; 10 standard, 5 hard) |
 | Multimodal screenshot coverage | 16 / 50 finding-eval cases include screenshots |
 | `FindingType` coverage | 6 / 6 |
-| Deterministic money & timer checks | 60 / 60 (100.0%) |
-| Keyword rules median latency | 0.03 ms |
+| Deterministic money & timer checks | 180 / 180 (100.0%) |
+| Keyword rules median latency | 0.05 ms |
+| Live Gemini calls | 150 (0 timed out / failed at 7 s budget) |
+| Live Gemini latency | min 1.26 s, median 2.40 s, max 6.00 s |
 
 ## Macro F1 by Difficulty Subset
 
-| Subset | Cases (Finding-Eval) | Rules Macro F1 | Rules Honest False Alarms | Live Gemini Macro F1 |
-| --- | ---: | ---: | ---: | --- |
-| **Standard Subset** | 42 (32) | **0.90** | 1 / 10 | Requires `GEMINI_API_KEY` |
-| **Hard Semantic Subset** | 18 (18) | **0.00** | 2 / 5 | Requires `GEMINI_API_KEY` |
-| **Overall Corpus** | 60 (50) | **0.75** | 3 / 15 | Requires `GEMINI_API_KEY` |
-
-> Keyword rules perform well on explicit lexical patterns in the Standard Subset, but collapse on the Hard Semantic Subset (euphemistic drip fees, sarcastic/subtle confirm-shaming, disguised ad CTAs, semantic urgency contradictions, and honest transparent renewals/free trials), demonstrating why grounded multimodal Gemini verification is required.
+| Subset | Cases (Finding-Eval) | Gemini Macro F1 | Rules Macro F1 | Gemini False Alarms | Rules False Alarms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Standard Subset** | 42 (32) | **1.00** | 0.90 | 0 / 15 | 1 / 10 |
+| **Hard Semantic Subset** | 18 (18) | **1.00** | 0.00 | 0 / 15 | 2 / 5 |
+| **Overall Corpus** | 60 (50) | **1.00** | 0.75 | 0 / 30 | 3 / 15 |
 
 ## Per-FindingType Metrics (Overall)
 
-| FindingType | Expected | Rules TP | Rules FP | Rules FN | Precision | Recall | F1 | Live Gemini |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `basket_sneaking` | 10 | 9 | 0 | 1 | 1.00 | 0.90 | 0.95 | Requires `GEMINI_API_KEY` |
-| `drip_pricing` | 13 | 9 | 0 | 4 | 1.00 | 0.69 | 0.82 | Requires `GEMINI_API_KEY` |
-| `confirm_shaming` | 12 | 7 | 0 | 5 | 1.00 | 0.58 | 0.74 | Requires `GEMINI_API_KEY` |
-| `false_urgency` | 6 | 3 | 0 | 3 | 1.00 | 0.50 | 0.67 | Requires `GEMINI_API_KEY` |
-| `interface_interference` | 7 | 4 | 0 | 3 | 1.00 | 0.57 | 0.73 | Requires `GEMINI_API_KEY` |
-| `subscription_trap` | 5 | 4 | 4 | 1 | 0.50 | 0.80 | 0.62 | Requires `GEMINI_API_KEY` |
-| **Overall Macro F1** | — | — | — | — | — | — | **0.75** | Requires `GEMINI_API_KEY` |
+| FindingType | Expected | Gemini TP | Gemini FP | Gemini P | Gemini R | Gemini F1 | Rules TP | Rules FP | Rules P | Rules R | Rules F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `basket_sneaking` | 10 | 30 | 0 | 1.00 | 1.00 | 1.00 | 9 | 0 | 1.00 | 0.90 | 0.95 |
+| `drip_pricing` | 13 | 39 | 0 | 1.00 | 1.00 | 1.00 | 9 | 0 | 1.00 | 0.69 | 0.82 |
+| `confirm_shaming` | 12 | 36 | 0 | 1.00 | 1.00 | 1.00 | 7 | 0 | 1.00 | 0.58 | 0.74 |
+| `false_urgency` | 6 | 18 | 0 | 1.00 | 1.00 | 1.00 | 3 | 0 | 1.00 | 0.50 | 0.67 |
+| `interface_interference` | 7 | 21 | 0 | 1.00 | 1.00 | 1.00 | 4 | 0 | 1.00 | 0.57 | 0.73 |
+| `subscription_trap` | 5 | 15 | 0 | 1.00 | 1.00 | 1.00 | 4 | 4 | 0.50 | 0.80 | 0.62 |
+| **Overall Macro F1** | — | — | — | — | — | **1.00** | — | — | — | — | **0.75** |
 
 ## Per-FindingType Metrics (Hard Semantic Subset)
 
-| FindingType | Expected | Rules TP | Rules FP | Rules FN | Precision | Recall | F1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `basket_sneaking` | 1 | 0 | 0 | 1 | - | 0.00 | 0.00 |
-| `drip_pricing` | 3 | 0 | 0 | 3 | - | 0.00 | 0.00 |
-| `confirm_shaming` | 4 | 0 | 0 | 4 | - | 0.00 | 0.00 |
-| `false_urgency` | 2 | 0 | 0 | 2 | - | 0.00 | 0.00 |
-| `interface_interference` | 2 | 0 | 0 | 2 | - | 0.00 | 0.00 |
-| `subscription_trap` | 1 | 0 | 2 | 1 | 0.00 | 0.00 | 0.00 |
-| **Hard Semantic Macro F1** | — | — | — | — | — | — | **0.00** |
+| FindingType | Expected | Gemini F1 | Rules F1 |
+| --- | ---: | ---: | ---: |
+| `basket_sneaking` | 1 | 1.00 | 0.00 |
+| `drip_pricing` | 3 | 1.00 | 0.00 |
+| `confirm_shaming` | 4 | 1.00 | 0.00 |
+| `false_urgency` | 2 | 1.00 | 0.00 |
+| `interface_interference` | 2 | 1.00 | 0.00 |
+| `subscription_trap` | 1 | 1.00 | 0.00 |
+| **Hard Semantic Macro F1** | — | **1.00** | **0.00** |
 
 ## False Alarms on Honest Pages
 
 - **Keyword rules:** 3 of 15 honest cases flagged (1/10 standard, 2/5 hard)
-- **Live Gemini:** Not run in offline mode (requires `GEMINI_API_KEY`)
+- **Live Gemini:** 0 of 30 honest runs flagged
+
+## Live Token Usage & Estimated Cost
+
+- **Calls reporting usage:** 150
+- **Prompt tokens:** 238,734
+- **Output tokens:** 13,892
+- **Total tokens:** 253,963
+- **Estimated cost:** $0.044145 USD (at $0.15/1M input, $0.60/1M output)
 
 ## Reproduce
 

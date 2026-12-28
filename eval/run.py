@@ -529,10 +529,22 @@ def _render_markdown(summary: dict[str, Any]) -> str:
         f"| `FindingType` coverage | {len(FindingType) - len(summary['missing_finding_types'])} / {len(FindingType)} |",
         f"| Deterministic money & timer checks | {det['passed']} / {det['total']} ({det['pass_rate'] * 100:.1f}%) |",
         f"| Keyword rules median latency | {summary['latency']['rules_median_ms']:.2f} ms |",
-        "",
-        "## Macro F1 by Difficulty Subset",
-        "",
     ]
+    if not offline:
+        gc = summary["gemini_calls"]
+        lines.extend(
+            [
+                f"| Live Gemini calls | {gc['total']} ({gc['failed']} timed out / failed at 7 s budget) |",
+                f"| Live Gemini latency | {summary['latency']['gemini_summary']} |",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "## Macro F1 by Difficulty Subset",
+            "",
+        ]
+    )
 
     if offline:
         lines.extend(
@@ -735,10 +747,21 @@ def main(argv: list[str] | None = None) -> int:
 
     async def run_all() -> list[dict[str, Any]]:
         # One event loop for every case: the Gemini client keeps connections on the loop it first used.
+        async def run_list(http: httpx.AsyncClient | None) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for idx, case in enumerate(cases, 1):
+                res = await _run_case(case, args.repeat, http, offline=args.offline if http is None else False)
+                out.append(res)
+                if not args.offline:
+                    statuses = "/".join(sorted({r["gemini"].value for r in res["runs"]}))
+                    secs = sum(r["seconds"] for r in res["runs"])
+                    print(f"[{idx}/{len(cases)}] {case['name']} ({statuses}, {secs:.1f}s)", file=sys.stderr, flush=True)
+            return out
+
         if args.url is None:
-            return [await _run_case(case, args.repeat, None, offline=args.offline) for case in cases]
+            return await run_list(None)
         async with httpx.AsyncClient(base_url=args.url, timeout=httpx.Timeout(30.0)) as http:
-            return [await _run_case(case, args.repeat, http, offline=False) for case in cases]
+            return await run_list(http)
 
     results = asyncio.run(run_all())
     summary = _report(results, args.repeat, offline=args.offline)

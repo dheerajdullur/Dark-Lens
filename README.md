@@ -325,7 +325,17 @@ npm run test:e2e
 
 - **Real FastAPI E2E by default:** `tests/e2e/integrated.test.js` automatically launches the real FastAPI backend via `python -m tests.e2e.mock_backend --port 0` (exercising `backend/app.py`, `money.py`, `timer.py`, and `ground_findings()`), falling back to the Node stub only when Python deps are unavailable or `DARKLENS_USE_STUB=1`. To proxy through an externally running backend with live Gemini, set `DARKLENS_BACKEND=http://127.0.0.1:8000`.
 - **Strict JS typechecking (`checkJs: true`):** `npm run typecheck` runs `tsc --noEmit` across `services/**/*.js` and `extension/core/**/*.js` and is enforced in CI.
-- **60-case benchmark (Standard vs. Hard Semantic Subsets):** The benchmark (`eval/cases/`) includes both standard dark-pattern fixtures and a **hard semantic subset** (subtle phrasing, ambiguous disclosures, indirect confirm-shaming, and tricky honest controls where keyword regex rules lose recall/precision and grounded Gemini reasoning shines). See [`eval/RESULTS.md`](eval/RESULTS.md) for the full 60-case breakdown, hard semantic subset F1 vs. standard subset F1, false-alarm rates on honest pages, and latency metrics.
+- **60-case benchmark (Standard vs. Hard Semantic Subsets):** Measured live (`gemini-helium` + quote-grounding gate, `repeat=3` → **150 live Gemini calls**, 16/50 multimodal PNG screenshots):
+
+  | Subset | Cases (Finding-Eval) | Live Gemini Macro F1 | Keyword Rules Macro F1 | Live Gemini False Alarms | Rules False Alarms |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | **Standard Subset** | 42 (32) | **1.00** | 0.90 | 0 / 15 | 1 / 10 |
+  | **Hard Semantic Subset** | 18 (18) | **1.00** | 0.00 | 0 / 15 | 2 / 5 |
+  | **Overall Corpus** | 60 (50) | **1.00** | 0.75 | 0 / 30 | 3 / 15 |
+
+  - **Deterministic math & timer accuracy:** `180 / 180 (100.0%)`
+  - **Live Gemini latency & reliability:** `150 / 150` completed within the 7 s budget (`min 1.26 s`, `median 2.40 s`, `max 6.00 s`; an earlier `repeat=1` run observed `3 / 50` 7 s timeouts, demonstrating why the server degrades gracefully with verified totals intact when Gemini is slow).
+  - **Measured token cost:** `253,963` total tokens across 150 calls (`$0.044` total, `~$0.29` per 1,000 checkouts). See [`eval/RESULTS.md`](eval/RESULTS.md) for the full per-category breakdown.
 
 ---
 
