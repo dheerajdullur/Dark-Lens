@@ -1234,3 +1234,52 @@ test("options.js probeBackend inspects /readyz, warns on missing auth token or G
   assert.deepEqual(visited, ["http://127.0.0.1:8000/readyz", "http://127.0.0.1:8000/healthz"]);
   assert.equal(fallback.tone, "ok");
 });
+
+test("verify.js loads standalone via CommonJS fallback, exposes all deterministic helpers, and is wired after parse.js in HTML entrypoints", () => {
+  const prevParse = globalThis.DarkLensParse;
+  const prevVerify = globalThis.DarkLensVerify;
+  const verifyPath = require.resolve("../extension/core/verify.js");
+  delete globalThis.DarkLensParse;
+  delete globalThis.DarkLensVerify;
+  delete require.cache[verifyPath];
+  try {
+    const loaded = require("../extension/core/verify.js");
+    for (const fn of [
+      "parseAmountPaise",
+      "formatDurationWords",
+      "samePrice",
+      "currencyOf",
+      "checkMoneyRaw",
+      "checkMoney",
+      "checkTimer"
+    ]) {
+      assert.equal(typeof loaded[fn], "function", "verify.js exports " + fn);
+    }
+    assert.equal(loaded.formatDurationWords(45), "45 s");
+    assert.equal(loaded.formatDurationWords(360), "6 min");
+    assert.equal(loaded.formatDurationWords(365), "6 min 5 s");
+    assert.equal(loaded.samePrice("₹499", "Rs. 499.00"), true);
+    assert.equal(loaded.currencyOf("INR 499"), "INR");
+    assert.equal(loaded.currencyOf("EUR 10"), "EUR");
+    assert.equal(loaded.checkMoneyRaw({ page_type: "sale" }), null);
+    assert.equal(loaded.checkMoney({ page_type: "sale" }), null);
+  } finally {
+    delete require.cache[verifyPath];
+    if (prevParse === undefined) delete globalThis.DarkLensParse;
+    else globalThis.DarkLensParse = prevParse;
+    if (prevVerify === undefined) delete globalThis.DarkLensVerify;
+    else globalThis.DarkLensVerify = prevVerify;
+  }
+
+  const sidepanelHtml = fs.readFileSync(path.join(__dirname, "../extension/sidepanel.html"), "utf8");
+  const spParseIdx = sidepanelHtml.indexOf('./core/parse.js');
+  const spVerifyIdx = sidepanelHtml.indexOf('./core/verify.js');
+  const spPayloadIdx = sidepanelHtml.indexOf('./core/payload.js');
+  assert.ok(spParseIdx !== -1 && spVerifyIdx > spParseIdx && spVerifyIdx < spPayloadIdx, "sidepanel.html loads verify.js right after parse.js");
+
+  const sandboxHtml = fs.readFileSync(path.join(__dirname, "../demo-sandbox.html"), "utf8");
+  const sbParseIdx = sandboxHtml.indexOf('./extension/core/parse.js');
+  const sbVerifyIdx = sandboxHtml.indexOf('./extension/core/verify.js');
+  const sbPayloadIdx = sandboxHtml.indexOf('./extension/core/payload.js');
+  assert.ok(sbParseIdx !== -1 && sbVerifyIdx > sbParseIdx && sbVerifyIdx < sbPayloadIdx, "demo-sandbox.html loads verify.js right after parse.js");
+});

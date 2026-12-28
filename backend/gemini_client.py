@@ -20,7 +20,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from backend.schemas import AnalyzeRequest, Control, Finding, FindingType, GeminiAnswer, GeminiFinding
+from backend.schemas import (
+    AnalyzeRequest,
+    Control,
+    Finding,
+    FindingType,
+    GeminiAnswer,
+    GeminiFinding,
+    Line,
+)
 
 DEFAULT_MODEL = "gemini-helium"
 # How long we wait for one Gemini call. The extension's panel gives up after 8 s, so this must
@@ -107,14 +115,30 @@ def _normalise(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def ground_findings(proposed: Sequence[GeminiFinding], controls: Sequence[Control]) -> list[Finding]:
+def ground_findings(
+    proposed: Sequence[GeminiFinding],
+    controls: Sequence[Control],
+    lines: Sequence[Line] | None = None,
+) -> list[Finding]:
     """Keep a finding only if it points at a control that exists and quotes that control's text.
 
     The quote is compared after whitespace and case normalisation. Trivially short
     quotes (under 4 chars unless matching the full control text) and basket-sneaking
-    findings on unticked or unchecked tickable controls are dropped as well.
+    findings on unticked, unchecked tickable, or non-charge controls (when `lines` is
+    provided) are dropped as well.
     """
     by_id = {control.id: control for control in controls}
+    counted_line_control_ids: set[str] | None = None
+    if lines is not None:
+        counted_line_control_ids = set()
+        for line in lines:
+            if not line.control_id:
+                continue
+            line_control = by_id.get(line.control_id)
+            if line.optional and line_control is not None and line_control.checked is False:
+                continue
+            counted_line_control_ids.add(line.control_id)
+
     kept: list[Finding] = []
     seen: set[tuple[FindingType, str]] = set()
     for item in proposed:
@@ -130,7 +154,14 @@ def ground_findings(proposed: Sequence[GeminiFinding], controls: Sequence[Contro
         if item.type is FindingType.BASKET_SNEAKING:
             if control.checked is False:
                 continue
-            if control.kind.casefold() in _TICKABLE_KINDS and control.checked is not True:
+            is_tickable = control.kind.casefold() in _TICKABLE_KINDS
+            if is_tickable and control.checked is not True:
+                continue
+            if (
+                not is_tickable
+                and counted_line_control_ids is not None
+                and item.control_id not in counted_line_control_ids
+            ):
                 continue
         if (item.type, item.control_id) in seen:
             continue

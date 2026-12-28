@@ -1,8 +1,19 @@
 # DarkLens Evaluation Results
 
-> **Mode:** Live Gemini vs keyword-rules baseline (`repeat=3`).
+> **Benchmark Scope (Author-Curated Synthetic Regression Suite):** This 60-case evaluation suite (`eval/cases/`) is an **author-curated synthetic regression benchmark**, not an independent real-world accuracy benchmark on unseen live stores.
+>
+> **Open Milestone:** Live real-world precision and recall on unseen, anonymized production checkouts have **not** been measured yet. Building an independent unseen anonymized checkout benchmark with documented failure cases is a key open milestone.
 
-## Corpus Coverage
+> **Mode:** Live Gemini vs. keyword-rules baseline (`repeat=3`) on the 60-case author-curated synthetic corpus.
+
+## Verification Boundaries (Automated CI vs. Unverified)
+
+| Scope | Status | Details |
+| --- | --- | --- |
+| **Verified locally & in automated CI** | Automated on every push/PR | Python unit, API, and security tests (`pytest`); JS unit + 60-case JS↔Python parity tests (`npm run test:unit`); 60-case author-curated offline deterministic eval corpus (`python -m eval.run --offline`); headless Chrome E2E on the 5 synthetic demo pages and 12 synthetic HTML reproductions modeling Indian checkout DOM patterns (`tests/e2e/real_checkout_fixtures.test.js` — **not** live authenticated merchant captures); Ruff, Mypy, TypeScript `checkJs` (`npm run typecheck`), `pip-audit`, Markdown link verification, extension `.zip` packaging, and production Docker image build. |
+| **Not verified in automated CI** | Manual / open milestone | Live Gemini model precision and recall against unseen real-world web checkouts (requires an API key, live network calls, and an independent unseen anonymized corpus), and live Docker / Google Cloud Run production deployment (including live Redis / Cloud Armor integration). |
+
+## Corpus Coverage (Author-Curated Synthetic Suite)
 
 | Metric | Value |
 | --- | --- |
@@ -48,10 +59,10 @@
 | `subscription_trap` | 1 | 1.00 | 0.00 |
 | **Hard Semantic Macro F1** | — | **1.00** | **0.00** |
 
-## False Alarms on Honest Pages
+## False Alarms on Synthetic Honest Control Pages
 
-- **Keyword rules:** 3 of 15 honest cases flagged (1/10 standard, 2/5 hard)
-- **Live Gemini:** 0 of 30 honest runs flagged
+- **Keyword rules:** 3 of 15 synthetic honest cases flagged (1/10 standard, 2/5 hard)
+- **Live Gemini:** 0 of 30 synthetic honest runs flagged (on this author-curated corpus; unseen live store false-alarm rates have not yet been measured)
 
 ## Live Token Usage & Estimated Cost
 

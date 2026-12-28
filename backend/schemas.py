@@ -172,6 +172,10 @@ class MoneyResult(BaseModel):
     without_extras: str | None = None
     next_year: str | None = None
     next_year_without_extras: str | None = None
+    first_year: str | None = None
+    first_year_without_extras: str | None = None
+    ongoing_annual: str | None = None
+    ongoing_annual_without_extras: str | None = None
     reason: str = ""
 
 

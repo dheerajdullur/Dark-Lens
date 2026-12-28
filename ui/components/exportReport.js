@@ -5,7 +5,7 @@
  * into downloadable JSON or printable HTML reports. Never exports raw form
  * inputs, raw preview field samples, or unmasked PII.
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const { formatINR } = global.DarkLensHelpers;
@@ -63,6 +63,19 @@
     };
   }
 
+  function formatRenewalSummary(renewal, firstYear, suffix = "") {
+    if (!renewal || !(Number(renewal.amount_paise) > 0)) return null;
+    const periodLabel = renewal.period === "year" ? "yr" : renewal.period;
+    if (
+      firstYear &&
+      Number(firstYear.amount_paise) > 0 &&
+      Number(firstYear.amount_paise) !== Number(renewal.amount_paise)
+    ) {
+      return `Year 1: ${firstYear.formatted} · then ${renewal.formatted}/${periodLabel}${suffix}`;
+    }
+    return `Then ${renewal.formatted}/${periodLabel}${suffix}`;
+  }
+
   function buildMoneySection(money) {
     if (!money || typeof money !== "object") return null;
     const numOrNull = (v) =>
@@ -74,6 +87,10 @@
     const obsReduction = numOrNull(money.observed_reduction_paise);
     const coupledDelta = numOrNull(money.coupled_discount_delta_paise);
     const remainingFee = numOrNull(money.remaining_fee_paise);
+    const renewalWith = formatRenewal(money.renewal_with_extra);
+    const renewalWithout = formatRenewal(money.renewal_without_extra);
+    const firstYearWith = formatRenewal(money.first_year_with_extra);
+    const firstYearWithout = formatRenewal(money.first_year_without_extra);
 
     return {
       currency: money.currency || "INR",
@@ -89,8 +106,11 @@
       coupled_discount_delta_formatted: formatINR(coupledDelta),
       remaining_fee_paise: remainingFee,
       remaining_fee_formatted: formatINR(remainingFee),
-      renewal_with_extra: formatRenewal(money.renewal_with_extra),
-      renewal_without_extra: formatRenewal(money.renewal_without_extra),
+      renewal_with_extra: renewalWith,
+      renewal_without_extra: renewalWithout,
+      first_year_with_extra: firstYearWith,
+      first_year_without_extra: firstYearWithout,
+      ongoing_annual: renewalWithout || renewalWith,
     };
   }
 
@@ -109,8 +129,14 @@
           }))
         : [];
 
-    const beforeTotal = cmp.before ? Number(cmp.before.total_paise) : null;
-    const afterTotal = cmp.after ? Number(cmp.after.total_paise) : null;
+    const beforeTotal =
+      cmp.before && cmp.before.total_paise !== null && cmp.before.total_paise !== undefined
+        ? Number(cmp.before.total_paise)
+        : null;
+    const afterTotal =
+      cmp.after && cmp.after.total_paise !== null && cmp.after.total_paise !== undefined
+        ? Number(cmp.after.total_paise)
+        : null;
     const predicted =
       cmp.predicted_reduction_paise === null || cmp.predicted_reduction_paise === undefined
         ? null
@@ -132,18 +158,32 @@
       cmp.after && Number(cmp.after.renewal_paise) > 0
         ? Math.round(Number(cmp.after.renewal_paise))
         : null;
+    const beforeFirstYear =
+      cmp.before && Number(cmp.before.first_year_paise) > 0
+        ? Math.round(Number(cmp.before.first_year_paise))
+        : null;
+    const afterFirstYear =
+      cmp.after && Number(cmp.after.first_year_paise) > 0
+        ? Math.round(Number(cmp.after.first_year_paise))
+        : null;
 
     return {
       badge: String(cmp.badge || ""),
       user_action: redactString(cmp.userAction || ""),
-      before_total_paise: Number.isFinite(beforeTotal) ? Math.round(beforeTotal) : null,
+      before_total_paise:
+        beforeTotal !== null && Number.isFinite(beforeTotal) ? Math.round(beforeTotal) : null,
       before_total_formatted: formatINR(beforeTotal),
-      after_total_paise: Number.isFinite(afterTotal) ? Math.round(afterTotal) : null,
+      after_total_paise:
+        afterTotal !== null && Number.isFinite(afterTotal) ? Math.round(afterTotal) : null,
       after_total_formatted: formatINR(afterTotal),
       before_renewal_paise: beforeRenewal,
       before_renewal_formatted: beforeRenewal ? formatINR(beforeRenewal) : null,
+      before_first_year_paise: beforeFirstYear,
+      before_first_year_formatted: beforeFirstYear ? formatINR(beforeFirstYear) : null,
       after_renewal_paise: afterRenewal,
       after_renewal_formatted: afterRenewal ? formatINR(afterRenewal) : null,
+      after_first_year_paise: afterFirstYear,
+      after_first_year_formatted: afterFirstYear ? formatINR(afterFirstYear) : null,
       predicted_reduction_paise: predicted,
       predicted_reduction_formatted: formatINR(predicted),
       observed_reduction_paise: observed,
@@ -194,6 +234,7 @@
         : [],
       assessment: String(f.assessment || "INSUFFICIENT"),
       verification: String(f.verification || "UNCERTAIN"),
+      verification_basis: f.verification_basis ? redactString(f.verification_basis) : null,
     }));
 
     return {
@@ -219,11 +260,57 @@
     };
   }
 
+  function formatComparisonRenewalHtml(renewalPaise, renewalFmt, firstYearPaise, firstYearFmt) {
+    if (!(Number(renewalPaise) > 0)) return "";
+    if (Number(firstYearPaise) > 0 && Number(firstYearPaise) !== Number(renewalPaise)) {
+      return `<div class="note">Year 1: ${escapeHtml(firstYearFmt)} · then ${escapeHtml(renewalFmt)}/yr</div>`;
+    }
+    return `<div class="note">Renewal: ${escapeHtml(renewalFmt)}/yr</div>`;
+  }
+
   /**
    * Renders a self-contained, XSS-safe printable HTML report from buildReport().
    */
   function toPrintableHtml(report) {
     const r = report || buildReport({});
+    const fairRenewalText = r.money
+      ? formatRenewalSummary(r.money.renewal_without_extra, r.money.first_year_without_extra) ||
+        (r.money.estimated_without_extra_paise !== null &&
+        r.money.estimated_without_extra_paise !== undefined
+          ? "One-time purchase"
+          : "Pending your choice")
+      : "";
+    const hasAddOnMoneyDiff = Boolean(
+      r.money &&
+        (r.money.due_now_paise !== r.money.estimated_without_extra_paise ||
+          (r.money.renewal_with_extra &&
+            (!r.money.renewal_without_extra ||
+              r.money.renewal_with_extra.amount_paise !==
+                r.money.renewal_without_extra.amount_paise))),
+    );
+    const hasUniqueWithExtraIntro = Boolean(
+      r.money &&
+        r.money.renewal_with_extra &&
+        r.money.first_year_with_extra &&
+        r.money.first_year_with_extra.amount_paise !== r.money.renewal_with_extra.amount_paise &&
+        !(
+          r.money.first_year_without_extra &&
+          r.money.first_year_without_extra.amount_paise ===
+            r.money.first_year_with_extra.amount_paise
+        ),
+    );
+    const dueRenewalText = r.money
+      ? hasAddOnMoneyDiff
+        ? formatRenewalSummary(
+            r.money.renewal_with_extra,
+            r.money.first_year_with_extra,
+            " with the add-on",
+          )
+        : hasUniqueWithExtraIntro
+          ? formatRenewalSummary(r.money.renewal_with_extra, r.money.first_year_with_extra)
+          : null
+      : null;
+
     const moneyHtml = r.money
       ? `<section class="card">
           <h2>Totals (INR)</h2>
@@ -232,12 +319,12 @@
               <div class="k">Due today (observed)</div>
               <div class="v">${escapeHtml(r.money.due_now_formatted)}</div>
               ${r.money.remaining_fee_paise > 0 ? `<div class="note">Incl. ${escapeHtml(r.money.remaining_fee_formatted)} fee</div>` : ""}
-              ${r.money.renewal_with_extra ? `<div class="note">Renewal with add-on: ${escapeHtml(r.money.renewal_with_extra.formatted)}/${escapeHtml(r.money.renewal_with_extra.period)}</div>` : ""}
+              ${dueRenewalText ? `<div class="note">${escapeHtml(dueRenewalText)}</div>` : ""}
             </div>
             <div class="metric fair">
               <div class="k">Fair Path (estimate)</div>
               <div class="v">${escapeHtml(r.money.estimated_without_extra_formatted)}</div>
-              <div class="note">${r.money.renewal_without_extra ? `Then ${escapeHtml(r.money.renewal_without_extra.formatted)}/${escapeHtml(r.money.renewal_without_extra.period)}` : "One-time purchase"}</div>
+              <div class="note">${escapeHtml(fairRenewalText)}</div>
             </div>
           </div>
         </section>`
@@ -251,10 +338,22 @@
             <div class="metric">
               <div class="k">Before</div>
               <div class="v">${escapeHtml(r.comparison.before_total_formatted)}</div>
+              ${formatComparisonRenewalHtml(
+                r.comparison.before_renewal_paise,
+                r.comparison.before_renewal_formatted,
+                r.comparison.before_first_year_paise,
+                r.comparison.before_first_year_formatted,
+              )}
             </div>
             <div class="metric fair">
               <div class="k">After</div>
               <div class="v">${escapeHtml(r.comparison.after_total_formatted)}</div>
+              ${formatComparisonRenewalHtml(
+                r.comparison.after_renewal_paise,
+                r.comparison.after_renewal_formatted,
+                r.comparison.after_first_year_paise,
+                r.comparison.after_first_year_formatted,
+              )}
             </div>
           </div>
           <p class="note">Predicted reduction: ${escapeHtml(r.comparison.predicted_reduction_formatted)} · Observed reduction: ${escapeHtml(r.comparison.observed_reduction_formatted)}${r.comparison.coupled_discount_delta_paise ? ` · Coupled delta: ${escapeHtml(r.comparison.coupled_discount_delta_formatted)}` : ""}</p>
@@ -274,6 +373,7 @@
               <h3>${escapeHtml(f.title)}</h3>
               <p>${escapeHtml(f.summary)}</p>
               ${f.observed_quote ? `<blockquote>&ldquo;${escapeHtml(f.observed_quote)}&rdquo;</blockquote>` : ""}
+              ${f.verification_basis ? `<div class="meta"><strong>Verdict basis:</strong> ${escapeHtml(f.verification_basis)}</div>` : ""}
               <div class="meta">Control: <span class="mono">${escapeHtml(f.control_id || "—")}</span> · Evidence IDs: <span class="mono">${escapeHtml(f.evidence_ids.join(", ") || "—")}</span></div>
             </article>`,
           )

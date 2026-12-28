@@ -529,7 +529,8 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await clickPanel("Use Local-Only Mode");
     await waitPanel(RESULTS);
     text = await panelText();
-    assert.ok(text.includes("Local rules only"), "local-only is labelled as such");
+    assert.ok(text.includes("Local-Only · Verified on device"), "local-only is labelled as verified on device");
+    assert.ok(text.includes("₹1,447") && text.includes("₹1,048"), "local-only verifies checkout totals on-device");
     assert.equal((await requests()).length, countBeforeLocalOnly, "local-only sends nothing");
     await shot("10-checkout-local-only");
 

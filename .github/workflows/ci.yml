@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -110,6 +110,9 @@ jobs:
               "SECURITY.md",
               "CONTRIBUTING.md",
               "CHANGELOG.md",
+              "plan.md",
+              "eval/RESULTS.md",
+              "deploy/cloudrun.md",
               "docs/README.md",
               "docs/MEDIA.md",
           ]
@@ -169,11 +172,11 @@ jobs:
           PY
 
   e2e-chrome:
-    name: Chrome E2E & real checkout fixtures
+    name: Chrome E2E & synthetic checkout fixtures
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -209,7 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build production Docker image
         run: docker build -t darklens-backend:ci .

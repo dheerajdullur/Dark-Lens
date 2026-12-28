@@ -54,15 +54,24 @@
   const SCHEMA_VERSION = "1.0";
 
   /**
+   * @typedef {Object} RenewalAmount
+   * @property {number} amount_paise
+   * @property {string} period
+   */
+
+  /**
    * @typedef {Object} MoneySummary
+   * @property {string=} status
    * @property {"INR"} currency
-   * @property {number} due_now_paise
+   * @property {number|null} due_now_paise
    * @property {number|null} estimated_without_extra_paise
    * @property {number|null} estimated_reduction_paise
    * @property {number|null} observed_reduction_paise
    * @property {number|null} coupled_discount_delta_paise
-   * @property {{amount_paise:number, period:string}|null} renewal_without_extra
-   * @property {{amount_paise:number, period:string}|null} renewal_with_extra
+   * @property {RenewalAmount|null} renewal_without_extra Steady-state Year 2+ ongoing annual renewal without optional extras
+   * @property {RenewalAmount|null} renewal_with_extra Steady-state Year 2+ ongoing annual renewal with selected extras
+   * @property {RenewalAmount|null=} first_year_without_extra Year 1 total incl. intro period without optional extras
+   * @property {RenewalAmount|null=} first_year_with_extra Year 1 total incl. intro period with selected extras
    * @property {number|null} remaining_fee_paise
    */
 
@@ -81,6 +90,7 @@
   /**
    * @typedef {Object} FindingItem
    * @property {string} id
+   * @property {string=} type
    * @property {string} economic_event_key
    * @property {string} title
    * @property {string} summary
@@ -91,6 +101,7 @@
    * @property {string} observed_quote
    * @property {string} assessment
    * @property {string} verification
+   * @property {string=} verification_basis
    * @property {"high"|"moderate"|"info"} impact
    * @property {string[]} missing
    * @property {string|null} action_label

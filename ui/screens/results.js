@@ -1,7 +1,7 @@
 /**
  * DarkLens UI Screen — 4. Results (main findings output view after processing)
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const { el, formatINR, assessmentBadge, renderFlowBar } = global.DarkLensHelpers;
@@ -9,6 +9,19 @@
 
   function hasPositiveRenewal(renewal) {
     return Boolean(renewal && Number(renewal.amount_paise) > 0);
+  }
+
+  function formatRenewalNote(renewal, firstYear, suffix = "") {
+    if (hasPositiveRenewal(renewal)) {
+      if (
+        hasPositiveRenewal(firstYear) &&
+        Number(firstYear.amount_paise) !== Number(renewal.amount_paise)
+      ) {
+        return `Year 1: ${formatINR(firstYear.amount_paise)} · then ${formatINR(renewal.amount_paise)}/yr${suffix}`;
+      }
+      return `Then ${formatINR(renewal.amount_paise)}/yr${suffix}`;
+    }
+    return null;
   }
 
   function renderResults(state, actions) {
@@ -24,24 +37,78 @@
 
     const money = res.money;
     const isLocalOnly = res.mode === "local-only";
+    const isLocalVerified =
+      isLocalOnly &&
+      Boolean(
+        (money && money.status === "verified") ||
+          res.deadline_assessment === "CONSISTENT" ||
+          res.deadline_assessment === "CONTRADICTED",
+      );
     const modelSuffix = res.model_label || (state.isMock ? "sample" : "verified");
 
     const fairRenewalNote = money
-      ? hasPositiveRenewal(money.renewal_without_extra)
-        ? `Then ${formatINR(money.renewal_without_extra.amount_paise)}/yr`
-        : money.estimated_without_extra_paise !== null &&
-            money.estimated_without_extra_paise !== undefined
+      ? formatRenewalNote(money.renewal_without_extra, money.first_year_without_extra) ||
+        (money.estimated_without_extra_paise !== null &&
+        money.estimated_without_extra_paise !== undefined
           ? "One-time purchase"
-          : "Pending your choice"
+          : "Pending your choice")
       : "";
+
+    const hasAddOnDifference = Boolean(
+      money &&
+        (money.due_now_paise !== money.estimated_without_extra_paise ||
+          (hasPositiveRenewal(money.renewal_with_extra) &&
+            (!hasPositiveRenewal(money.renewal_without_extra) ||
+              Number(money.renewal_with_extra.amount_paise) !==
+                Number(money.renewal_without_extra.amount_paise)))),
+    );
+    const hasUniqueWithExtraIntro = Boolean(
+      money &&
+        hasPositiveRenewal(money.renewal_with_extra) &&
+        hasPositiveRenewal(money.first_year_with_extra) &&
+        Number(money.first_year_with_extra.amount_paise) !==
+          Number(money.renewal_with_extra.amount_paise) &&
+        !(
+          hasPositiveRenewal(money.first_year_without_extra) &&
+          Number(money.first_year_without_extra.amount_paise) ===
+            Number(money.first_year_with_extra.amount_paise)
+        ),
+    );
+    const dueRenewalNote = money
+      ? hasAddOnDifference
+        ? formatRenewalNote(
+            money.renewal_with_extra,
+            money.first_year_with_extra,
+            " with the add-on",
+          )
+        : hasUniqueWithExtraIntro
+          ? formatRenewalNote(money.renewal_with_extra, money.first_year_with_extra)
+          : null
+      : null;
+
+    const canCompareCheckout =
+      (!res.page_facts || res.page_facts.page_type !== "sale") &&
+      (res.mode !== "local-only" ||
+        (money !== null &&
+          money !== undefined &&
+          money.due_now_paise !== null &&
+          money.due_now_paise !== undefined));
 
     return [
       renderFlowBar(2),
       el("section", { className: "dl-card" }, [
         el("div", { className: "dl-badge-row", style: { marginBottom: "6px" } }, [
           el("span", {
-            className: isLocalOnly ? "dl-badge dl-badge-neutral" : "dl-badge dl-badge-info",
-            text: isLocalOnly ? "Local rules only" : `Deep Scan · ${modelSuffix}`,
+            className: isLocalOnly
+              ? isLocalVerified
+                ? "dl-badge dl-badge-ok"
+                : "dl-badge dl-badge-neutral"
+              : "dl-badge dl-badge-info",
+            text: isLocalOnly
+              ? isLocalVerified
+                ? "Local-Only · Verified on device"
+                : "Local rules only"
+              : `Deep Scan · ${modelSuffix}`,
           }),
           el("span", {
             className: "dl-meta-inline",
@@ -62,11 +129,10 @@
                       text: `Incl. ${formatINR(money.remaining_fee_paise)} fee`,
                     })
                   : null,
-                hasPositiveRenewal(money.renewal_with_extra) &&
-                money.due_now_paise !== money.estimated_without_extra_paise
+                dueRenewalNote
                   ? el("div", {
                       className: "dl-money-note",
-                      text: `Then ${formatINR(money.renewal_with_extra.amount_paise)}/yr with the add-on`,
+                      text: dueRenewalNote,
                     })
                   : null,
               ]),
@@ -83,7 +149,7 @@
               ]),
             ])
           : null,
-        res.mode !== "local-only" && (!res.page_facts || res.page_facts.page_type !== "sale")
+        canCompareCheckout
           ? el("div", { className: "dl-actions-row", style: { marginTop: "10px" } }, [
               el("button", {
                 type: "button",
@@ -133,6 +199,12 @@
             el("div", { className: "dl-details-body" }, [
               f.observed_quote
                 ? el("blockquote", { className: "dl-quote", text: `"${f.observed_quote}"` })
+                : null,
+              f.verification_basis
+                ? el("div", null, [
+                    el("strong", { text: "Verdict basis: " }),
+                    el("span", { text: f.verification_basis }),
+                  ])
                 : null,
               el("div", null, [
                 el("strong", { text: "Evidence IDs: " }),

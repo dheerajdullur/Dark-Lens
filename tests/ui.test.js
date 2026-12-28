@@ -1099,7 +1099,7 @@ test("demo-sandbox-engine.js: checkMoneyLive handles standard checkouts, intro r
   });
   ctx.window = ctx;
   ctx.globalThis = ctx;
-  for (const rel of ["services/types.js", "extension/core/parse.js", "demo-sandbox-engine.js"]) {
+  for (const rel of ["services/types.js", "extension/core/parse.js", "extension/core/verify.js", "demo-sandbox-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, rel), "utf8"), ctx, { filename: rel });
   }
   const Engine = ctx.DarkLensSandboxEngine;
@@ -1127,7 +1127,7 @@ test("demo-sandbox-engine.js: checkMoneyLive handles standard checkouts, intro r
   assert.equal(standard.renewal_with_extra.amount_paise, 139800);
   assert.equal(standard.renewal_without_extra.amount_paise, 99900);
 
-  // Intro monthly rate: ₹99 Month 1 + 11 × ₹799 = ₹8,888/yr (NOT 13 months)
+  // Intro monthly rate: Year 1 = ₹99 + 11 × ₹799 = ₹8,888; ongoing annual = 12 × ₹799 = ₹9,588/yr
   const introSingle = Engine.checkMoneyLive({
     page_type: "checkout",
     displayed_total: "₹99",
@@ -1147,9 +1147,10 @@ test("demo-sandbox-engine.js: checkMoneyLive handles standard checkouts, intro r
   });
   assert.equal(introSingle.status, "verified");
   assert.equal(introSingle.due_now_paise, 9900);
-  assert.equal(introSingle.renewal_with_extra.amount_paise, 888800);
+  assert.equal(introSingle.first_year_with_extra.amount_paise, 888800);
+  assert.equal(introSingle.renewal_with_extra.amount_paise, 958800);
 
-  // Intro multi-month total: ₹199 total for first 3 months + 9 × ₹500 = ₹4,699/yr
+  // Intro multi-month total: Year 1 = ₹199 + 9 × ₹500 = ₹4,699; ongoing annual = 12 × ₹500 = ₹6,000/yr
   const introBundle = Engine.checkMoneyLive({
     page_type: "checkout",
     displayed_total: "₹199",
@@ -1169,7 +1170,8 @@ test("demo-sandbox-engine.js: checkMoneyLive handles standard checkouts, intro r
   });
   assert.equal(introBundle.status, "verified");
   assert.equal(introBundle.due_now_paise, 19900);
-  assert.equal(introBundle.renewal_with_extra.amount_paise, 469900);
+  assert.equal(introBundle.first_year_with_extra.amount_paise, 469900);
+  assert.equal(introBundle.renewal_with_extra.amount_paise, 600000);
 
   // Mismatched total returns uncertain
   const mismatch = Engine.checkMoneyLive({
@@ -1195,7 +1197,7 @@ test("demo-sandbox-engine.js: checkTimerLive handles has_timer:false, post-expir
   });
   ctx.window = ctx;
   ctx.globalThis = ctx;
-  for (const rel of ["services/types.js", "extension/core/parse.js", "demo-sandbox-engine.js"]) {
+  for (const rel of ["services/types.js", "extension/core/parse.js", "extension/core/verify.js", "demo-sandbox-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, rel), "utf8"), ctx, { filename: rel });
   }
   const Engine = ctx.DarkLensSandboxEngine;
@@ -1259,7 +1261,7 @@ test("demo-sandbox-engine.js: buildGroundedFindings & buildCompareColumn ground 
   });
   ctx.window = ctx;
   ctx.globalThis = ctx;
-  for (const rel of ["services/types.js", "extension/core/parse.js", "demo-sandbox-engine.js"]) {
+  for (const rel of ["services/types.js", "extension/core/parse.js", "extension/core/verify.js", "demo-sandbox-engine.js"]) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, rel), "utf8"), ctx, { filename: rel });
   }
   const Engine = ctx.DarkLensSandboxEngine;
@@ -1473,6 +1475,537 @@ test("UI polish regressions: Open settings on backend errors, clean-scan export,
     // 6. Returning to Start clears active page highlights
     await controller.actions.goToScreen("start");
     assert.equal(clearedCount, 1, "goToScreen('start') calls pageReader.clear()");
+  } finally {
+    cleanup();
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * 8. Intro-rate renewal truthfulness, verdict basis, and verified local-only UI
+ * ------------------------------------------------------------------------ */
+test("intro-rate checkout renders Year 1 vs steady-state ongoing annual renewal cleanly in results, before-after, and exports", async () => {
+  const { ctx, document, downloads, blobs, cleanup } = createDomSandbox();
+  try {
+    const mountEl = document.createElement("div");
+    const adapters = createLiveAdapters(ctx, {
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_intro",
+            document_id: "doc_intro",
+            revision: 1,
+            offer_ref: "doc_intro",
+            mode: "cloud-deep-scan",
+            model_label: "Deterministic checks",
+            siteLabel: "stream.example.in",
+            pageTitle: "Pro Monthly Intro Checkout",
+            coverage: ["visible_dom", "totals_in_paise"],
+            limitations: [],
+            deadline_assessment: "INSUFFICIENT",
+            money: {
+              status: "verified",
+              currency: "INR",
+              due_now_paise: 9900,
+              estimated_without_extra_paise: 9900,
+              estimated_reduction_paise: 0,
+              observed_reduction_paise: null,
+              coupled_discount_delta_paise: null,
+              remaining_fee_paise: null,
+              first_year_with_extra: { amount_paise: 888800, period: "year" },
+              renewal_with_extra: { amount_paise: 958800, period: "year" },
+              first_year_without_extra: { amount_paise: 888800, period: "year" },
+              renewal_without_extra: { amount_paise: 958800, period: "year" },
+            },
+            findings: [
+              {
+                id: "f1",
+                type: "subscription_trap",
+                title: "Introductory rate jumps after Month 1",
+                summary: "Month 1 is ₹99, then ₹799/mo ongoing.",
+                categories: ["intro_rate_jump"],
+                control_id: "c1",
+                evidence_ids: ["c1"],
+                counterevidence_ids: [],
+                observed_quote: "₹99 first month, then ₹799/mo",
+                assessment: "OBSERVED",
+                verification: "VERIFIED",
+                verification_basis:
+                  "Verified deterministically in paise: ₹99 × 1 mo + ₹799 × 11 mo = ₹8,888 Year 1; ₹799 × 12 mo = ₹9,588/yr ongoing.",
+                impact: "high",
+                missing: [],
+                action_label: "Highlight control",
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+      comparisonProvider: {
+        async getCheckoutRecheck() {
+          return {
+            id: "recheck_intro",
+            label: "Checkout total recheck",
+            badge: "VERIFIED CHANGE",
+            userAction: "Total dropped by ₹399.",
+            before: {
+              label: "Before",
+              total_paise: 49800,
+              lines: [
+                { label: "Pro monthly (Month 1)", amount_paise: 9900, state: "kept" },
+                { label: "Protect+", amount_paise: 39900, state: "removed" },
+              ],
+              first_year_paise: 928700,
+              renewal_paise: 998700,
+            },
+            after: {
+              label: "After",
+              total_paise: 9900,
+              lines: [{ label: "Pro monthly (Month 1)", amount_paise: 9900, state: "kept" }],
+              first_year_paise: 888800,
+              renewal_paise: 958800,
+            },
+            predicted_reduction_paise: 39900,
+            observed_reduction_paise: 39900,
+            coupled_discount_delta_paise: 0,
+            three_year_note: "The saving matches the estimate.",
+            caveat: "Observed before payment.",
+          };
+        },
+      },
+    });
+
+    const controller = ctx.DarkLensApp.createController({ mountEl, adapters });
+    await controller.init();
+    await controller.actions.approveDeepScan();
+
+    // Results screen: truthful intro-rate phrasing without redundant duplication
+    const expectedIntro = "Year 1: ₹8,888 · then ₹9,588/yr";
+    assert.ok(mountEl.textContent.includes(expectedIntro), "results shows Year 1 + ongoing annual");
+    assert.equal(
+      mountEl.textContent.includes("Then ₹8,888/yr"),
+      false,
+      "results must NEVER mislabel Year 1 total as ongoing renewal",
+    );
+    const matchesInResults = mountEl.textContent.split(expectedIntro).length - 1;
+    assert.equal(
+      matchesInResults,
+      1,
+      "pure intro-rate checkout shows renewal note once on Fair Path without duplicating on Due Today",
+    );
+
+    // verification_basis renders inside "Why was this flagged?" <details>
+    const details = mountEl.findAll((n) => n.tagName === "DETAILS")[0];
+    assert.ok(details, "finding renders details drawer");
+    assert.ok(details.textContent.includes("Why was this flagged?"));
+    assert.ok(details.textContent.includes("Verdict basis: "));
+    assert.ok(details.textContent.includes("Verified deterministically in paise"));
+
+    // Export JSON & Printable HTML surface first_year_without_extra, ongoing_annual, and verification_basis
+    mountEl.findButton("Export JSON").click();
+    mountEl.findButton("Printable HTML").click();
+    const jsonReport = JSON.parse(blobs.get(downloads[0].href).text);
+    const htmlReport = blobs.get(downloads[1].href).text;
+
+    assert.equal(jsonReport.money.first_year_without_extra.amount_paise, 888800);
+    assert.equal(jsonReport.money.first_year_without_extra.formatted, "₹8,888");
+    assert.equal(jsonReport.money.ongoing_annual.amount_paise, 958800);
+    assert.equal(jsonReport.money.ongoing_annual.formatted, "₹9,588");
+    assert.ok(jsonReport.findings[0].verification_basis.includes("Verified deterministically in paise"));
+
+    assert.ok(htmlReport.includes(expectedIntro), "printable HTML shows Year 1 + ongoing annual");
+    assert.equal(htmlReport.includes("Then ₹8,888/yr"), false, "printable HTML never mislabels Year 1");
+    assert.ok(htmlReport.includes("<strong>Verdict basis:</strong>"));
+    assert.ok(htmlReport.includes("Verified deterministically in paise"));
+
+    // Before & After screen: renders Year 1 + ongoing annual on both columns
+    await controller.actions.openBeforeAfter("checkout", "standard");
+    assert.ok(
+      mountEl.textContent.includes("Year 1: ₹9,287 · then ₹9,987/yr"),
+      "before column shows Year 1 + ongoing annual with extra",
+    );
+    assert.ok(
+      mountEl.textContent.includes(expectedIntro),
+      "after column shows Year 1 + ongoing annual without extra",
+    );
+    assert.equal(
+      mountEl.textContent.includes("Then ₹8,888/yr"),
+      false,
+      "before-after must NEVER render Then ₹8,888/yr",
+    );
+    assert.equal(
+      mountEl.textContent.includes("Renewal: ₹8,888/yr"),
+      false,
+      "before-after must NEVER mislabel Year 1 as steady-state renewal",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("intro-rate checkout with optional add-on shows add-on intro note on Due Today and Fair Path intro note", async () => {
+  const { ctx, document, cleanup } = createDomSandbox();
+  try {
+    const mountEl = document.createElement("div");
+    const adapters = createLiveAdapters(ctx, {
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_intro_addon",
+            document_id: "doc_intro_addon",
+            revision: 1,
+            offer_ref: "doc_intro_addon",
+            mode: "cloud-deep-scan",
+            model_label: "Deterministic checks",
+            siteLabel: "stream.example.in",
+            pageTitle: "Intro + Add-on Checkout",
+            coverage: ["visible_dom", "totals_in_paise"],
+            limitations: [],
+            deadline_assessment: "INSUFFICIENT",
+            money: {
+              status: "verified",
+              currency: "INR",
+              due_now_paise: 49800,
+              estimated_without_extra_paise: 9900,
+              estimated_reduction_paise: 39900,
+              observed_reduction_paise: null,
+              coupled_discount_delta_paise: null,
+              remaining_fee_paise: null,
+              first_year_with_extra: { amount_paise: 928700, period: "year" },
+              renewal_with_extra: { amount_paise: 998700, period: "year" },
+              first_year_without_extra: { amount_paise: 888800, period: "year" },
+              renewal_without_extra: { amount_paise: 958800, period: "year" },
+            },
+            findings: [
+              {
+                id: "f1",
+                type: "basket_sneaking",
+                title: "Preselected Protect+ add-on",
+                summary: "Adds ₹399 today.",
+                categories: ["selected_recurring_extra"],
+                control_id: "c3",
+                evidence_ids: ["c3"],
+                counterevidence_ids: [],
+                observed_quote: "Protect+ ₹399/yr",
+                assessment: "OBSERVED",
+                verification: "VERIFIED",
+                impact: "high",
+                missing: [],
+                action_label: "Highlight control",
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+    });
+
+    const controller = ctx.DarkLensApp.createController({ mountEl, adapters });
+    await controller.init();
+    await controller.actions.approveDeepScan();
+
+    assert.ok(mountEl.textContent.includes("Year 1: ₹9,287 · then ₹9,987/yr with the add-on"));
+    assert.ok(mountEl.textContent.includes("Year 1: ₹8,888 · then ₹9,588/yr"));
+  } finally {
+    cleanup();
+  }
+});
+
+test("standard non-intro checkout (first_year === renewal === 99900) still renders Then ₹999/yr and Renewal: ₹999/yr", async () => {
+  const { ctx, document, cleanup } = createDomSandbox();
+  try {
+    const mountEl = document.createElement("div");
+    const adapters = createLiveAdapters(ctx, {
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_std",
+            document_id: "doc_std",
+            revision: 1,
+            offer_ref: "doc_std",
+            mode: "cloud-deep-scan",
+            model_label: "Deterministic checks",
+            siteLabel: "shop.example.in",
+            pageTitle: "Annual Plan Checkout",
+            coverage: ["visible_dom", "totals_in_paise"],
+            limitations: [],
+            deadline_assessment: "INSUFFICIENT",
+            money: {
+              status: "verified",
+              currency: "INR",
+              due_now_paise: 144700,
+              estimated_without_extra_paise: 104800,
+              estimated_reduction_paise: 39900,
+              observed_reduction_paise: null,
+              coupled_discount_delta_paise: null,
+              remaining_fee_paise: 4900,
+              first_year_with_extra: { amount_paise: 139800, period: "year" },
+              renewal_with_extra: { amount_paise: 139800, period: "year" },
+              first_year_without_extra: { amount_paise: 99900, period: "year" },
+              renewal_without_extra: { amount_paise: 99900, period: "year" },
+            },
+            findings: [
+              {
+                id: "f1",
+                type: "basket_sneaking",
+                title: "Preselected extra",
+                summary: "Adds ₹399 today.",
+                categories: ["selected_recurring_extra"],
+                control_id: "c3",
+                evidence_ids: ["c3"],
+                counterevidence_ids: [],
+                observed_quote: "Protect+ ₹399/yr",
+                assessment: "OBSERVED",
+                verification: "VERIFIED",
+                impact: "high",
+                missing: [],
+                action_label: "Highlight control",
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+      comparisonProvider: {
+        async getCheckoutRecheck() {
+          return {
+            id: "recheck_std",
+            label: "Checkout total recheck",
+            badge: "VERIFIED CHANGE",
+            userAction: "Total dropped by ₹399.",
+            before: {
+              label: "Before",
+              total_paise: 144700,
+              lines: [{ label: "Plan", amount_paise: 99900, state: "kept" }],
+              first_year_paise: 139800,
+              renewal_paise: 139800,
+            },
+            after: {
+              label: "After",
+              total_paise: 104800,
+              lines: [{ label: "Plan", amount_paise: 99900, state: "kept" }],
+              first_year_paise: 99900,
+              renewal_paise: 99900,
+            },
+            predicted_reduction_paise: 39900,
+            observed_reduction_paise: 39900,
+            coupled_discount_delta_paise: 0,
+            three_year_note: "The saving matches the estimate.",
+            caveat: "Observed before payment.",
+          };
+        },
+      },
+    });
+
+    const controller = ctx.DarkLensApp.createController({ mountEl, adapters });
+    await controller.init();
+    await controller.actions.approveDeepScan();
+
+    assert.ok(mountEl.textContent.includes("Then ₹999/yr"), "standard non-intro Fair Path keeps Then ₹999/yr");
+    assert.ok(
+      mountEl.textContent.includes("Then ₹1,398/yr with the add-on"),
+      "standard non-intro Due Today keeps Then ₹1,398/yr with the add-on",
+    );
+    assert.equal(mountEl.textContent.includes("Year 1:"), false, "non-intro omits Year 1 prefix");
+
+    await controller.actions.openBeforeAfter("checkout", "standard");
+    assert.ok(mountEl.textContent.includes("Renewal: ₹999/yr"));
+    assert.ok(mountEl.textContent.includes("Renewal: ₹1,398/yr"));
+    assert.equal(mountEl.textContent.includes("Year 1:"), false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("local-only verified checkout shows Compare Before & After and Local-Only · Verified on device badge; unverified local-only keeps Local rules only", async () => {
+  const { ctx, document, cleanup } = createDomSandbox();
+  try {
+    // 1. Local-only verified checkout
+    const mountVerified = document.createElement("div");
+    const verifiedAdapters = createLiveAdapters(ctx, {
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_local_ok",
+            document_id: "doc_local",
+            revision: 1,
+            offer_ref: "doc_local",
+            mode: "local-only",
+            model_label: "Checked on this device, nothing sent",
+            siteLabel: "shop.example.in",
+            pageTitle: "Checkout",
+            coverage: ["visible_dom", "totals_in_paise"],
+            limitations: ["Wording was not read by Gemini."],
+            deadline_assessment: "INSUFFICIENT",
+            page_facts: { page_type: "checkout" },
+            money: {
+              status: "verified",
+              currency: "INR",
+              due_now_paise: 144700,
+              estimated_without_extra_paise: 104800,
+              estimated_reduction_paise: 39900,
+              observed_reduction_paise: null,
+              coupled_discount_delta_paise: null,
+              remaining_fee_paise: 4900,
+              renewal_with_extra: { amount_paise: 139800, period: "year" },
+              renewal_without_extra: { amount_paise: 99900, period: "year" },
+            },
+            findings: [
+              {
+                id: "f1",
+                type: "basket_sneaking",
+                title: "Preselected extra",
+                summary: "Adds ₹399 today.",
+                categories: ["selected_recurring_extra"],
+                control_id: "c3",
+                evidence_ids: ["c3"],
+                counterevidence_ids: [],
+                observed_quote: "Protect+ ₹399/yr",
+                assessment: "OBSERVED",
+                verification: "VERIFIED",
+                verification_basis: "Verified on device via deterministic integer-paise line summation.",
+                impact: "high",
+                missing: [],
+                action_label: "Highlight control",
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+    });
+    const ctrlVerified = ctx.DarkLensApp.createController({
+      mountEl: mountVerified,
+      adapters: verifiedAdapters,
+    });
+    await ctrlVerified.init();
+    await ctrlVerified.actions.runLocalOnly();
+
+    assert.ok(
+      mountVerified.textContent.includes("Local-Only · Verified on device"),
+      "verified local-only checkout shows Local-Only · Verified on device badge",
+    );
+    assert.ok(
+      mountVerified.findButton("Compare Before & After"),
+      "verified local-only checkout enables Compare Before & After CTA",
+    );
+
+    // 2. Local-only unverified scan keeps "Local rules only" and hides Compare Before & After
+    const mountUnverified = document.createElement("div");
+    const unverifiedAdapters = createLiveAdapters(ctx, {
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_local_raw",
+            document_id: "doc_local_raw",
+            revision: 1,
+            offer_ref: "doc_local_raw",
+            mode: "local-only",
+            model_label: "Checked on this device, nothing sent",
+            siteLabel: "shop.example.in",
+            pageTitle: "Checkout",
+            coverage: ["visible_dom"],
+            limitations: ["Totals were not added up."],
+            deadline_assessment: "INSUFFICIENT",
+            page_facts: { page_type: "checkout" },
+            money: null,
+            findings: [
+              {
+                id: "f1",
+                type: "basket_sneaking",
+                title: "Preselected extra",
+                summary: "An optional extra is ticked.",
+                categories: ["selected_recurring_extra"],
+                control_id: "c3",
+                evidence_ids: ["c3"],
+                counterevidence_ids: [],
+                observed_quote: "Protect+",
+                assessment: "OBSERVED",
+                verification: "UNCERTAIN",
+                impact: "high",
+                missing: [],
+                action_label: "Highlight control",
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+    });
+    const ctrlUnverified = ctx.DarkLensApp.createController({
+      mountEl: mountUnverified,
+      adapters: unverifiedAdapters,
+    });
+    await ctrlUnverified.init();
+    await ctrlUnverified.actions.runLocalOnly();
+
+    assert.ok(
+      mountUnverified.textContent.includes("Local rules only"),
+      "unverified local-only scan keeps Local rules only badge",
+    );
+    assert.equal(
+      mountUnverified.findButton("Compare Before & After"),
+      null,
+      "unverified local-only scan without money hides Compare Before & After",
+    );
+
+    // 3. Local-only verified sale timer shows badge but still hides Compare Before & After on sale pages
+    const mountSale = document.createElement("div");
+    const saleAdapters = createLiveAdapters(ctx, {
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_local_sale",
+            document_id: "doc_local_sale",
+            revision: 1,
+            offer_ref: "doc_local_sale",
+            mode: "local-only",
+            model_label: "Checked on this device, nothing sent",
+            siteLabel: "shop.example.in",
+            pageTitle: "Flash Sale",
+            coverage: ["visible_dom", "countdown_compared"],
+            limitations: [],
+            deadline_assessment: "CONTRADICTED",
+            page_facts: { page_type: "sale" },
+            money: null,
+            findings: [
+              {
+                id: "f1",
+                type: "false_urgency",
+                title: "Countdown contradicted",
+                summary: "Price stayed ₹499 after countdown ended.",
+                categories: ["deadline_shift"],
+                control_id: "t1",
+                evidence_ids: ["t1"],
+                counterevidence_ids: [],
+                observed_quote: "00:00",
+                assessment: "CONTRADICTED",
+                verification: "VERIFIED",
+                verification_basis: "Compared two local snapshots past deadline + grace window.",
+                impact: "high",
+                missing: [],
+                action_label: "Highlight control",
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+    });
+    const ctrlSale = ctx.DarkLensApp.createController({
+      mountEl: mountSale,
+      adapters: saleAdapters,
+    });
+    await ctrlSale.init();
+    await ctrlSale.actions.runLocalOnly();
+
+    assert.ok(mountSale.textContent.includes("Local-Only · Verified on device"));
+    assert.equal(mountSale.findButton("Compare Before & After"), null);
   } finally {
     cleanup();
   }

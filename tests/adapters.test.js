@@ -5,6 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 require("../extension/core/parse.js");
+require("../extension/core/verify.js");
 require("../extension/core/payload.js");
 require("../extension/core/store.js");
 require("../extension/core/api.js");
@@ -225,6 +226,8 @@ test("cloud scan: the answer is converted to the panel's fields, with honest bad
     coupled_discount_delta_paise: null,
     renewal_without_extra: { amount_paise: 99900, period: "year" },
     renewal_with_extra: { amount_paise: 139800, period: "year" },
+    first_year_without_extra: { amount_paise: 99900, period: "year" },
+    first_year_with_extra: { amount_paise: 139800, period: "year" },
     remaining_fee_paise: 4900
   });
   // The costliest card first, then in the backend's order.
@@ -237,11 +240,14 @@ test("cloud scan: the answer is converted to the panel's fields, with honest bad
   assert.equal(ticked.economic_event_key, fee.economic_event_key.replace("c13", "c14"), "one key per charge");
   assert.equal(ticked.assessment, "OBSERVED");
   assert.equal(ticked.verification, "VERIFIED", "the add-on's rupees add up");
+  assert.match(ticked.verification_basis, /counted bill line/i);
   assert.equal(ticked.message_key, "optional_annual_extra_selected");
   assert.equal(fee.assessment, "OBSERVED");
   assert.equal(fee.verification, "VERIFIED", "the fee is a counted line in a verified total");
+  assert.match(fee.verification_basis, /counted fee line/i);
   assert.equal(guilt.assessment, "SUSPECTED");
   assert.equal(guilt.verification, "SUSPECTED", "Gemini's judgement is never verified");
+  assert.match(guilt.verification_basis, /wording only/i);
   assert.equal(guilt.observed_quote, "No thanks, I'd rather pay full price");
   assert.ok(result.coverage.includes("wording_and_picture"));
   assert.deepEqual(result.limitations, []);
@@ -273,10 +279,11 @@ test("uncertain money and a failed Gemini become nulls and limitations", async (
   assert.deepEqual(result.findings, []);
 });
 
-test("stay local only sends nothing and claims no money or deadline", async () => {
-  const page = checkoutPage();
+test("stay local only sends nothing, verifies totals offline, and reports uncertain mismatches honestly", async () => {
+  // Incomplete lines (₹49 + ₹399 != ₹1,447) -> honest uncertain money locally, zero network calls
+  const mismatchPage = checkoutPage();
   let fetches = 0;
-  const { bundle, chrome } = bundleFor(page, async () => {
+  const { bundle, chrome } = bundleFor(mismatchPage, async () => {
     fetches++;
     return { ok: true, json: async () => ({}) };
   });
@@ -285,17 +292,19 @@ test("stay local only sends nothing and claims no money or deadline", async () =
   assert.equal(fetches, 0);
   assert.equal(chrome.calls.includes("capture"), false, "no picture is taken for a local-only scan");
   assert.equal(result.mode, "local-only");
-  assert.equal(result.money, null);
+  assert.equal(result.money.status, "uncertain");
+  assert.equal(result.money.due_now_paise, null);
   assert.equal(result.deadline_assessment, "INSUFFICIENT");
-  assert.ok(result.limitations.some((line) => /Totals were not added up/.test(line)));
+  assert.ok(result.limitations.some((line) => /add up to ₹448.*₹1,447/.test(line)));
+  assert.ok(result.limitations.some((line) => /Gemini/i.test(line)));
   assert.deepEqual(
     result.findings.map((f) => [f.type, f.assessment, f.verification]),
     [
-      ["drip_pricing", "OBSERVED", "UNCERTAIN"],
       ["basket_sneaking", "OBSERVED", "UNCERTAIN"],
+      ["drip_pricing", "OBSERVED", "UNCERTAIN"],
       ["stock_claim", "INSUFFICIENT", "UNCERTAIN"]
     ],
-    "the stock claim is noted, never called fake"
+    "costliest card first; mismatched bill stays UNCERTAIN; stock claim is noted, never called fake"
   );
   assert.match(result.findings[2].observed_quote, /Only 2 left/);
 });
@@ -468,6 +477,9 @@ test("redaction diff holds placeholders only, and the sale deadline table is app
     assert.equal(result.findings.length, n === 1 || n === 2 ? 1 : 0, verdicts[n] + " gives a card only when the countdown misbehaves");
     if (n === 1 || n === 2) {
       assert.deepEqual([result.findings[0].type, result.findings[0].summary, result.findings[0].control_id], ["false_urgency", "r", "c1"]);
+      assert.equal(result.findings[0].assessment, n === 2 ? "CONTRADICTED" : "SUSPECTED");
+      assert.equal(result.findings[0].verification, "VERIFIED");
+      assert.match(result.findings[0].verification_basis, /Verified across two scans/i);
     }
     if (n === 0) {
       assert.ok(result.checkedItems.includes("r"), "a consistent end time is listed under what was checked");
@@ -735,4 +747,364 @@ test("recheck NO CHANGE keeps coupled_discount_delta_paise=0, HTTP 429 maps to B
   const saleRes = await saleBundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
   assert.equal(saleRes.findings.length, 1);
   assert.equal(saleRes.findings[0].observed_quote, "Offer ends in 15:00");
+  assert.equal(saleRes.findings[0].assessment, "SUSPECTED");
+  assert.equal(saleRes.findings[0].verification, "VERIFIED");
+});
+
+test("privacy masking carry-over regression: unmasking r0 on Page A never unmasks r0 on Page B or a rescan", async () => {
+  const pageA = Object.assign(checkoutPage(), {
+    url: "https://shop-a.example/checkout",
+    title: "Shop A · Checkout",
+    private_regions: [
+      { x: 10, y: 20, width: 140, height: 18, kind: "text", label: "Printed email", pattern: "email", toggleable: true },
+      { x: 10, y: 60, width: 200, height: 30, kind: "input", inputType: "text", label: "Full name", toggleable: false }
+    ]
+  });
+  const pageB = Object.assign(checkoutPage(), {
+    url: "https://shop-b.example/checkout",
+    title: "Shop B · Checkout",
+    private_regions: [
+      { x: 12, y: 24, width: 150, height: 18, kind: "text", label: "Printed phone", pattern: "phone", toggleable: true },
+      { x: 12, y: 64, width: 200, height: 30, kind: "input", inputType: "email", label: "Email", toggleable: false }
+    ]
+  });
+
+  let currentPage = pageA;
+  const capturedRegions = [];
+  const chrome = {
+    runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    tabs: {
+      query: async () => [{ id: 7, windowId: 3, url: currentPage.url, title: currentPage.title }],
+      captureVisibleTab: async () => "data:image/png;base64,RAW"
+    },
+    scripting: {
+      async executeScript(options) {
+        if (options.files) return [{}];
+        const src = options.func.toString();
+        if (src.includes("Boolean(globalThis.darklens)")) return [{ result: true }];
+        if (src.includes("describe()")) return [{ result: JSON.parse(JSON.stringify(currentPage)) }];
+        if (src.includes("regions()")) return [{ result: { regions: currentPage.private_regions, viewport: currentPage.viewport } }];
+        return [{}];
+      }
+    },
+    storage: memoryStorage()
+  };
+
+  const recordingMask = async (dataUrl, regions, viewport) => {
+    capturedRegions.push(regions.map((r) => ({ id: r.id, visible: Boolean(r.visible), pattern: r.pattern })));
+    return maskImpl(dataUrl, regions, viewport);
+  };
+
+  const bundle = create({
+    chrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: chrome.storage,
+    fetchImpl: jsonFetch(planAnswer(true)),
+    maskImpl: recordingMask,
+    timerGapMs: 0,
+    timeoutMs: 200
+  });
+
+  // Page A: unmask r0
+  await bundle.pageReader.readSnapshot({});
+  const previewA = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(previewA.fields[0].id, "r0");
+  assert.equal(previewA.fields[0].enabled, true);
+  assert.equal(capturedRegions.at(-1)[0].visible, false);
+
+  const switchedA = bundle.privacyMasker.applyOptionalMasks(previewA.fields, "r0", false);
+  assert.equal(switchedA[0].enabled, false);
+  const previewA2 = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(previewA2.fields[0].enabled, false);
+  assert.equal(capturedRegions.at(-1)[0].visible, true);
+  assert.equal(previewA2.summary.imageDataUrl, "data:image/png;base64,MASKED1x1000");
+
+  // Navigate to Page B: r0 MUST be masked again (enabled === true, visible === false)
+  currentPage = pageB;
+  await bundle.pageReader.readSnapshot({});
+  const previewB = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(previewB.fields[0].id, "r0");
+  assert.equal(previewB.fields[0].label, "Printed phone");
+  assert.equal(previewB.fields[0].enabled, true, "Page B r0 must stay masked");
+  assert.equal(capturedRegions.at(-1)[0].visible, false, "Page B r0 must have visible === false in maskImpl");
+  assert.equal(previewB.summary.imageDataUrl, "data:image/png;base64,MASKED2x1000");
+
+  // Unmask r0 on Page B, then rescan Page B -> r0 resets to masked on every readSnapshot
+  bundle.privacyMasker.applyOptionalMasks(previewB.fields, "r0", false);
+  await bundle.pageReader.readSnapshot({});
+  const rescanB = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(rescanB.fields[0].enabled, true, "rescan resets optional mask switches");
+  assert.equal(capturedRegions.at(-1)[0].visible, false);
+});
+
+test("honest verification badges: non-line basket_sneaking never gets VERIFIED or OBSERVED, and verification_basis is populated", async () => {
+  const page = checkoutPage();
+  page.controls.push(
+    { id: "c30", text: "Optional newsletter checkbox", kind: "checkbox", checked: true, font_px: 14, contrast: 12 },
+    { id: "c31", text: "Unticked gift wrap ₹50", kind: "checkbox", checked: false, font_px: 14, contrast: 12 },
+    { id: "c32", text: "Fine print surcharge notice", kind: "text", font_px: 9, contrast: 2.4 }
+  );
+  page.lines.push({ control_id: "c31", label: "Gift wrap", amount: "₹50", period: "once", optional: true });
+
+  const answer = {
+    findings: [
+      { type: "basket_sneaking", control_id: "c22", quote: "Only 2 left in stock", explanation: "Spurious wording match" },
+      { type: "basket_sneaking", control_id: "c14", quote: "KoraClub Protect+ cover", explanation: "Already ticked for you" },
+      { type: "basket_sneaking", control_id: "c31", quote: "Unticked gift wrap ₹50", explanation: "Unticked line" },
+      { type: "basket_sneaking", control_id: "c30", quote: "Optional newsletter checkbox", explanation: "Ticked non-bill box" },
+      { type: "drip_pricing", control_id: "c22", quote: "Only 2 left in stock", explanation: "Not a fee or faint control" },
+      { type: "drip_pricing", control_id: "c32", quote: "Fine print surcharge notice", explanation: "Faint non-line text" },
+      { type: "false_urgency", control_id: "c22", quote: "Only 2 left in stock", explanation: "Urgency wording only" },
+      { type: "interface_interference", control_id: "c21", quote: "No thanks", explanation: "Low-prominence decline" }
+    ],
+    timer: null,
+    money: {
+      status: "verified",
+      today: "₹1,447",
+      without_extras: "₹1,048",
+      next_year: "₹8,888",
+      next_year_without_extras: "₹8,489",
+      first_year: "₹8,888",
+      first_year_without_extras: "₹8,489",
+      ongoing_annual: "₹9,588",
+      ongoing_annual_without_extras: "₹9,189",
+      reason: ""
+    },
+    gemini: "used"
+  };
+
+  const { bundle } = bundleFor(page, jsonFetch(answer));
+  await bundle.pageReader.readSnapshot({});
+  const result = await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+
+  // Year-1 vs ongoing annual properly separated in moneyView
+  assert.deepEqual(result.money.first_year_with_extra, { amount_paise: 888800, period: "year" });
+  assert.deepEqual(result.money.first_year_without_extra, { amount_paise: 848900, period: "year" });
+  assert.deepEqual(result.money.renewal_with_extra, { amount_paise: 958800, period: "year" });
+  assert.deepEqual(result.money.renewal_without_extra, { amount_paise: 918900, period: "year" });
+
+  const byKey = (type, controlId) => result.findings.find((f) => f.type === type && f.control_id === controlId);
+
+  // Non-line stock text flagged as basket_sneaking -> SUSPECTED + UNCERTAIN (NEVER VERIFIED or OBSERVED!)
+  const fakeBasket = byKey("basket_sneaking", "c22");
+  assert.equal(fakeBasket.assessment, "SUSPECTED");
+  assert.equal(fakeBasket.verification, "UNCERTAIN");
+  assert.match(fakeBasket.verification_basis, /wording only/i);
+
+  // Real pre-ticked optional add-on in lines -> OBSERVED + VERIFIED
+  const realBasket = byKey("basket_sneaking", "c14");
+  assert.equal(realBasket.assessment, "OBSERVED");
+  assert.equal(realBasket.verification, "VERIFIED");
+  assert.match(realBasket.verification_basis, /counted bill line/i);
+
+  // Unticked optional line -> not counted and not checkedTickable -> SUSPECTED + UNCERTAIN
+  const untickedBasket = byKey("basket_sneaking", "c31");
+  assert.equal(untickedBasket.assessment, "SUSPECTED");
+  assert.equal(untickedBasket.verification, "UNCERTAIN");
+
+  // Ticked checkbox not in lines -> OBSERVED + UNCERTAIN
+  const nonBillCheckbox = byKey("basket_sneaking", "c30");
+  assert.equal(nonBillCheckbox.assessment, "OBSERVED");
+  assert.equal(nonBillCheckbox.verification, "UNCERTAIN");
+  assert.match(nonBillCheckbox.verification_basis, /Ticked control observed/i);
+
+  // Non-line, non-faint drip_pricing -> SUSPECTED + UNCERTAIN
+  const wordingDrip = byKey("drip_pricing", "c22");
+  assert.equal(wordingDrip.assessment, "SUSPECTED");
+  assert.equal(wordingDrip.verification, "UNCERTAIN");
+
+  // Non-line faint control drip_pricing -> OBSERVED + UNCERTAIN
+  const faintDrip = byKey("drip_pricing", "c32");
+  assert.equal(faintDrip.assessment, "OBSERVED");
+  assert.equal(faintDrip.verification, "UNCERTAIN");
+
+  // Wording-only false_urgency -> SUSPECTED + SUSPECTED
+  const wordingUrgency = byKey("false_urgency", "c22");
+  assert.equal(wordingUrgency.assessment, "SUSPECTED");
+  assert.equal(wordingUrgency.verification, "SUSPECTED");
+
+  // interface_interference -> OBSERVED + SUSPECTED
+  const interference = byKey("interface_interference", "c21");
+  assert.equal(interference.assessment, "OBSERVED");
+  assert.equal(interference.verification, "SUSPECTED");
+  assert.ok(result.findings.every((f) => typeof f.verification_basis === "string" && f.verification_basis.length > 0));
+});
+
+test("Local-Only mode verifies checkout totals, Year-1 vs ongoing annual renewals, Before/After rechecks, and cross-reload countdowns with ZERO network calls", async () => {
+  // 1. Standard checkout + offline Before/After recheck (standard & coupled discount)
+  const fullCheckout = {
+    page_type: "checkout",
+    url: "https://shop.example/checkout",
+    title: "KoraClub · Checkout",
+    time_ms: 1798436400000,
+    timer_seconds: 0,
+    timer_control: null,
+    price: null,
+    displayed_total: "₹1,447",
+    total_control: "c15",
+    controls: [
+      { id: "c12", text: "KoraClub annual membership ₹999 / year", kind: "text", font_px: 14, contrast: 14.68 },
+      { id: "c13", text: "Processing fee ₹49", kind: "text", font_px: 8, contrast: 2.54 },
+      { id: "c14", text: "KoraClub Protect+ cover, ₹399 a year", kind: "checkbox", checked: true, font_px: 14, contrast: 14.68 },
+      { id: "c15", text: "Total due today ₹1,447", kind: "text", font_px: 16, contrast: 14.68 },
+      { id: "c22", text: "Only 2 left in stock", kind: "text", font_px: 13, contrast: 4.83 }
+    ],
+    lines: [
+      { control_id: "c12", label: "KoraClub annual membership", amount: "₹999", period: "yearly", optional: false },
+      { control_id: "c13", label: "Processing fee", amount: "₹49", period: "once", optional: false },
+      { control_id: "c14", label: "KoraClub Protect+ cover", amount: "₹399", period: "yearly", optional: true }
+    ],
+    private_regions: [],
+    viewport: { width: 1000, height: 700 }
+  };
+
+  let fetches = 0;
+  const { bundle, chrome } = bundleFor(fullCheckout, async () => {
+    fetches++;
+    throw new Error("Local-Only mode must never call fetch");
+  });
+
+  await bundle.pageReader.readSnapshot({});
+  const localRes = await bundle.analyzerClient.analyze({ mode: "local-only" });
+  assert.equal(fetches, 0);
+  assert.equal(chrome.calls.includes("capture"), false);
+  assert.equal(localRes.mode, "local-only");
+  assert.ok(localRes.coverage.includes("totals_in_paise"));
+  assert.equal(localRes.money.status, "verified");
+  assert.equal(localRes.money.due_now_paise, 144700);
+  assert.equal(localRes.money.estimated_without_extra_paise, 104800);
+  assert.equal(localRes.money.estimated_reduction_paise, 39900);
+  assert.equal(localRes.money.remaining_fee_paise, 4900);
+  assert.deepEqual(localRes.money.renewal_with_extra, { amount_paise: 139800, period: "year" });
+  assert.deepEqual(localRes.money.first_year_with_extra, { amount_paise: 139800, period: "year" });
+  assert.deepEqual(
+    localRes.findings.map((f) => [f.type, f.assessment, f.verification]),
+    [
+      ["basket_sneaking", "OBSERVED", "VERIFIED"],
+      ["drip_pricing", "OBSERVED", "VERIFIED"],
+      ["stock_claim", "INSUFFICIENT", "UNCERTAIN"]
+    ]
+  );
+
+  // Offline Before/After recheck (coupled ₹51 discount drop: ₹1,447 -> ₹1,099)
+  fullCheckout.controls[2].checked = false;
+  fullCheckout.displayed_total = "₹1,099";
+  fullCheckout.lines.push({ control_id: "c16", label: "Bundle discount dropped", amount: "₹51", period: "once", optional: false });
+  fullCheckout.controls.push({ id: "c16", text: "Bundle discount dropped ₹51", kind: "text", font_px: 13, contrast: 12 });
+  const offlineRecheck = await bundle.comparisonProvider.getCheckoutRecheck("coupled");
+  assert.equal(fetches, 0, "Local-Only recheck makes zero network calls");
+  assert.equal(offlineRecheck.badge, "VERIFIED CHANGE");
+  assert.equal(offlineRecheck.observed_reduction_paise, 34800);
+  assert.equal(offlineRecheck.coupled_discount_delta_paise, -5100);
+  assert.equal(offlineRecheck.before.renewal_paise, 139800);
+  assert.equal(offlineRecheck.before.first_year_paise, 139800);
+  assert.equal(offlineRecheck.after.renewal_paise, 99900);
+  assert.equal(offlineRecheck.after.first_year_paise, 99900);
+
+  // 2. Intro monthly subscription in Local-Only mode: Year-1 vs ongoing annual
+  const introCheckout = {
+    page_type: "checkout",
+    url: "https://ott.example/checkout",
+    title: "OTT Pro · Checkout",
+    time_ms: 1798436400000,
+    timer_seconds: 0,
+    timer_control: null,
+    price: null,
+    displayed_total: "₹99",
+    total_control: "c2",
+    controls: [
+      { id: "c1", text: "OTT Pro ₹99 for 1st month, then ₹799/month", kind: "text", font_px: 14, contrast: 12 },
+      { id: "c2", text: "Total due today ₹99", kind: "text", font_px: 16, contrast: 14 }
+    ],
+    lines: [
+      {
+        control_id: "c1",
+        label: "OTT Pro",
+        amount: "₹799",
+        period: "monthly",
+        optional: false,
+        intro_amount: "₹99",
+        intro_months: 1,
+        intro_is_total: true
+      }
+    ],
+    private_regions: [],
+    viewport: { width: 1000, height: 700 }
+  };
+  const { bundle: introBundle } = bundleFor(introCheckout, async () => {
+    fetches++;
+    throw new Error("Local-Only intro check must never call fetch");
+  });
+  await introBundle.pageReader.readSnapshot({});
+  const introRes = await introBundle.analyzerClient.analyze({ mode: "local-only" });
+  assert.equal(fetches, 0);
+  assert.equal(introRes.money.status, "verified");
+  assert.equal(introRes.money.due_now_paise, 9900);
+  assert.deepEqual(introRes.money.first_year_with_extra, { amount_paise: 888800, period: "year" });
+  assert.deepEqual(introRes.money.renewal_with_extra, { amount_paise: 958800, period: "year" });
+
+  // 3. Cross-reload sale countdown verification in Local-Only mode (first scan -> shifted -> contradicted)
+  let clock = 1798436400000;
+  const sale = {
+    page_type: "sale",
+    url: "https://deals.example/flash",
+    title: "Flash Sale",
+    time_ms: clock,
+    has_timer: true,
+    timer_seconds: 900,
+    timer_control: "t1",
+    price: "₹499",
+    displayed_total: null,
+    total_control: null,
+    controls: [{ id: "t1", text: "Sale ends in 15:00", kind: "text", font_px: 14, contrast: 12 }],
+    lines: [],
+    private_regions: [],
+    viewport: { width: 1000, height: 700 }
+  };
+  const { bundle: saleBundle } = bundleFor(
+    sale,
+    async () => {
+      fetches++;
+      throw new Error("Local-Only sale check must never call fetch");
+    },
+    { now: () => clock }
+  );
+
+  // First scan -> INSUFFICIENT, saved in local storage
+  await saleBundle.pageReader.readSnapshot({});
+  const scan1 = await saleBundle.analyzerClient.analyze({ mode: "local-only" });
+  assert.equal(fetches, 0);
+  assert.equal(scan1.deadline_assessment, "INSUFFICIENT");
+  assert.equal(scan1.money, null);
+  assert.equal(scan1.findings.length, 0);
+
+  // Reload 6 minutes later, timer reset to 15:00 -> SUSPECTED + VERIFIED false_urgency card
+  clock += 360 * 1000;
+  sale.time_ms = clock;
+  sale.timer_seconds = 900;
+  await saleBundle.pageReader.readSnapshot({});
+  const scan2 = await saleBundle.analyzerClient.analyze({ mode: "local-only" });
+  assert.equal(fetches, 0);
+  assert.equal(scan2.deadline_assessment, "SUSPECTED");
+  assert.ok(scan2.coverage.includes("countdown_compared"));
+  assert.equal(scan2.findings.length, 1);
+  assert.equal(scan2.findings[0].type, "false_urgency");
+  assert.equal(scan2.findings[0].assessment, "SUSPECTED");
+  assert.equal(scan2.findings[0].verification, "VERIFIED");
+  assert.match(scan2.findings[0].verification_basis, /deadline shifted/i);
+
+  // 20 minutes later (past expiry + grace), price unchanged at ₹499 -> CONTRADICTED + VERIFIED card
+  clock += 20 * 60 * 1000;
+  sale.time_ms = clock;
+  sale.timer_seconds = 0;
+  sale.controls[0].text = "00:00";
+  await saleBundle.pageReader.readSnapshot({});
+  const scan3 = await saleBundle.analyzerClient.analyze({ mode: "local-only" });
+  assert.equal(fetches, 0);
+  assert.equal(scan3.deadline_assessment, "CONTRADICTED");
+  assert.equal(scan3.findings.length, 1);
+  assert.equal(scan3.findings[0].type, "false_urgency");
+  assert.equal(scan3.findings[0].assessment, "CONTRADICTED");
+  assert.equal(scan3.findings[0].verification, "VERIFIED");
+  assert.match(scan3.findings[0].verification_basis, /expired while the price stayed unchanged/i);
 });

@@ -4,7 +4,7 @@
  * Strictly dev/preview scaffolding. Automatically hidden when running inside
  * Chrome's native extension Side Panel unless ?dev=1 is passed.
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const { el } = global.DarkLensHelpers;
@@ -131,4 +131,4 @@
     parseParams,
     mountHarness,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

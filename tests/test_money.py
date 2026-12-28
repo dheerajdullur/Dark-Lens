@@ -30,6 +30,12 @@ def test_plan_example_with_the_add_on_ticked() -> None:
     assert money.status is MoneyStatus.VERIFIED
     assert money.reason == ""
     assert _amounts(money) == ("₹1,447", "₹1,048", "₹1,398", "₹999")
+    assert (
+        money.first_year,
+        money.first_year_without_extras,
+        money.ongoing_annual,
+        money.ongoing_annual_without_extras,
+    ) == ("₹1,398", "₹999", "₹1,398", "₹999")
 
 
 def test_plan_example_after_unticking_the_add_on() -> None:
@@ -43,6 +49,12 @@ def test_lines_that_do_not_match_the_total_are_uncertain_with_a_reason() -> None
     assert money.status is MoneyStatus.UNCERTAIN
     assert money.reason == "The lines add up to ₹1,447 but the page shows ₹1,299."
     assert _amounts(money) == (None, None, None, None)
+    assert (
+        money.first_year,
+        money.first_year_without_extras,
+        money.ongoing_annual,
+        money.ongoing_annual_without_extras,
+    ) == (None, None, None, None)
 
 
 @pytest.mark.parametrize(
@@ -77,6 +89,12 @@ def test_monthly_lines_count_twelve_times_next_year() -> None:
 def test_once_lines_add_nothing_to_next_year() -> None:
     money = check_money([FEE], [], "₹49")
     assert _amounts(money) == ("₹49", "₹49", None, None)
+    assert (
+        money.first_year,
+        money.first_year_without_extras,
+        money.ongoing_annual,
+        money.ongoing_annual_without_extras,
+    ) == (None, None, None, None)
 
 
 def test_mixed_once_and_optional_recurring_sets_next_year_only_when_counted() -> None:
@@ -153,6 +171,10 @@ def test_intro_rate_avoids_13_month_double_count() -> None:
     money = check_money([ott], [], "₹99")
     assert money.status is MoneyStatus.VERIFIED
     assert _amounts(money) == ("₹99", "₹99", "₹8,888", "₹8,888")
+    assert money.first_year == "₹8,888"
+    assert money.first_year_without_extras == "₹8,888"
+    assert money.ongoing_annual == "₹9,588"
+    assert money.ongoing_annual_without_extras == "₹9,588"
 
     spotify = Line(
         control_id="s2",
@@ -166,6 +188,72 @@ def test_intro_rate_avoids_13_month_double_count() -> None:
     money2 = check_money([spotify], [], "₹99")
     assert money2.status is MoneyStatus.VERIFIED
     assert _amounts(money2) == ("₹99", "₹99", "₹1,350", "₹1,350")
+    assert money2.first_year == "₹1,350"
+    assert money2.first_year_without_extras == "₹1,350"
+    assert money2.ongoing_annual == "₹1,668"
+    assert money2.ongoing_annual_without_extras == "₹1,668"
+
+
+def test_optional_intro_rate_addon_separates_first_year_and_ongoing_annual() -> None:
+    addon = Line(
+        control_id="a1",
+        label="Cloud Backup",
+        amount="₹199",
+        period="monthly",
+        optional=True,
+        intro_amount="₹49",
+        intro_months=2,
+    )
+    ticked = check_money(
+        [PLAN, addon],
+        [Control(id="a1", kind="checkbox", text="Cloud Backup ₹49/mo for 2 mo then ₹199/mo", checked=True)],
+        "₹1,048",
+    )
+    assert ticked.status is MoneyStatus.VERIFIED
+    assert _amounts(ticked) == ("₹1,048", "₹999", "₹3,087", "₹999")
+    assert ticked.first_year == "₹3,087"
+    assert ticked.first_year_without_extras == "₹999"
+    assert ticked.ongoing_annual == "₹3,387"
+    assert ticked.ongoing_annual_without_extras == "₹999"
+
+    unticked = check_money(
+        [PLAN, addon],
+        [Control(id="a1", kind="checkbox", text="Cloud Backup ₹49/mo for 2 mo then ₹199/mo", checked=False)],
+        "₹999",
+    )
+    assert unticked.status is MoneyStatus.VERIFIED
+    assert _amounts(unticked) == ("₹999", "₹999", "₹999", "₹999")
+    assert unticked.first_year == "₹999"
+    assert unticked.first_year_without_extras == "₹999"
+    assert unticked.ongoing_annual == "₹999"
+    assert unticked.ongoing_annual_without_extras == "₹999"
+
+    one_time_base = Line(control_id="i1", label="Router", amount="₹500", period="once")
+    with_opt_recurring = check_money(
+        [one_time_base, addon],
+        [Control(id="a1", kind="checkbox", text="Cloud Backup", checked=True)],
+        "₹549",
+    )
+    assert with_opt_recurring.status is MoneyStatus.VERIFIED
+    assert _amounts(with_opt_recurring) == ("₹549", "₹500", "₹2,088", "₹0")
+    assert with_opt_recurring.first_year == "₹2,088"
+    assert with_opt_recurring.first_year_without_extras == "₹0"
+    assert with_opt_recurring.ongoing_annual == "₹2,388"
+    assert with_opt_recurring.ongoing_annual_without_extras == "₹0"
+
+    without_opt_recurring = check_money(
+        [one_time_base, addon],
+        [Control(id="a1", kind="checkbox", text="Cloud Backup", checked=False)],
+        "₹500",
+    )
+    assert without_opt_recurring.status is MoneyStatus.VERIFIED
+    assert _amounts(without_opt_recurring) == ("₹500", "₹500", None, None)
+    assert (
+        without_opt_recurring.first_year,
+        without_opt_recurring.first_year_without_extras,
+        without_opt_recurring.ongoing_annual,
+        without_opt_recurring.ongoing_annual_without_extras,
+    ) == (None, None, None, None)
 
 
 @pytest.mark.parametrize(

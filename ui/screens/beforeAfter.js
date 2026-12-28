@@ -1,7 +1,7 @@
 /**
  * DarkLens UI Screen — 5. Before & After (toggleable & side-by-side comparison)
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const { el, formatINR, renderFlowBar } = global.DarkLensHelpers;
@@ -9,9 +9,14 @@
 
   function renderColumn(col, isAfter) {
     const hasRenewal = Number(col.renewal_paise) > 0;
+    const hasIntroFirstYear =
+      Number(col.first_year_paise) > 0 &&
+      Number(col.first_year_paise) !== Number(col.renewal_paise);
     const hasTotal = Number(col.total_paise) > 0;
     const renewalText = hasRenewal
-      ? `Renewal: ${formatINR(col.renewal_paise)}/yr`
+      ? hasIntroFirstYear
+        ? `Year 1: ${formatINR(col.first_year_paise)} · then ${formatINR(col.renewal_paise)}/yr`
+        : `Renewal: ${formatINR(col.renewal_paise)}/yr`
       : hasTotal
         ? "One-time purchase"
         : null;

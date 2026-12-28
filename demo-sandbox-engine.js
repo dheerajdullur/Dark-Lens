@@ -1,264 +1,45 @@
 /**
- * DarkLens Interactive Sandbox — Pure Verification & Masked Schematic Engine
+ * DarkLens Interactive Sandbox — Masked Schematic, Grounding & Comparison Engine
  *
- * Deterministic integer-paise money verifier (matching backend/money.py),
- * countdown deadline verifier (matching backend/timer.py), live masked schematic
- * canvas renderer (zero input .value reads), grounded finding builder, and
- * Before/After comparison column builder.
+ * Delegates deterministic integer-paise money verification and countdown deadline
+ * verification directly to shared `extension/core/verify.js` (DarkLensVerify).
+ * Provides live masked schematic canvas rendering (zero input .value reads),
+ * grounded finding construction, and Before/After comparison column diffing.
  */
 (function (global) {
   "use strict";
 
   const P = global.DarkLensParse;
   const { ASSESSMENT, VERIFICATION } = global.DarkLensTypes;
+  const verifyFallback = typeof require === "function" ? require("./extension/core/verify.js") : null;
 
-  const FEE_RE = /\b(fees?|charges?|delivery|shipping|handling|packing|packaging|convenience|tax(es)?|gst)\b/i;
+  function getVerify() {
+    const mod = global.DarkLensVerify || verifyFallback;
+    if (!mod) {
+      throw new Error("DarkLensVerify (extension/core/verify.js) must be loaded before demo-sandbox-engine.js");
+    }
+    return mod;
+  }
+
   const STOCK_CLAIM_RE =
     /\bonly\s+\d+\s+(?:items?|pieces?|left|remaining|in stock)\b|\b\d+\s+(?:people|others|shoppers|customers)\s+(?:are\s+)?(?:viewing|looking|browsing|bought\s+this)\b|\b(?:almost\s+gone|limited\s+stock|filling\s+up\s+fast|selling\s+fast)\b/i;
   const SHAMING_RE =
     /\b(?:rather\s+pay\s+full\s+price|accept\s+risk|i\s+don'?t\s+want\s+to\s+save|hate\s+saving|stay\s+unprotected|pay\s+more\s+later)\b/i;
 
-  const CURRENCY_PREFIX_RE = /^(?:₹|rs\.?|inr)\s*/i;
-  const STRICT_AMOUNT_RE = /^(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.(\d{1,2}))?$/;
-
   const FAINT_PX = 9;
   const FAINT_CONTRAST = 3;
-  const TOLERANCE_SECONDS = 5;
-  const EXPIRY_GRACE_SECONDS = 15;
   const MASK_FILL = "#111827";
 
-  /* Rupee amount parser matching backend/money.py parse_amount in whole paise. */
   function parseAmountPaise(text) {
-    if (typeof text !== "string") return null;
-    let value = text.trim();
-    if (!value) return null;
-    let negative = false;
-    if (value.startsWith("(") && value.endsWith(")")) {
-      negative = true;
-      value = value.slice(1, -1).trim();
-    }
-    if (/^[-−–]/.test(value)) {
-      negative = true;
-      value = value.slice(1).trim();
-    } else if (value.startsWith("+")) {
-      value = value.slice(1).trim();
-    }
-    const stripped = value.replace(CURRENCY_PREFIX_RE, "");
-    const match = stripped.match(STRICT_AMOUNT_RE);
-    if (!match) return null;
-    const rupees = Number(match[1].replace(/,/g, ""));
-    const paise = rupees * 100 + Number((match[2] || "").padEnd(2, "0"));
-    return negative && paise !== 0 ? -paise : paise;
+    return getVerify().parseAmountPaise(text);
   }
 
-  function formatDurationWords(totalSeconds) {
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    if (minutes === 0) return `${seconds} s`;
-    if (seconds === 0) return `${minutes} min`;
-    return `${minutes} min ${seconds} s`;
-  }
-
-  function samePrice(a, b) {
-    if (a == null || b == null) return false;
-    const pa = parseAmountPaise(a);
-    const pb = parseAmountPaise(b);
-    if (pa !== null && pb !== null) return pa === pb;
-    return String(a).replace(/\s+/g, " ").trim().toLowerCase() === String(b).replace(/\s+/g, " ").trim().toLowerCase();
-  }
-
-  function currencyOf(price) {
-    if (!price) return null;
-    const s = String(price).trim().toUpperCase();
-    if (/^(?:₹|RS\.?|INR)/.test(s)) return "INR";
-    if (/^(?:USD|US\$)/.test(s)) return "USD";
-    if (/^(?:AUD|A\$)/.test(s)) return "AUD";
-    if (/^(?:EUR|€)/.test(s)) return "EUR";
-    if (/^(?:GBP|£)/.test(s)) return "GBP";
-    return s.startsWith("$") ? "$" : null;
-  }
-
-  function uncertainMoney(reason) {
-    return {
-      status: "uncertain",
-      reason,
-      currency: "INR",
-      due_now_paise: null,
-      estimated_without_extra_paise: null,
-      estimated_reduction_paise: null,
-      observed_reduction_paise: null,
-      coupled_discount_delta_paise: null,
-      remaining_fee_paise: null,
-      renewal_with_extra: null,
-      renewal_without_extra: null,
-    };
-  }
-
-  /* Deterministic integer-paise verifier matching backend/money.py */
   function checkMoneyLive(page) {
-    if (!page || page.page_type !== "checkout") return null;
-    const byId = new Map((page.controls || []).map((c) => [c.id, c]));
-    const periodsPerYear = { once: 0, monthly: 12, yearly: 1 };
-    const counted = [];
-
-    for (const line of page.lines || []) {
-      const ctrl = line.control_id ? byId.get(line.control_id) : null;
-      if (line.optional && ctrl && ctrl.checked === false) continue;
-
-      const paise = parseAmountPaise(line.amount);
-      if (paise === null) {
-        return uncertainMoney(`Could not read the amount "${line.amount}" on the line "${line.label}".`);
-      }
-      if (line.period === "monthly" && line.intro_amount != null && line.intro_months != null) {
-        const introPaise = parseAmountPaise(line.intro_amount);
-        if (introPaise === null || introPaise < 0) {
-          return uncertainMoney(`Could not read the intro amount "${line.intro_amount}" on the line "${line.label}".`);
-        }
-        const introTotal = line.intro_is_total ? introPaise : introPaise * line.intro_months;
-        counted.push({ line, due: introPaise, yearly: introTotal + paise * (12 - line.intro_months) });
-        continue;
-      }
-      counted.push({ line, due: paise, yearly: paise * (periodsPerYear[line.period] || 0) });
-    }
-
-    if (!counted.length) return uncertainMoney("No price lines were found on the page.");
-
-    const displayed = parseAmountPaise(page.displayed_total);
-    if (displayed === null || displayed < 0) {
-      return uncertainMoney("The total shown by the page could not be read.");
-    }
-
-    const today = counted.reduce((sum, item) => sum + item.due, 0);
-    const extras = counted.filter((i) => i.line.optional && i.due > 0).reduce((s, i) => s + i.due, 0);
-    const hasRecurring = counted.some((i) => i.line.period === "monthly" || i.line.period === "yearly");
-    const nextYear = counted.reduce((sum, item) => sum + item.yearly, 0);
-    const nextYearExtras = counted
-      .filter((i) => i.line.optional && i.yearly > 0)
-      .reduce((sum, i) => sum + i.yearly, 0);
-    const feePaise =
-      counted
-        .filter((i) => !i.line.optional && i.line.period === "once" && FEE_RE.test(i.line.label))
-        .reduce((sum, i) => sum + Math.max(i.due, 0), 0) || null;
-
-    if (today !== displayed) {
-      return uncertainMoney(
-        `The lines add up to ${P.formatPaise(today)} but the page shows ${P.formatPaise(displayed)}.`,
-      );
-    }
-
-    const withoutExtras = Math.max(0, today - extras);
-    const renewalWithout = Math.max(0, nextYear - nextYearExtras);
-    return {
-      status: "verified",
-      currency: "INR",
-      due_now_paise: today,
-      estimated_without_extra_paise: withoutExtras,
-      estimated_reduction_paise: extras,
-      observed_reduction_paise: null,
-      coupled_discount_delta_paise: null,
-      remaining_fee_paise: feePaise,
-      renewal_with_extra: hasRecurring ? { amount_paise: nextYear, period: "year" } : null,
-      renewal_without_extra: hasRecurring ? { amount_paise: renewalWithout, period: "year" } : null,
-    };
+    return getVerify().checkMoney(page);
   }
 
-  /* Deterministic countdown verifier matching backend/timer.py */
   function checkTimerLive(page, previous) {
-    if (!previous || !previous.time_ms) {
-      return {
-        verdict: "not_enough_yet",
-        reason: "First scan on this page. Click Skip 6 minutes and Reload shop, then scan again to check the deadline.",
-      };
-    }
-    if (previous.has_timer === false || (previous.has_timer == null && previous.timer_seconds == null)) {
-      return {
-        verdict: "not_enough_yet",
-        reason: "No countdown timer was observed on the earlier scan, so no deadline can be verified.",
-      };
-    }
-    if (page.tab_hidden || previous.tab_hidden) {
-      return {
-        verdict: "not_enough_yet",
-        reason: "The tab was hidden during one of the scans, so the countdown could not be verified.",
-      };
-    }
-    if (typeof page.time_ms !== "number" || !Number.isFinite(page.time_ms) || page.price == null || page.price === "") {
-      return {
-        verdict: "not_enough_yet",
-        reason: "The page time or the price could not be read, so the deadline cannot be checked.",
-      };
-    }
-    if (previous.price == null || previous.price === "") {
-      return {
-        verdict: "not_enough_yet",
-        reason: "The price could not be read on the last scan, so the deadline cannot be checked.",
-      };
-    }
-    if (page.time_ms < previous.time_ms) {
-      return {
-        verdict: "not_enough_yet",
-        reason: "The clock went backwards between scans, so the deadline cannot be compared.",
-      };
-    }
-
-    const prevCur = previous.currency || currencyOf(previous.price);
-    const currCur = page.currency || currencyOf(page.price);
-    if (prevCur && currCur && prevCur.toUpperCase() !== currCur.toUpperCase()) {
-      return {
-        verdict: "not_enough_yet",
-        reason: `The currency changed from ${prevCur} to ${currCur}, so the prices cannot be compared.`,
-      };
-    }
-
-    const graceSeconds = page.grace_seconds == null ? EXPIRY_GRACE_SECONDS : page.grace_seconds;
-    const prevEnd = previous.time_ms + Math.max(previous.timer_seconds || 0, 0) * 1000;
-    const currEnd = page.time_ms + Math.max(page.timer_seconds || 0, 0) * 1000;
-
-    const postExpiryChange = () => {
-      const prevP = parseAmountPaise(previous.price);
-      const currP = parseAmountPaise(page.price);
-      if (prevP !== null && currP !== null && currP < prevP) {
-        return {
-          verdict: "suspicious",
-          reason: `The countdown ended and the price dropped from ${previous.price} to ${page.price} instead of going up.`,
-        };
-      }
-      return {
-        verdict: "consistent",
-        reason: `The countdown ended and the price changed from ${previous.price} to ${page.price}.`,
-      };
-    };
-
-    if (page.time_ms >= prevEnd + graceSeconds * 1000) {
-      if (samePrice(page.price, previous.price)) {
-        return {
-          verdict: "contradicted",
-          reason: `The countdown ended but the price is still ${page.price}.`,
-        };
-      }
-      return postExpiryChange();
-    }
-
-    if (page.time_ms >= prevEnd - TOLERANCE_SECONDS * 1000) {
-      if (!samePrice(page.price, previous.price)) return postExpiryChange();
-      const restarted = (page.timer_seconds || 0) > graceSeconds + TOLERANCE_SECONDS;
-      if (page.time_ms >= prevEnd && !restarted) {
-        return {
-          verdict: "not_enough_yet",
-          reason: "The countdown has only just ended. Scan again in a moment to see whether the price changes.",
-        };
-      }
-    }
-
-    const movedMs = currEnd - prevEnd;
-    if (Math.abs(movedMs) <= TOLERANCE_SECONDS * 1000) {
-      return { verdict: "consistent", reason: "The end time did not move since the last scan." };
-    }
-    const direction = movedMs > 0 ? "later" : "earlier";
-    return {
-      verdict: "suspicious",
-      reason: `The end of the sale moved ${formatDurationWords(Math.floor(Math.abs(movedMs) / 1000))} ${direction} since the last scan.`,
-    };
+    return getVerify().checkTimer(page, previous);
   }
 
   /* Live masked schematic PNG painted directly from iframe geometry (ZERO input .value reads!) */
@@ -372,6 +153,9 @@
             observed_quote: (ctrl.text || "").slice(0, 100),
             assessment: ASSESSMENT.OBSERVED,
             verification: verified ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN,
+            verification_basis: verified
+              ? "Linked to a counted bill line whose rupee sum matched the displayed total."
+              : "Linked to a bill line, but the page total could not be reconciled.",
             impact: "high",
             missing: ["whether you chose it before this scan"],
             action_label: "Show Fair Path",
@@ -394,6 +178,9 @@
             observed_quote: ctrl.text || "",
             assessment: ASSESSMENT.OBSERVED,
             verification: verified ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN,
+            verification_basis: verified
+              ? "Linked to a counted fee line whose rupee sum matched the displayed total."
+              : "Fee or low-visibility styling observed, but not linked to a reconciled bill total.",
             impact: "moderate",
             missing: ["whether the fee was shown on an earlier page"],
             action_label: "Highlight control",
@@ -418,6 +205,7 @@
               observed_quote: ctrl.text,
               assessment: ASSESSMENT.SUSPECTED,
               verification: VERIFICATION.SUSPECTED,
+              verification_basis: "Assessed from page wording only; never marked arithmetically verified.",
               impact: "moderate",
               missing: ["what declining actually changes (in this demo, it simply closes the upsell)"],
               action_label: "Highlight control",
@@ -444,6 +232,7 @@
           observed_quote: match[0],
           assessment: ASSESSMENT.INSUFFICIENT,
           verification: VERIFICATION.UNCERTAIN,
+          verification_basis: "Live warehouse stock cannot be verified from a browser tab.",
           impact: "info",
           missing: ["live stock, which a browser cannot see"],
           action_label: null,
@@ -452,7 +241,7 @@
       }
     }
 
-    if (!isLocalOnly && timer && (timer.verdict === "suspicious" || timer.verdict === "contradicted")) {
+    if (timer && (timer.verdict === "suspicious" || timer.verdict === "contradicted")) {
       findings.push({
         id: `f${findings.length + 1}`,
         type: "false_urgency",
@@ -468,6 +257,10 @@
           `Countdown ${P.formatDuration(page.timer_seconds || 0)}`,
         assessment: timer.verdict === "contradicted" ? ASSESSMENT.CONTRADICTED : ASSESSMENT.SUSPECTED,
         verification: VERIFICATION.VERIFIED,
+        verification_basis:
+          timer.verdict === "contradicted"
+            ? "Verified across two scans: countdown expired while the price stayed unchanged."
+            : "Verified across two scans: countdown deadline shifted between scans.",
         impact: "high",
         missing: ["when the sale really ends"],
         action_label: page.timer_control ? "Highlight control" : null,
@@ -483,11 +276,17 @@
     const byId = new Map((page.controls || []).map((c) => [c.id, c]));
     return (page.lines || [])
       .filter((line) => !line.optional || (byId.get(line.control_id) && byId.get(line.control_id).checked === true))
-      .map((line) => ({
-        key: `${line.label}|${line.amount}`,
-        label: line.label,
-        amount_paise: parseAmountPaise(line.amount) || 0,
-      }));
+      .map((line) => {
+        const dueAmount =
+          line.period === "monthly" && line.intro_amount != null && line.intro_months != null
+            ? line.intro_amount
+            : line.amount;
+        return {
+          key: `${line.label}|${dueAmount}`,
+          label: line.label,
+          amount_paise: parseAmountPaise(dueAmount) || 0,
+        };
+      });
   }
 
   function buildCompareColumn(label, page, money, other, role) {
@@ -505,7 +304,8 @@
       label,
       total_paise: money && money.due_now_paise !== null ? money.due_now_paise : 0,
       lines,
-      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : 0,
+      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null,
+      first_year_paise: money && money.first_year_with_extra ? money.first_year_with_extra.amount_paise : null,
     };
   }
 

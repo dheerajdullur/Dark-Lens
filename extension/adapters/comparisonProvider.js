@@ -18,10 +18,15 @@
  *       can be compared across reloads, and the rule that a page whose clock went backwards is a new run.
  *
  * Classic namespaced script: sets globalThis.DarkLensComparisonProvider. Also loads under node --test. */
-(function (root) {
+(function (/** @type {any} */ root) {
   "use strict";
 
   const P = root.DarkLensParse;
+  const cjsRequire =
+    typeof module === "object" && module && typeof /** @type {any} */ (module).require === "function"
+      ? /** @type {any} */ (module).require.bind(module)
+      : null;
+  const Verify = root.DarkLensVerify || (cjsRequire ? cjsRequire("../core/verify.js") : null);
   const Payload = root.DarkLensPayload;
   const Store = root.DarkLensStore;
   const Api = root.DarkLensApi;
@@ -38,9 +43,16 @@
   /* The lines the page's total is made of, by label and amount so two scans of the same page line up. */
   function countedLines(page) {
     const control = (id) => page.controls.find((own) => own.id === id) || null;
+    const parse = (text) => (Verify ? Verify.parseAmountPaise(text) : P.amountToPaise(text));
     return page.lines
       .filter((line) => !line.optional || (control(line.control_id) && control(line.control_id).checked === true))
-      .map((line) => ({ key: line.label + "|" + line.amount, label: line.label, amount_paise: P.amountToPaise(line.amount) || 0 }));
+      .map((line) => {
+        const dueAmount =
+          line.period === "monthly" && line.intro_amount != null && line.intro_months != null
+            ? line.intro_amount
+            : line.amount;
+        return { key: line.label + "|" + dueAmount, label: line.label, amount_paise: parse(dueAmount) || 0 };
+      });
   }
 
   /* role "before": a line that is gone later was removed. role "after": a line that was not there before was added. */
@@ -57,7 +69,8 @@
       label,
       total_paise: money && money.due_now_paise !== null ? money.due_now_paise : 0,
       lines: lines.map((line) => Object.assign({ label: line.label, amount_paise: line.amount_paise, state: line.state }, line.note ? { note: line.note } : {})),
-      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null
+      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null,
+      first_year_paise: money && money.first_year_with_extra ? money.first_year_with_extra.amount_paise : null
     };
   }
 
@@ -137,30 +150,47 @@
         throw error;
       }
       const request = Payload.build(fresh, { previous: null, useGemini: false, screenshot: null });
-      let answer;
-      try {
-        answer = await Api.analyze(session.backendUrl, request, {
-          timeoutMs: session.timeoutMs,
-          apiToken: session.apiToken,
-          fetchImpl: session.fetchImpl
-        });
-      } catch (err) {
-        let error;
-        if (err && err.status === 401) {
-          error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", session.scan);
-        } else if (err && err.status === 429) {
-          error = new DarkLensError("BACKEND_RATE_LIMITED", "the backend rate-limited this request (HTTP 429)", session.scan);
-        } else if (err && err.status) {
-          error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, session.scan);
-        } else if (err instanceof Api.TimeoutError) {
-          error = new DarkLensError("BACKEND_TIMEOUT_8S", "no answer within 8 s", session.scan);
-        } else {
-          error = new DarkLensError("BACKEND_UNREACHABLE", (err && err.detail) || "could not connect to the backend", session.scan);
+      let after;
+      if (before.result.mode === "local-only") {
+        if (!Verify) {
+          const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "local verifier is not loaded", session.scan);
+          session.lastError = error;
+          throw error;
         }
-        session.lastError = error;
-        throw error;
+        const localMoney = Verify.checkMoneyRaw(fresh);
+        after = {
+          page: fresh,
+          result: Analyzer.toResult(
+            { findings: [], timer: null, money: localMoney, gemini: "not_asked" },
+            { request, page: fresh, scan: session.scan, mode: "local-only", tab: session.tab }
+          )
+        };
+      } else {
+        let answer;
+        try {
+          answer = await Api.analyze(session.backendUrl, request, {
+            timeoutMs: session.timeoutMs,
+            apiToken: session.apiToken,
+            fetchImpl: session.fetchImpl
+          });
+        } catch (err) {
+          let error;
+          if (err && err.status === 401) {
+            error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", session.scan);
+          } else if (err && err.status === 429) {
+            error = new DarkLensError("BACKEND_RATE_LIMITED", "the backend rate-limited this request (HTTP 429)", session.scan);
+          } else if (err && err.status) {
+            error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, session.scan);
+          } else if (err instanceof Api.TimeoutError) {
+            error = new DarkLensError("BACKEND_TIMEOUT_8S", "no answer within 8 s", session.scan);
+          } else {
+            error = new DarkLensError("BACKEND_UNREACHABLE", (err && err.detail) || "could not connect to the backend", session.scan);
+          }
+          session.lastError = error;
+          throw error;
+        }
+        after = { page: fresh, result: Analyzer.toResult(answer, { request, page: fresh, scan: session.scan, mode: "cloud-deep-scan", tab: session.tab }) };
       }
-      const after = { page: fresh, result: Analyzer.toResult(answer, { request, page: fresh, scan: session.scan, mode: "cloud-deep-scan", tab: session.tab }) };
       if (!after.result.money || after.result.money.due_now_paise === null) {
         const error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the total of the page now could not be checked", session.scan);
         session.lastError = error;
@@ -196,11 +226,17 @@
 
   /* The last scan of this page from storage, when a new scan can be compared with it. */
   async function previousScanOf(session, page) {
+    if (!session.storage) {
+      return null;
+    }
     const record = await Store.createStore(session.storage).get(page.url);
     return Payload.previousScan(record, { timeMs: page.time_ms, realNow: session.now() });
   }
 
   async function rememberScan(session, page, request, result) {
+    if (!session.storage) {
+      return;
+    }
     const store = Store.createStore(session.storage);
     await store.put(page.url, { saved_at: session.now(), request: Payload.recordOf(request, null, 0).request, scan_id: result.scan_id });
   }

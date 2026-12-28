@@ -72,7 +72,8 @@ def check_money(
     displayed_total: str | None,
 ) -> MoneyResult:
     by_id = {control.id: control for control in controls}
-    counted: list[tuple[Line, int, int]] = []  # (line, due_today_paise, first_year_paise)
+    # (line, due_today_paise, first_year_paise, ongoing_annual_paise)
+    counted: list[tuple[Line, int, int, int]] = []
     for line in lines:
         if _is_unticked(line, by_id):
             continue
@@ -83,21 +84,30 @@ def check_money(
                 reason=f'Could not read the amount "{line.amount}" on the line "{line.label}".',
             )
         # Handle introductory monthly rates without the 13-month double-count bug
-        # (e.g., ₹99 Month 1 + 11 × ₹799 = ₹8,888, NOT ₹99 + 12 × ₹799).
-        if line.period is Period.MONTHLY and line.intro_amount is not None and line.intro_months is not None:
+        # (e.g., ₹99 Month 1 + 11 × ₹799 = ₹8,888 Year 1; ₹9,588 ongoing annual Year 2+).
+        if (
+            line.period is Period.MONTHLY
+            and line.intro_amount is not None
+            and line.intro_months is not None
+        ):
             intro_paise = parse_amount(line.intro_amount)
             if intro_paise is None or intro_paise < 0:
                 return MoneyResult(
                     status=MoneyStatus.UNCERTAIN,
-                    reason=f'Could not read the intro amount "{line.intro_amount}" on the line "{line.label}".',
+                    reason=(
+                        f'Could not read the intro amount "{line.intro_amount}" '
+                        f'on the line "{line.label}".'
+                    ),
                 )
             due_today = intro_paise
             intro_total = intro_paise if line.intro_is_total else intro_paise * line.intro_months
             first_year = intro_total + paise * (12 - line.intro_months)
+            ongoing_annual = paise * 12
         else:
             due_today = paise
             first_year = paise * _PERIODS_PER_YEAR[line.period]
-        counted.append((line, due_today, first_year))
+            ongoing_annual = first_year
+        counted.append((line, due_today, first_year, ongoing_annual))
 
     if not counted:
         return MoneyResult(status=MoneyStatus.UNCERTAIN, reason="No price lines were found on the page.")
@@ -108,11 +118,13 @@ def check_money(
             reason="The total shown by the page could not be read.",
         )
 
-    today = sum(due for _, due, _ in counted)
-    extras = sum(due for line, due, _ in counted if line.optional and due > 0)
-    has_recurring = any(line.period in (Period.MONTHLY, Period.YEARLY) for line, _, _ in counted)
-    next_year = sum(yr for _, _, yr in counted)
-    next_year_extras = sum(yr for line, _, yr in counted if line.optional and yr > 0)
+    today = sum(due for _, due, _, _ in counted)
+    extras = sum(due for line, due, _, _ in counted if line.optional and due > 0)
+    has_recurring = any(line.period in (Period.MONTHLY, Period.YEARLY) for line, _, _, _ in counted)
+    first_year_total = sum(yr1 for _, _, yr1, _ in counted)
+    first_year_extras = sum(yr1 for line, _, yr1, _ in counted if line.optional and yr1 > 0)
+    ongoing_total = sum(ongoing for _, _, _, ongoing in counted)
+    ongoing_extras = sum(ongoing for line, _, _, ongoing in counted if line.optional and ongoing > 0)
     if today != total:
         return MoneyResult(
             status=MoneyStatus.UNCERTAIN,
@@ -122,10 +134,18 @@ def check_money(
             ),
         )
     without_extras = max(0, today - extras)
+    first_year_text = format_paise(first_year_total) if has_recurring else None
+    first_year_wo_text = format_paise(max(0, first_year_total - first_year_extras)) if has_recurring else None
+    ongoing_text = format_paise(ongoing_total) if has_recurring else None
+    ongoing_wo_text = format_paise(max(0, ongoing_total - ongoing_extras)) if has_recurring else None
     return MoneyResult(
         status=MoneyStatus.VERIFIED,
         today=format_paise(today),
         without_extras=format_paise(without_extras),
-        next_year=format_paise(next_year) if has_recurring else None,
-        next_year_without_extras=format_paise(max(0, next_year - next_year_extras)) if has_recurring else None,
+        next_year=first_year_text,
+        next_year_without_extras=first_year_wo_text,
+        first_year=first_year_text,
+        first_year_without_extras=first_year_wo_text,
+        ongoing_annual=ongoing_text,
+        ongoing_annual_without_extras=ongoing_wo_text,
     )

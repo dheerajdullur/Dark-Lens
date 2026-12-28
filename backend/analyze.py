@@ -44,7 +44,7 @@ async def analyze_with_telemetry(request: AnalyzeRequest) -> tuple[AnalyzeRespon
             output_tokens = call.output_tokens
             total_tokens = call.total_tokens
             proposed_count = len(call.answer.findings)
-            findings = ground_findings(call.answer.findings, request.controls)
+            findings = ground_findings(call.answer.findings, request.controls, lines=request.lines)
             status = GeminiStatus.USED
 
     telemetry: dict[str, object] = {

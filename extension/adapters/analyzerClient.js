@@ -2,8 +2,8 @@
  *
  *   analyze({ mode, signal })        mode "cloud-deep-scan": the page goes to the backend, with the
  *                                    painted-over picture on a checkout. mode "local-only": nothing is
- *                                    sent; only what the device can see is reported, and the result
- *                                    says that totals, the deadline and the wording were not checked.
+ *                                    sent; totals and countdown deadlines are verified on-device via
+ *                                    DarkLensVerify while Gemini wording/picture checks are skipped.
  *                                    Promise<AnalysisResponse> (services/types.js).
  *   getEmptyResult()                 the last clean result of this page, or an empty state that says
  *                                    no scan happened. Never sample numbers.
@@ -15,10 +15,15 @@
  *
  * THE MAPPING from POST /analyze to the panel's fields is toResult() and the tables above it.
  * Classic namespaced script: sets globalThis.DarkLensAnalyzerClient. Also loads under node --test. */
-(function (root) {
+(function (/** @type {any} */ root) {
   "use strict";
 
   const P = root.DarkLensParse;
+  const cjsRequire =
+    typeof module === "object" && module && typeof /** @type {any} */ (module).require === "function"
+      ? /** @type {any} */ (module).require.bind(module)
+      : null;
+  const Verify = root.DarkLensVerify || (cjsRequire ? cjsRequire("../core/verify.js") : null);
   const Payload = root.DarkLensPayload;
   const Api = root.DarkLensApi;
   const TabReader = root.DarkLensTabReader;
@@ -51,25 +56,97 @@
     return "Deterministic checks, Gemini not asked";
   }
 
-  /* Badges, by the rule that only says what we can stand behind: a ticked box or a print size read
-   * from the page is OBSERVED; an add-on whose rupees add up in the backend's sum is VERIFIED;
-   * wording judged by Gemini is SUSPECTED and never VERIFIED. */
-  function badgesFor(type, { verified, counted }) {
+  /* Badges, by the rule that only says what we can stand behind:
+   * - VERIFIED requires an arithmetically reconciled bill line or a two-scan deadline comparison.
+   * - OBSERVED requires a linked bill line, ticked control, or low-visibility control on the page.
+   * - Wording judged without a linked line/control is SUSPECTED and never VERIFIED. */
+  function badgesFor(type, opts) {
+    const { verified, counted, checkedTickable, faintControl, timerVerdict } = opts || {};
     switch (type) {
       case "basket_sneaking":
-        return { assessment: ASSESSMENT.OBSERVED, verification: verified ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN };
+        if (verified && counted) {
+          return {
+            assessment: ASSESSMENT.OBSERVED,
+            verification: VERIFICATION.VERIFIED,
+            basis: "Linked to a counted bill line whose rupee sum matched the displayed total."
+          };
+        }
+        if (counted || checkedTickable) {
+          return {
+            assessment: ASSESSMENT.OBSERVED,
+            verification: VERIFICATION.UNCERTAIN,
+            basis: counted
+              ? "Linked to a bill line, but the page total could not be reconciled."
+              : "Ticked control observed on the page, but not linked to a reconciled bill line."
+          };
+        }
+        return {
+          assessment: ASSESSMENT.SUSPECTED,
+          verification: VERIFICATION.UNCERTAIN,
+          basis: "Flagged from page wording only; not linked to a ticked control or counted charge line."
+        };
       case "drip_pricing":
-        return { assessment: ASSESSMENT.OBSERVED, verification: verified && counted ? VERIFICATION.VERIFIED : VERIFICATION.UNCERTAIN };
+        if (verified && counted) {
+          return {
+            assessment: ASSESSMENT.OBSERVED,
+            verification: VERIFICATION.VERIFIED,
+            basis: "Linked to a counted fee line whose rupee sum matched the displayed total."
+          };
+        }
+        if (counted || faintControl) {
+          return {
+            assessment: ASSESSMENT.OBSERVED,
+            verification: VERIFICATION.UNCERTAIN,
+            basis: "Fee or low-visibility styling observed, but not linked to a reconciled bill total."
+          };
+        }
+        return {
+          assessment: ASSESSMENT.SUSPECTED,
+          verification: VERIFICATION.UNCERTAIN,
+          basis: "Flagged from page wording only; not linked to a counted fee line or low-visibility control."
+        };
+      case "false_urgency":
+        if (timerVerdict === "contradicted") {
+          return {
+            assessment: ASSESSMENT.CONTRADICTED,
+            verification: VERIFICATION.VERIFIED,
+            basis: "Verified across two scans: countdown expired while the price stayed unchanged."
+          };
+        }
+        if (timerVerdict === "suspicious") {
+          return {
+            assessment: ASSESSMENT.SUSPECTED,
+            verification: VERIFICATION.VERIFIED,
+            basis: "Verified across two scans: countdown deadline shifted between scans."
+          };
+        }
+        return {
+          assessment: ASSESSMENT.SUSPECTED,
+          verification: VERIFICATION.SUSPECTED,
+          basis: "Flagged from urgency wording; deadline was not contradicted across two scans."
+        };
       case "interface_interference":
-        return { assessment: ASSESSMENT.OBSERVED, verification: VERIFICATION.SUSPECTED };
+        return {
+          assessment: ASSESSMENT.OBSERVED,
+          verification: VERIFICATION.SUSPECTED,
+          basis: "Control visibility or layout observed; manipulative intent is assessed, not arithmetically verified."
+        };
       case "stock_claim":
-        return { assessment: ASSESSMENT.INSUFFICIENT, verification: VERIFICATION.UNCERTAIN };
+        return {
+          assessment: ASSESSMENT.INSUFFICIENT,
+          verification: VERIFICATION.UNCERTAIN,
+          basis: "Live warehouse stock cannot be verified from a browser tab."
+        };
       default:
-        return { assessment: ASSESSMENT.SUSPECTED, verification: VERIFICATION.SUSPECTED };
+        return {
+          assessment: ASSESSMENT.SUSPECTED,
+          verification: VERIFICATION.SUSPECTED,
+          basis: "Assessed from page wording only; never marked arithmetically verified."
+        };
     }
   }
 
-  const paise = (text) => (text ? P.amountToPaise(text) : null);
+  const paise = (text) => (text ? (Verify ? Verify.parseAmountPaise(text) : P.amountToPaise(text)) : null);
 
   const FEE = /\b(fees?|charges?|delivery|shipping|handling|packing|packaging|convenience|tax(es)?|gst)\b/i;
 
@@ -84,9 +161,8 @@
       .reduce((sum, line) => sum + Math.max(paise(line.amount) || 0, 0), 0) || null;
   }
 
-  /* MoneySummary. When the backend could not check the total, every amount stays null and the reason
-   * becomes a limitation. renewal_with_extra is next_year; the observed reduction and the coupled
-   * discount delta stay null until a recheck fills them. */
+  /* MoneySummary. When the total could not be verified, every amount stays null and the reason
+   * becomes a limitation. renewal_* carries ongoing annual (Year 2+), first_year_* carries Year 1. */
   function moneyView(money, request) {
     if (!money) {
       return null;
@@ -101,6 +177,8 @@
       coupled_discount_delta_paise: null,
       renewal_without_extra: null,
       renewal_with_extra: null,
+      first_year_without_extra: null,
+      first_year_with_extra: null,
       remaining_fee_paise: null
     };
     if (money.status !== "verified") {
@@ -108,28 +186,48 @@
     }
     const due = paise(money.today);
     const without = paise(money.without_extras);
-    const hasNextYear = money.next_year !== null && money.next_year !== undefined;
-    const renewalWith = hasNextYear ? paise(money.next_year) : null;
-    const renewalWithout =
-      hasNextYear && money.next_year_without_extras !== null && money.next_year_without_extras !== undefined
-        ? paise(money.next_year_without_extras)
-        : null;
+    const rawOngoingWith = money.ongoing_annual ?? money.next_year;
+    const rawOngoingWithout = money.ongoing_annual_without_extras ?? money.next_year_without_extras;
+    const rawFirstYearWith = money.first_year ?? money.next_year;
+    const rawFirstYearWithout = money.first_year_without_extras ?? money.next_year_without_extras;
+
+    const renewalWith = rawOngoingWith != null ? paise(rawOngoingWith) : null;
+    const renewalWithout = rawOngoingWith != null && rawOngoingWithout != null ? paise(rawOngoingWithout) : null;
+    const firstYearWith = rawFirstYearWith != null ? paise(rawFirstYearWith) : null;
+    const firstYearWithout = rawFirstYearWith != null && rawFirstYearWithout != null ? paise(rawFirstYearWithout) : null;
     return Object.assign(out, {
       remaining_fee_paise: feeOf(request),
       due_now_paise: due,
       estimated_without_extra_paise: without,
       estimated_reduction_paise: due !== null && without !== null ? due - without : null,
       renewal_with_extra: renewalWith === null ? null : { amount_paise: renewalWith, period: "year" },
-      renewal_without_extra: renewalWithout === null ? null : { amount_paise: renewalWithout, period: "year" }
+      renewal_without_extra: renewalWithout === null ? null : { amount_paise: renewalWithout, period: "year" },
+      first_year_with_extra: firstYearWith === null ? null : { amount_paise: firstYearWith, period: "year" },
+      first_year_without_extra: firstYearWithout === null ? null : { amount_paise: firstYearWithout, period: "year" }
     });
   }
 
-  function toFinding(finding, index, { request, page, verified }) {
+  function toFinding(finding, index, { request, page, verified, timerVerdict }) {
     const known = TYPES[finding.type] || { category: finding.type, title: finding.type, impact: "moderate", message_key: null, missing: [] };
-    const counted = request.lines.some((line) => line.control_id === finding.control_id);
-    const badges = badgesFor(finding.type, { verified, counted });
+    const hasControlId = Boolean(finding.control_id);
+    const matchingLine = hasControlId
+      ? (request.lines || []).find((line) => line.control_id === finding.control_id) || null
+      : null;
+    const ctrl = hasControlId
+      ? (request.controls || []).find((c) => c.id === finding.control_id) ||
+        (page && Array.isArray(page.controls) ? page.controls.find((c) => c.id === finding.control_id) : null) ||
+        null
+      : null;
+    const counted = Boolean(matchingLine && !(matchingLine.optional && ctrl && ctrl.checked === false));
+    const checkedTickable = Boolean(
+      ctrl && ["checkbox", "radio", "switch"].includes(String(ctrl.kind || "").toLowerCase()) && ctrl.checked === true
+    );
+    const faintControl = Boolean(
+      ctrl && ((ctrl.font_px != null && ctrl.font_px <= 10) || (ctrl.contrast != null && ctrl.contrast < 3))
+    );
+    const badges = badgesFor(finding.type, { verified, counted, checkedTickable, faintControl, timerVerdict });
     const evidence = [finding.control_id];
-    if (finding.type === "basket_sneaking" && page.total_control) {
+    if (finding.type === "basket_sneaking" && page && page.total_control) {
       evidence.push(page.total_control); // the total the add-on sits in
     }
     return {
@@ -145,6 +243,7 @@
       observed_quote: finding.quote || "",
       assessment: badges.assessment,
       verification: badges.verification,
+      verification_basis: badges.basis,
       impact: known.impact,
       missing: known.missing.slice(),
       action_label: finding.control_id ? "Highlight control" : null,
@@ -246,7 +345,7 @@
    * for it, the maths alone found it. When the end held, the sentence goes under "What we checked". */
   function timerCard(answer, { request, page, timer, verified }) {
     const fromGemini = Array.isArray(answer.findings) ? answer.findings : [];
-    const findings = fromGemini.map((finding, index) => toFinding(finding, index, { request, page, verified }));
+    const findings = fromGemini.map((finding, index) => toFinding(finding, index, { request, page, verified, timerVerdict: null }));
     if (timer && (timer.verdict === "suspicious" || timer.verdict === "contradicted")) {
       const timerCtrl =
         page && page.timer_control && Array.isArray(page.controls)
@@ -261,7 +360,7 @@
         toFinding(
           { type: "false_urgency", control_id: page.timer_control || null, quote: timerQuote, explanation: timer.reason },
           fromGemini.length,
-          { request, page, verified }
+          { request, page, verified, timerVerdict: timer.verdict }
         )
       );
     }
@@ -270,25 +369,69 @@
     return findings.sort((a, b) => (rank[a.impact] ?? 1) - (rank[b.impact] ?? 1));
   }
 
-  /* Stay local only: nothing leaves the browser, and the result says what was not checked. */
-  function toLocalResult(findings, { page, scan, tab, timerSamples }) {
-    const request = Payload.build(page, { previous: null, useGemini: false, screenshot: null });
-    const items = findings.map((finding, index) => toFinding(finding, index, { request, page, verified: false }));
+  /* Stay local only: nothing leaves the browser. Totals and countdown deadlines are verified
+   * deterministically on-device via DarkLensVerify; only Gemini wording/visual judgement is skipped. */
+  function toLocalResult(findings, { page, scan, tab, timerSamples, previous }) {
+    const request = Payload.build(page, { previous: previous || null, useGemini: false, screenshot: null });
+    const sale = page.page_type === "sale";
+    const money = !sale && Verify ? Verify.checkMoneyRaw(page) : null;
+    const timer = sale && Verify ? Verify.checkTimer(page, previous || null) : null;
+    const verified = Boolean(money && money.status === "verified");
+    const hasCrossReloadTimerCard = Boolean(timer && (timer.verdict === "suspicious" || timer.verdict === "contradicted"));
+    const baseFindings = hasCrossReloadTimerCard
+      ? (findings || []).filter((f) => !(f.type === "false_urgency" && f.control_id === page.timer_control))
+      : findings || [];
+    const items = timerCard({ findings: baseFindings }, { request, page, timer, verified });
+
+    const coverage = ["visible_dom"];
+    if (verified) {
+      coverage.push("totals_in_paise");
+    }
+    if (timer && timer.verdict !== "not_enough_yet") {
+      coverage.push("countdown_compared");
+    } else if (timerSamples) {
+      coverage.push("short_timer_sample");
+    }
+
+    const limitations = [];
+    if (money && money.status !== "verified") {
+      limitations.push(money.reason || "The total could not be checked.");
+    }
+    if (timer && timer.verdict === "not_enough_yet") {
+      limitations.push(timer.reason || "Only one scan so far.");
+    }
+    limitations.push("Wording and visual layout were not read by Gemini (Local-Only Mode — nothing was sent).");
+    limitations.push("Embedded frames and other pages of the shop were not looked at.");
+
+    const checked = checkedItems(page, money, timer);
+    checked.push("Tick boxes and print size checked on this device");
+    if (timerSamples) {
+      checked.push("Countdown watched for 4 seconds on this device");
+    }
+
+    const notCovered = [
+      "Wording and visual layout (Gemini skipped in Local-Only Mode)",
+      "Embedded frames and other pages of the shop"
+    ];
+    if (sale && (!timer || timer.verdict === "not_enough_yet")) {
+      notCovered.push(timer && timer.reason ? timer.reason : "The countdown's end time");
+    }
+
     return Object.assign({}, scan, {
       mode: "local-only",
       gemini: "not_asked",
-      model_label: "Checked on this device, nothing sent",
+      model_label: "On-device deterministic checks (nothing sent)",
       siteLabel: tab ? TabReader.label(tab.url).split("/")[0] : "",
       pageTitle: (tab && tab.title) || page.title || "",
-      coverage: ["visible_dom", timerSamples ? "short_timer_sample" : "no_countdown"],
-      limitations: ["Totals were not added up: that is done by the checking service, which was not contacted.", "The countdown's end time was not compared with an earlier scan.", "Wording was not read by Gemini.", "Embedded frames and other pages of the shop were not looked at."],
+      coverage,
+      limitations,
       findings: items,
-      money: null,
-      deadline_assessment: ASSESSMENT.INSUFFICIENT,
-      deadline_reason: "Not checked: this scan stayed on the device.",
+      money: sale ? null : moneyView(money, request),
+      deadline_assessment: timer ? DEADLINE[timer.verdict] || ASSESSMENT.INSUFFICIENT : ASSESSMENT.INSUFFICIENT,
+      deadline_reason: timer ? timer.reason || "" : "No countdown was compared on this page.",
       page_facts: Payload.recordOf(request, null, 0).request,
-      checkedItems: ["Tick boxes read on this device", "Print size read on this device", "Stock claims noted, never judged", timerSamples ? "Countdown watched for 4 seconds" : "No countdown on this page"],
-      notCovered: ["Totals in rupees", "The countdown's end time", "Wording and pictures", "Embedded frames"]
+      checkedItems: checked,
+      notCovered
     });
   }
 
@@ -462,8 +605,18 @@
       const scan = await ensureScan(signal);
       const page = session.page;
       if (options && options.mode === "local-only") {
-        const result = toLocalResult(PageReader.localFindings(page, session.timerSamples), { page, scan, tab: session.tab, timerSamples: session.timerSamples });
+        const previous = page.page_type === "sale" ? await Comparison.previousScanOf(session, page) : null;
+        const request = Object.assign(Payload.build(page, { previous, useGemini: false, screenshot: null }), scan);
+        const result = toLocalResult(PageReader.localFindings(page, session.timerSamples), {
+          page,
+          scan,
+          tab: session.tab,
+          timerSamples: session.timerSamples,
+          previous
+        });
         session.lastResult = result;
+        session.lastScan = { page, request, result };
+        await Comparison.rememberScan(session, page, request, result);
         return result;
       }
       const sale = page.page_type === "sale";

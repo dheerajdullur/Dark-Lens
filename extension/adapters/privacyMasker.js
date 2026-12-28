@@ -13,7 +13,7 @@
  *
  * The raw picture stays in the adapter. Rejects with TAB_ACCESS_DENIED when Chrome does not allow
  * the capture, and with an AbortError when the signal is aborted. */
-(function (root) {
+(function (/** @type {any} */ root) {
   "use strict";
 
   const TabReader = root.DarkLensTabReader;
@@ -52,6 +52,11 @@
       const tab = session.tab;
       if (!tab || !session.page) {
         throw new DarkLensError("TAB_ACCESS_DENIED", "There is no page to picture. Read the page first.");
+      }
+      const currentScanId = session.scan ? session.scan.scan_id : null;
+      if (session.switchesScanId !== currentScanId) {
+        session.switches.clear();
+        session.switchesScanId = currentScanId;
       }
       const measured = await TabReader.measureRegions(chrome, tab.id);
       session.regions = measured.regions.map((region, index) =>
@@ -147,6 +152,7 @@
     }
 
     function applyOptionalMasks(fields, fieldId, enabled) {
+      session.switchesScanId = session.scan ? session.scan.scan_id : null;
       const field = (fields || []).find((own) => own.id === fieldId);
       if (field && field.optional) {
         const nextVisible = !enabled;

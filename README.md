@@ -16,23 +16,23 @@ A local-first **Chrome Manifest V3 Side Panel** and stateless **FastAPI verifica
 
 ---
 
-## Why DarkLens Matters
+## Problem & Design Boundaries
 
 Online checkouts and flash-sale pages routinely stack manipulative design patterns right before payment: pre-ticked recurring protection add-ons, tiny low-contrast processing fees, guilt-trip decline links (*"No thanks, I'd rather pay full price"*), hidden bundle-discount clawbacks when you untick an extra, and fake countdown timers that reset on reload.
 
 Sending raw checkout pages straight to an LLM is both **unsafe** (shipping names, emails, phones, UPI handles, addresses, and payment fields off-device) and **unreliable** (LLMs hallucinate rupee arithmetic, double-count introductory monthly renewals, and invent claims not present on the page).
 
-DarkLens solves both by enforcing four strict engineering boundaries:
-- **Local-first privacy before upload:** Form inputs, iframes, saved-address radio cards, and detected Indian PII are never read from `.value` and are painted over with `#111827` bars on your device before you preview and explicitly approve **Send redacted check** — or choose **Stay local only** for zero upload.
-- **Python owns all math; Gemini never calculates:** Integer-paise totals, coupled discount losses, introductory monthly renewal totals, and cross-reload countdown deadlines are verified deterministically in Python (`backend/money.py`, `backend/timer.py`).
-- **Grounded findings only:** Every Gemini finding must cite an existing `control_id` and quote verbatim normalized text (`≥ 4` chars) from that control, or `ground_findings()` drops it before it reaches the UI.
-- **Read-only & epistemically honest:** DarkLens never clicks anything on your behalf, separates **Observed / Suspected / Contradicted / Insufficient** badges, and never presents findings as legal verdicts.
+DarkLens addresses both with four core engineering boundaries:
+- **Local-first privacy & per-scan mask isolation:** Form inputs, iframes, saved-address radio cards, and detected Indian PII are never read from `.value` and are painted over with `#111827` bars on your device before you preview and explicitly approve **Send redacted check** — or choose **Stay local only** for zero network requests. Optional text mask overrides reset automatically on every scan and page change so an unmasked region never carries over to another tab or checkout.
+- **Deterministic math & true offline Local-Only Mode:** Integer-paise totals, coupled discount losses, Year-1 vs. ongoing annual renewal totals (`first_year` and `ongoing_annual`), and cross-reload countdown deadlines are verified deterministically in Python (`backend/money.py`, `backend/timer.py`) and mirrored locally in `extension/core/verify.js` (using `chrome.storage.local` for cross-reload countdowns and offline Before/After rechecks with zero network requests). Gemini never calculates totals or deadlines; only wording and visual checks require Deep Scan.
+- **Evidence-backed findings & explainability:** Every Gemini finding must cite an existing `control_id` and quote verbatim normalized text (`≥ 4` chars) from that control, or `ground_findings()` drops it before it reaches the UI. `basket_sneaking` and `drip_pricing` findings only receive `VERIFIED` when linked to an actually counted charge line on a reconciled checkout bill (never from overall bill balance alone), and every finding displays its `Verdict basis` inside *"Why was this flagged?"*.
+- **Read-only & epistemically honest:** DarkLens never clicks anything on your behalf, separates **Verified / Suspected / Contradicted / Insufficient** badges, and never presents findings as legal verdicts.
 
 ---
 
 ## Visual Showcase
 
-All screenshots, the animated GIF, and the HD WebM video are genuinely rendered by headless Google Chrome (`node scripts/capture-readme-media.mjs`). See **[`docs/MEDIA.md`](docs/MEDIA.md)** for the complete **14-screenshot gallery**, **[HD WebM video walkthrough](docs/media/darklens-walkthrough.webm)**, exact capture provenance (live DOM/paise/timer checks vs. recorded replay), and optional live-Gemini Side Panel capture steps.
+All screenshots, the animated GIF, and the WebM video are rendered by headless Google Chrome (`node scripts/capture-readme-media.mjs`) against the 5 synthetic demo shops (`demo/*.html`). See **[`docs/MEDIA.md`](docs/MEDIA.md)** for the complete **14-screenshot gallery**, **[1280×880 WebM video walkthrough](docs/media/darklens-walkthrough.webm)**, exact capture provenance (live DOM/paise/timer checks vs. recorded replay), and optional live-Gemini Side Panel capture steps.
 
 ### 1. Local `#111827` PII Masking & Grounded On-Page Highlighting
 
@@ -48,7 +48,7 @@ All screenshots, the animated GIF, and the HD WebM video are genuinely rendered 
 
 ### 3. Clean Controls & Cross-Reload Countdown Timer Verification
 
-| Clean Store Control (`Tarang Books`, zero false alarms) | Resetting Sale Timer Caught (`Sale B`, deadline shifted `+6 min`) |
+| Clean Store Control (`Tarang Books`, 0 findings on synthetic control) | Resetting Sale Timer Caught (`Sale B`, deadline shifted `+6 min`) |
 | :---: | :---: |
 | ![DarkLens Clean Store Control](docs/media/07-honest-checkout-clean.png) | ![DarkLens Fake Sale Timer Suspicious](docs/media/09-sale-b-fake-timer-suspicious.png) |
 
@@ -64,10 +64,13 @@ All screenshots, the animated GIF, and the HD WebM video are genuinely rendered 
 
 ## Key Features
 
-- **Modular DOM & Shadow DOM Reader (`extension/core/`):** Handles open & closed Shadow DOM, split rupee nodes (`₹` + `1,447` + `.50`), CSS `::before` pseudo-element currency symbols, trailing-minus coupon discounts, introductory monthly subscription rates (`₹99 for 1st month, then ₹799/month`), multi-amount upsell rows (`Protect+ ₹399 (save ₹100)`), `"To Pay"` / `"Order Total"` / `"Amount Payable"` headers (excluding `"Item Total"` / `"Total savings"` decoys), and computed WCAG contrast ratios — verified against **12 real-world Indian merchant checkout fixtures** (Amazon.in, Flipkart, BookMyShow, MakeMyTrip, Zepto/Blinkit, flight, food delivery, OTT, and CSS `::before` shapes).
-- **Indian-First PII Redactor (`extension/core/parse.js`, `piiRegions.js`, `mask.js`):** Masks form fields, iframes, saved-address radio cards, multi-node Tier-1/Tier-2 Indian addresses & PIN codes (while preserving nearby delivery fees like `₹40`), emails, phone numbers, Indian UPI PSP handles (`@ok*`, `@ybl`, `@waaxis`, `@ptsbi`, etc.), OTPs/PINs, Luhn/grouped cards (exempting `ORDER`/`AWB`/`TRACKING` IDs), Aadhaar, PAN, and GSTIN.
-- **Zero-Text Sale Timer Checks:** On flash-sale countdown pages (`use_gemini: false`), only timestamps, remaining seconds, `has_timer`, and the price string are sent (`controls: []`, `screenshot: null`).
-- **Before & After Checkout Verification:** Re-reads the settled checkout page after you untick an add-on yourself, catching silent bundle-discount clawbacks (`Predicted ₹399 → Observed ₹348`).
+- **Modular DOM & Shadow DOM Reader (`extension/core/`):** Handles open & closed Shadow DOM, split rupee nodes (`₹` + `1,447` + `.50`), CSS `::before` pseudo-element currency symbols, trailing-minus coupon discounts, introductory monthly subscription rates (`₹99 for 1st month, then ₹799/month`), multi-amount upsell rows (`Protect+ ₹399 (save ₹100)`), `"To Pay"` / `"Order Total"` / `"Amount Payable"` headers (excluding `"Item Total"` / `"Total savings"` decoys), and computed WCAG contrast ratios — tested in Chrome E2E against **12 synthetic HTML reproductions** modeling Indian checkout DOM patterns (`tests/e2e/real_checkout_fixtures.test.js`: Amazon.in, Flipkart, BookMyShow, MakeMyTrip, Zepto/Blinkit, flight, food delivery, OTT, and CSS `::before` shapes — not live authenticated captures).
+- **True Offline Local-Only Mode (`extension/core/verify.js`):** Runs deterministic integer-paise total verification, Year-1 vs. ongoing annual renewal calculation, cross-reload countdown comparison (via `chrome.storage.local`), and offline Before & After rechecks directly inside the browser with **zero network requests**. Only Gemini wording and visual checks require Deep Scan (**Send redacted check**).
+- **Truthful Intro-Rate Renewal Math:** `MoneyResult` exposes both `first_year` (Year 1 including the intro rate, e.g., `₹8,888`) and `ongoing_annual` (Year 2+ recurring annual rate, e.g., `₹9,588/yr`), and the Side Panel renders `"Year 1: ₹8,888 · then ₹9,588/yr"` whenever an intro rate differs from the ongoing annual rate.
+- **Indian-First PII Redactor & Per-Scan Mask Isolation (`extension/core/parse.js`, `piiRegions.js`, `mask.js`):** Masks form fields, iframes, saved-address radio cards, multi-node Tier-1/Tier-2 Indian addresses & PIN codes (preserving nearby delivery fees like `₹40`), emails, phone numbers, Indian UPI PSP handles (`@ok*`, `@ybl`, `@waaxis`, `@ptsbi`, etc.), OTPs/PINs, Luhn/grouped cards (exempting `ORDER`/`AWB`/`TRACKING` IDs), Aadhaar, PAN, and GSTIN. Optional text mask overrides reset automatically on every scan and page change.
+- **Evidence-Backed Verdicts & Explainability:** `basket_sneaking` and `drip_pricing` findings only receive `VERIFIED` when linked to an actually counted charge line on a reconciled checkout bill (never from overall bill balance alone), and every finding displays its `Verdict basis` inside *"Why was this flagged?"*.
+- **Zero-Text Sale Timer Checks:** On flash-sale countdown pages (`use_gemini: false`), only timestamps, remaining seconds, `has_timer`, and the price string are sent (`controls: []`, `screenshot: null`) — or checked completely offline in Local-Only Mode.
+- **Before & After Checkout Verification:** Re-reads the settled checkout page after you untick an add-on yourself (both online and offline via `extension/core/verify.js`), catching silent bundle-discount clawbacks (`Predicted ₹399 → Observed ₹348`).
 - **Redacted Evidence Export:** One-click downloadable **JSON** and XSS-escaped **Printable HTML** evidence reports on flagged and clean scans alike (zero raw PII).
 - **Live Hot-Reload Extension Options (`extension/options.html`):** Switch between localhost and a custom HTTPS backend URL with optional `X-DarkLens-Token`, on-demand `optional_host_permissions`, and live `/readyz` connection diagnostics.
 
@@ -79,16 +82,18 @@ All screenshots, the animated GIF, and the HD WebM video are genuinely rendered 
 flowchart LR
     subgraph EXT["Chrome MV3 Side Panel (Local-First)"]
         EX["parse.js + domWalk.js + piiRegions.js + extract.js\n(DOM, Shadow DOM, Split/CSS ::before ₹, WCAG Contrast)"]
-        MK["mask.js\n(Opaque #111827 PII Masking)"]
-        PV["Masked Preview\n(Shopper Consent / Local-Only)"]
-        UI["Side Panel UI + exportReport.js\n(Findings, Fair Path, JSON/HTML Export)"]
-        EX --> MK --> PV --> UI
+        MK["mask.js\n(Opaque #111827 PII Masking, Per-Scan Reset)"]
+        VF["verify.js\n(True Offline Local-Only Paise, Renewal & Timer Checks)"]
+        PV["Masked Preview\n(Shopper Consent / Stay Local Only)"]
+        UI["Side Panel UI + exportReport.js\n(Findings, Verdict Basis, Fair Path, JSON/HTML Export)"]
+        EX --> MK --> PV
+        PV -- "Stay local only (0 network)" --> VF --> UI
     end
 
     subgraph API["Stateless FastAPI Backend (Python 3.12)"]
         BL["ASGI BodyLimitMiddleware\n(5 MiB Stream Cap + JSON/Encoding Guards)"]
-        AR["AuthAndRateLimitMiddleware\n(Token Auth + In-Memory / Redis Rate Limit + TRUST_PROXY_HOPS)"]
-        MN["money.py\n(Integer Paise & Intro Rates)"]
+        AR["AuthAndRateLimitMiddleware\n(Token Auth + In-Memory / redis.asyncio Rate Limit + TRUST_PROXY_HOPS)"]
+        MN["money.py\n(Integer Paise, first_year & ongoing_annual)"]
         TM["timer.py\n(Grace-Window State Machine)"]
         GM["gemini_client.py\n(3.5s Text Hedge + store=False + ground_findings)"]
         BL --> AR
@@ -97,7 +102,7 @@ flowchart LR
         AR --> GM
     end
 
-    PV -- "POST /analyze\n(Checkout: Redacted PNG + Controls\nSale: Zero-Text Timer Payload)" --> BL
+    PV -- "POST /analyze (Deep Scan)\n(Checkout: Redacted PNG + Controls\nSale: Zero-Text Timer Payload)" --> BL
     MN --> UI
     TM --> UI
     GM --> UI
@@ -163,7 +168,8 @@ Set `GEMINI_API_KEY` in your shell session before starting the backend (never co
 | `DARKLENS_API_TOKEN` | *(unset)* | Optional shared secret required on `POST /analyze` (`X-DarkLens-Token` or `Authorization: Bearer`) |
 | `ALLOWED_EXTENSION_ID` | *(any MV3 ext)* | Optional 32-char Chrome extension ID (`a–p`) to lock CORS to one extension |
 | `RATE_LIMIT_PER_MIN` | `60` | Per-IP `POST /analyze` requests per 60 s window (`0` disables rate limiting) |
-| `RATE_LIMIT_REDIS_URL` | *(unset)* | Optional Redis URL (`rediss://...`) for shared multi-instance rate limiting |
+| `RATE_LIMIT_REDIS_URL` | *(unset)* | Optional Redis URL (`rediss://...`) for shared multi-instance async rate limiting (`redis.asyncio`, requires `pip install ".[redis]"`; `requirements.lock` intentionally excludes `redis` for default single-instance installs) |
+| `RATE_LIMIT_FAIL_CLOSED` | `0` | Default `0` fails open if Redis is unreachable; set `1` to fail closed and return HTTP `503` when Redis is unreachable |
 | `TRUST_PROXY_HEADERS` | `0` | Set `1` only behind a trusted reverse proxy so rate limiting reads `X-Forwarded-For` |
 | `TRUST_PROXY_HOPS` | `1` | Trusted proxy hop count read from right side of `X-Forwarded-For` (`1` = Cloud Run GFE; `2` = ALB + Cloud Armor) |
 | `UVICORN_WORKERS` | `1` | Worker count inside the container |
@@ -201,7 +207,7 @@ Starts both the FastAPI backend (`http://127.0.0.1:8000/healthz`, OpenAPI at `/d
 ```bash
 npm run pack:extension
 ```
-Writes `dist/darklens-extension-v0.2.0.zip` containing only the 47 production MV3 files and verifies zero dev, mock, backend, or test files entered the archive.
+Writes `dist/darklens-extension-v0.2.0.zip` containing only production MV3 extension files and verifies zero dev, mock, backend, or test files entered the archive.
 
 ---
 
@@ -284,7 +290,7 @@ Every HTTP response attaches `X-Request-ID` (echoed if valid `[A-Za-z0-9._-]{1,6
 **Response (`AnalyzeResponse`):**
 - `findings[]`: `{ type, control_id, quote, explanation }` where `type` ∈ `basket_sneaking | drip_pricing | confirm_shaming | false_urgency | interface_interference | subscription_trap`.
 - `timer`: `null` on checkouts; `{ verdict: "not_enough_yet" | "consistent" | "suspicious" | "contradicted", reason }` on sales.
-- `money`: `null` on sales; `{ status: "verified" | "uncertain", today, without_extras, next_year, next_year_without_extras, reason }` on checkouts (`next_year*` are `null` for one-time orders).
+- `money`: `null` on sales; `{ status: "verified" | "uncertain", today, without_extras, next_year, next_year_without_extras, first_year, first_year_without_extras, ongoing_annual, ongoing_annual_without_extras, reason }` on checkouts (`next_year*`, `first_year*`, and `ongoing_annual*` are `null` for one-time orders; when an intro rate differs from the ongoing rate, `first_year` gives Year 1 incl. intro rate and `ongoing_annual` gives Year 2+ recurring cost, e.g., `"Year 1: ₹8,888 · then ₹9,588/yr"`).
 - `gemini`: `"used" | "not_asked" | "failed"`.
 - `used_screenshot`: `true` if multimodal vision answered; `false` if the 3.5 s text-only hedge won or Gemini wasn't used.
 - `model`: active Gemini model name when invoked (`null` otherwise).
@@ -293,7 +299,7 @@ Every HTTP response attaches `X-Request-ID` (echoed if valid `[A-Za-z0-9._-]{1,6
 
 ---
 
-## Testing & 60-Case Evaluation Benchmark
+## Testing, Verification Boundaries & Author-Curated Benchmark
 
 ```bash
 # Backend lint, static typing, unit tests, and 60-case offline deterministic check (no API key)
@@ -305,29 +311,51 @@ python -m eval.run --offline
 # Live Gemini benchmark vs. keyword-rules baseline (requires GEMINI_API_KEY in shell)
 python -m eval.run --repeat 3 --markdown-out eval/RESULTS.md
 
-# Extension, adapter, UI, and 60-case JS↔Python parity tests + strict checkJs typecheck + Chrome Web Store .zip
+# Extension, adapter, UI, and 60-case JS↔Python parity tests + TypeScript checkJs check + Chrome Web Store .zip
 npm run test:unit
 npm run typecheck
 npm run pack:extension
 
-# Chrome E2E: DOM shapes, 12 real Indian merchant checkout HTML fixtures, and full MV3 Side Panel suite
+# Chrome E2E: DOM shapes, 12 synthetic Indian merchant checkout HTML fixture reproductions, and MV3 Side Panel suite
 npm run test:e2e
 ```
 
-- **60-Case Cross-Engine Parity (`tests/parity.test.js`):** Runs the zero-install sandbox engine (`demo-sandbox-engine.js`) against every single `eval/cases/*.json` money and timer expectation so the browser sandbox and Python backend (`money.py` / `timer.py`) stay mathematically identical.
-- **12 Real-World Indian Merchant Checkout Fixtures (`tests/e2e/real_checkout_fixtures.test.js`):** Verifies live Chrome extraction & PII redaction across anonymized Amazon.in, Flipkart, BookMyShow/District, MakeMyTrip/Goibibo, Zepto/Blinkit, flight, food-delivery, OTT intro, saved-address radio card, honest product, multi-amount upsell, and CSS `::before` currency checkout shapes.
+### Verification Boundaries (What Automated CI Verifies vs. What It Does Not)
 
-- **60-Case Benchmark Results (Standard vs. Hard Semantic Subsets):** Measured live (`gemini-helium` + grounding gate, `repeat=3` → **150 live calls**, 16/50 multimodal PNG screenshots — full breakdown in [`eval/RESULTS.md`](eval/RESULTS.md)):
+- **Verified locally & in automated CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):**
+  - Python unit, API, and security tests (`pytest`)
+  - JS unit + 60-case JS↔Python parity tests (`npm run test:unit`)
+  - 60-case author-curated offline deterministic eval corpus (`python -m eval.run --offline`)
+  - Headless Chrome E2E on the 5 synthetic demo pages and 12 synthetic HTML reproductions modeling Indian checkout DOM patterns (`tests/e2e/real_checkout_fixtures.test.js`)
+  - Ruff linting, Mypy static checking, TypeScript `checkJs` checking (`npm run typecheck`), `pip-audit`, Markdown link verification, Chrome extension `.zip` packaging, and production Docker image build
+- **Not verified in automated CI:**
+  - Live Gemini model precision and recall against unseen real-world web checkouts (requires an API key, live calls, and an independent unseen production checkout corpus)
+  - Live Docker / Google Cloud Run production deployment (and live Redis / Cloud Armor integration)
 
-  | Subset | Cases (Finding-Eval) | Live Gemini Macro F1 | Keyword Rules Macro F1 | Live Gemini False Alarms | Rules False Alarms |
-  | --- | ---: | ---: | ---: | ---: | ---: |
-  | **Standard Subset** | 42 (32) | **1.00** | 0.90 | 0 / 15 | 1 / 10 |
-  | **Hard Semantic Subset** | 18 (18) | **1.00** | 0.00 | 0 / 15 | 2 / 5 |
-  | **Overall Corpus** | 60 (50) | **1.00** | 0.75 | 0 / 30 | 3 / 15 |
+### TypeScript `checkJs` Scope (`tsconfig.json`)
 
-  - **Deterministic money & timer checks:** `180 / 180 (100.0%)`
-  - **Live Gemini latency:** `150 / 150` completed within the 7 s budget (`min 1.26 s`, `median 2.40 s`, `max 6.00 s`; an earlier `repeat=1` run observed `3 / 50` 7 s timeouts, validating graceful degradation with verified totals intact).
-  - **Measured token cost:** `253,963` total tokens across 150 calls (`\$0.044` total, `~\$0.29` per 1,000 checkouts).
+`npm run typecheck` runs `tsc` with `allowJs: true`, `checkJs: true`, `noEmit: true`, and `strict: false`, enabling `alwaysStrict`, `noImplicitThis`, `strictBindCallApply`, and `strictFunctionTypes` across `services/`, `extension/core/`, `extension/adapters/`, and `ui/`. It is a JS contract and type check, not full `strict: true` TypeScript compilation.
+
+### Cross-Engine Parity & Synthetic Checkout E2E Fixtures
+
+- **60-Case Cross-Engine Parity (`tests/parity.test.js`):** Runs the browser deterministic engine (`demo-sandbox-engine.js` / `extension/core/verify.js`) against every `eval/cases/*.json` money and timer expectation so local offline execution and the Python backend (`backend/money.py` / `backend/timer.py`) stay mathematically identical.
+- **12 Synthetic Indian Checkout HTML Fixture Reproductions (`tests/e2e/real_checkout_fixtures.test.js`):** Synthetic HTML reproductions modeling Indian checkout DOM patterns (Amazon.in, Flipkart, BookMyShow/District, MakeMyTrip/Goibibo, Zepto/Blinkit, flight, food-delivery, OTT intro, saved-address radio card, honest product, multi-amount upsell, and CSS `::before` currency shapes) used to test Chrome extraction and PII redaction — **not** live authenticated merchant page captures.
+
+### 60-Case Author-Curated Synthetic Regression Benchmark
+
+> **Important Scope Note:** The 60-case `1.00` F1 benchmark below is an **author-curated synthetic regression benchmark** (`eval/cases/`), **not** an independent real-world accuracy benchmark on unseen live stores. Live real-world precision and recall on unseen, anonymized production checkouts have **not** been measured yet — building an independent unseen anonymized checkout benchmark with documented failure cases is a key open milestone.
+
+Measured live on the 60-case author-curated synthetic corpus (`gemini-helium` + grounding gate, `repeat=3` → **150 live calls**, 16/50 multimodal PNG screenshots — full breakdown in [`eval/RESULTS.md`](eval/RESULTS.md)):
+
+| Subset | Cases (Finding-Eval) | Live Gemini Macro F1 | Keyword Rules Macro F1 | Live Gemini False Alarms | Rules False Alarms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Standard Subset** | 42 (32) | **1.00** | 0.90 | 0 / 15 | 1 / 10 |
+| **Hard Semantic Subset** | 18 (18) | **1.00** | 0.00 | 0 / 15 | 2 / 5 |
+| **Overall Synthetic Corpus** | 60 (50) | **1.00** | 0.75 | 0 / 30 | 3 / 15 |
+
+- **Deterministic money & timer checks:** `180 / 180 (100.0%)`
+- **Live Gemini latency:** `150 / 150` completed within the 7 s budget (`min 1.26 s`, `median 2.40 s`, `max 6.00 s`; an earlier `repeat=1` run observed `3 / 50` 7 s timeouts, exercising graceful degradation with verified totals intact).
+- **Measured token cost:** `253,963` total tokens across 150 calls (`$0.044` total, `~$0.29` per 1,000 checkouts).
 
 ---
 
@@ -347,6 +375,7 @@ npm run test:e2e
 
 ## Honest Limitations & Non-Goals
 
+- **Unmeasured live-store accuracy (open milestone):** The 60-case `1.00` F1 results are from an author-curated synthetic regression benchmark. Real-world precision and recall on unseen, anonymized production checkouts have not been measured yet.
 - **INR-focused extraction:** Currency parsing targets Indian checkout conventions (`₹`, `Rs.`, `INR`, Indian comma grouping). Non-INR stores (`$`, `€`, `£`) are currently out of scope.
 - **Unlabelled free-form person names:** Heuristic text masking catches form inputs, iframes, saved-address cards, and structured Indian PII, but cannot guarantee redaction of an unlabelled plain-text name sitting outside an input or address block — always inspect **Masked Preview** before clicking **Send redacted check**, or stay local-only.
 - **Cross-origin payment iframes:** Masked as opaque `#111827` frames and never inspected by design.
@@ -365,20 +394,20 @@ npm run test:e2e
 
 | Path | Description |
 |---|---|
-| `backend/` | Stateless FastAPI app, pure ASGI `BodyLimitMiddleware` & `AuthAndRateLimitMiddleware`, in-memory/Redis `ratelimit.py`, integer-paise `money.py`, grace-window `timer.py`, hedged `gemini_client.py`, keyword baseline `rules.py` |
-| `extension/core/` | Modular page reader (`parse.js`, `domWalk.js`, `piiRegions.js`, `highlight.js`, `extract.js`), canvas masker (`mask.js`), zero-text payload builder, sync storage config |
+| `backend/` | Stateless FastAPI app, pure ASGI `BodyLimitMiddleware` & `AuthAndRateLimitMiddleware`, in-memory / `redis.asyncio` `ratelimit.py` (with optional `RATE_LIMIT_FAIL_CLOSED=1`), integer-paise `money.py` (`first_year` + `ongoing_annual`), grace-window `timer.py`, hedged `gemini_client.py`, keyword baseline `rules.py` |
+| `extension/core/` | Modular page reader (`parse.js`, `domWalk.js`, `piiRegions.js`, `highlight.js`, `extract.js`), offline Local-Only verifier (`verify.js`), canvas masker (`mask.js`), zero-text payload builder, sync storage config |
 | `extension/adapters/` | Live MV3 adapters (`pageReader`, `privacyMasker`, `analyzerClient`, `comparisonProvider`, `errors`) |
 | `extension/options.html` | Extension Options page for custom backend URL, optional API token, and `/readyz` diagnostics |
-| `ui/`, `services/` | Pure presentation layer (7 modular `ui/screens/*.js`, `exportReport.js`, `i18n.js`) and `checkJs`-verified contract boundary |
+| `ui/`, `services/` | Presentation layer (7 modular `ui/screens/*.js`, `exportReport.js`, `i18n.js`) and `checkJs`-checked contract boundary |
 | `scripts/` | Single-command dev runner (`dev.mjs`), zero-dependency Chrome Web Store `.zip` packager (`pack-extension.mjs`), and headless Chrome media generator (`capture-readme-media.mjs`) |
 | `demo-sandbox.html`, `preview.html` | Zero-install interactive split-pane sandbox and standalone 7-screen UI preview |
 | `demo/` | Five synthetic Indian demo shop pages (`python -m demo.server`) |
-| `eval/` | 60-case benchmark suite (`eval/cases/`, `eval/pages/`), offline/live runner (`eval/run.py`), and [`eval/RESULTS.md`](eval/RESULTS.md) |
-| `tests/` | `pytest` backend suite (`103` tests), Node unit + 60-case JS↔Python parity suite (`tests/parity.test.js`, `124` tests), and Chrome CDP E2E + 12 real Indian merchant checkout fixtures (`tests/e2e/`) |
-| `docs/` | Documentation index ([`docs/README.md`](docs/README.md)), complete media showcase ([`docs/MEDIA.md`](docs/MEDIA.md) — 14 `@2x` PNGs, looping GIF & HD WebM video), and ADRs ([`ADR-001`](docs/adr/ADR-001-deterministic-math-vs-llm.md), [`ADR-002`](docs/adr/ADR-002-client-side-masking-and-grounding.md), [`ADR-003`](docs/adr/ADR-003-vision-text-hedging-latency.md)) |
+| `eval/` | 60-case author-curated synthetic regression benchmark (`eval/cases/`, `eval/pages/`), offline/live runner (`eval/run.py`), and [`eval/RESULTS.md`](eval/RESULTS.md) |
+| `tests/` | `pytest` backend unit/API/security suite, Node unit + 60-case JS↔Python parity suite (`tests/parity.test.js`), and Chrome CDP E2E + 12 synthetic HTML checkout fixture reproductions (`tests/e2e/`) |
+| `docs/` | Documentation index ([`docs/README.md`](docs/README.md)), media showcase ([`docs/MEDIA.md`](docs/MEDIA.md) — 14 `@2x` PNGs, looping GIF & WebM video), and ADRs ([`ADR-001`](docs/adr/ADR-001-deterministic-math-vs-llm.md), [`ADR-002`](docs/adr/ADR-002-client-side-masking-and-grounding.md), [`ADR-003`](docs/adr/ADR-003-vision-text-hedging-latency.md)) |
 | `deploy/` | Optional self-hosted Google Cloud Run deployment guide ([`deploy/cloudrun.md`](deploy/cloudrun.md)) and service manifest ([`deploy/service.yaml`](deploy/service.yaml)) |
 | `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` | Security & privacy policy, contributor invariants/PR checklist, and Keep-a-Changelog release history |
-| `.github/` | 4-job CI with `pip-audit` & Markdown link verification ([`ci.yml`](.github/workflows/ci.yml)), GitHub Pages sandbox deployment ([`pages.yml`](.github/workflows/pages.yml)), tagged Release packaging + SHA-256 checksums ([`release.yml`](.github/workflows/release.yml)), and weekly Dependabot updates ([`dependabot.yml`](.github/dependabot.yml)) |
+| `.github/` | SHA-256-compatible GitHub Actions workflows (`actions/checkout@v7`): 4-job CI with `pip-audit` & Markdown link verification ([`ci.yml`](.github/workflows/ci.yml)), GitHub Pages sandbox deployment ([`pages.yml`](.github/workflows/pages.yml)), tagged Release packaging + SHA-256 checksums ([`release.yml`](.github/workflows/release.yml)), and weekly Dependabot updates ([`dependabot.yml`](.github/dependabot.yml)) |
 
 ## License
 

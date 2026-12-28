@@ -12,7 +12,7 @@
  *
  * Rejects with DarkLensError TAB_ACCESS_DENIED when Chrome does not let the extension read the tab,
  * and with an AbortError when the signal is aborted. */
-(function (root) {
+(function (/** @type {any} */ root) {
   "use strict";
 
   const TabReader = root.DarkLensTabReader;
@@ -81,7 +81,11 @@
       session.maskedCache = null;
       session.maskedDataUrl = null;
       session.timerSamples = null;
+      if (session.switches && typeof session.switches.clear === "function") {
+        session.switches.clear();
+      }
       const scan = Base.beginScan(session, page.url);
+      session.switchesScanId = scan.scan_id;
       // If a real shop removed its countdown element after expiry, promote back to "sale" when we
       // already have a valid prior timer scan for this URL and a price is still visible.
       if (page.page_type === "none" && (page.has_price || Boolean(page.price)) && session.storage && Store && Payload) {

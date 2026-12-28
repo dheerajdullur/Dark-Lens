@@ -335,9 +335,9 @@
           const page = session.page;
           const shop = currentShopMeta();
           const sale = page.page_type === "sale";
-          const money = mode === "local-only" || sale ? null : Engine.checkMoneyLive(page);
+          const money = sale ? null : Engine.checkMoneyLive(page);
           const previous = sale ? loadPrevious(page.url, page) : null;
-          const timer = sale && mode !== "local-only" ? Engine.checkTimerLive(page, previous) : null;
+          const timer = sale ? Engine.checkTimerLive(page, previous) : null;
           const findings = Engine.buildGroundedFindings(page, money, timer, mode);
 
           const deadlineMap = {
@@ -349,17 +349,27 @@
 
           const coverage = ["visible_dom_live"];
           const limitations = [];
+          if (sale) {
+            if (timer && timer.verdict !== "not_enough_yet") {
+              coverage.push("live_countdown_math");
+            } else if (timer) {
+              limitations.push(timer.reason);
+            }
+          } else if (money && money.status === "verified") {
+            coverage.push("totals_in_paise_live");
+          } else if (money) {
+            limitations.push(money.reason);
+          }
+
           if (mode === "local-only") {
-            limitations.push("Totals and recorded Gemini wording replay skipped (Local-Only Mode).");
-          } else if (sale) {
-            coverage.push("live_countdown_math");
-            if (timer && timer.verdict === "not_enough_yet") limitations.push(timer.reason);
-          } else {
-            coverage.push("totals_in_paise_live", "recorded_gemini_replay");
+            limitations.push(
+              "Recorded Gemini wording replay skipped (Local-Only Mode); totals and countdown deadlines are still verified deterministically in your browser.",
+            );
+          } else if (!sale) {
+            coverage.push("recorded_gemini_replay");
             limitations.push(
               "Sandbox mode uses live client-side DOM & paise checks plus recorded Gemini wording replay (zero network upload).",
             );
-            if (money && money.status !== "verified") limitations.push(money.reason);
           }
 
           const checkedItems = [];
@@ -380,7 +390,7 @@
             gemini: mode === "local-only" || sale ? "not_asked" : "used",
             model_label:
               mode === "local-only"
-                ? "Local rules only (sandbox)"
+                ? "On-device deterministic checks (nothing sent)"
                 : sale
                   ? "Live deterministic timer check"
                   : "Recorded Gemini replay + live JS checks",
@@ -391,17 +401,20 @@
             findings,
             money,
             deadline_assessment: timer ? deadlineMap[timer.verdict] || ASSESSMENT.INSUFFICIENT : ASSESSMENT.INSUFFICIENT,
+            deadline_reason: timer ? timer.reason || "" : "No countdown was compared on this page.",
             page_facts: { page_type: page.page_type },
             checkedItems,
             notCovered: [
-              "Live Cloud Run / Gemini network API (sandbox stays 100% in browser)",
+              mode === "local-only"
+                ? "Wording and visual judgement (skipped in Local-Only Mode)"
+                : "Live Cloud Run / Gemini network API (sandbox stays 100% in browser)",
               "Cross-origin payment gateway iframes and warehouse inventory",
             ],
           });
 
           session.lastResult = result;
-          if (!sale && mode !== "local-only") session.lastScan = { page, result };
-          if (sale && mode !== "local-only") savePrevious(page.url, page, result.scan_id);
+          if (!sale) session.lastScan = { page, result };
+          if (sale) savePrevious(page.url, page, result.scan_id);
           return result;
         },
 

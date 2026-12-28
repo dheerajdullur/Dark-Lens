@@ -20,7 +20,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.analyze import analyze
 from backend.gemini_client import close, get_model, load
-from backend.ratelimit import InMemoryRateLimiter, RateLimiter, build_rate_limiter
+from backend.ratelimit import (
+    InMemoryRateLimiter,
+    RateLimiter,
+    RateLimiterUnavailableError,
+    build_rate_limiter,
+)
 from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -225,7 +230,17 @@ class AuthAndRateLimitMiddleware:
         limit = self.rate_limit if self.rate_limit is not None else _RATE_LIMIT_PER_MIN
         if limit > 0 and method == "POST" and path == "/analyze":
             limiter = self.rate_limiter if self.rate_limiter is not None else _rate_limiter
-            if not limiter.allow(_client_ip(scope), limit):
+            try:
+                allowed = await limiter.allow(_client_ip(scope), limit)
+            except RateLimiterUnavailableError:
+                response = JSONResponse(
+                    status_code=503,
+                    content={"detail": "Rate limiter unavailable."},
+                    headers={"Retry-After": "5"},
+                )
+                await response(scope, receive, send)
+                return
+            if not allowed:
                 response = JSONResponse(
                     status_code=429,
                     content={"detail": "Rate limit exceeded."},
@@ -296,7 +311,7 @@ class RequestContextMiddleware:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if not os.environ.get("ALLOWED_EXTENSION_ID", "").strip():
         _log.warning(
             "ALLOWED_EXTENSION_ID is not set; CORS allows any chrome-extension:// origin. "
@@ -306,7 +321,18 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await close()
+        try:
+            await close()
+        finally:
+            limiter = getattr(application.state, "rate_limiter", None)
+            seen: set[int] = set()
+            for candidate in (limiter, _rate_limiter):
+                if candidate is None or id(candidate) in seen:
+                    continue
+                seen.add(id(candidate))
+                aclose = getattr(candidate, "aclose", None)
+                if callable(aclose):
+                    await aclose()
 
 
 def create_app(
@@ -317,8 +343,11 @@ def create_app(
 ) -> FastAPI:
     """Build a configured DarkLens FastAPI application."""
     application = FastAPI(title="DarkLens backend", docs_url="/docs", redoc_url=None, lifespan=lifespan)
+    if rate_limiter is not None:
+        application.state.rate_limiter = rate_limiter
 
-    # Added from innermost to outermost so CORSMiddleware wraps every response (including 400/401/413/415/429).
+    # Added from innermost to outermost so CORSMiddleware wraps every response
+    # (including 400/401/413/415/429/503).
     application.add_middleware(BodyLimitMiddleware, max_body_bytes=max_body_bytes)
     application.add_middleware(AuthAndRateLimitMiddleware, rate_limit=rate_limit, rate_limiter=rate_limiter)
     application.add_middleware(RequestContextMiddleware)

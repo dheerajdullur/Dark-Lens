@@ -1,7 +1,7 @@
 /* The one error type the adapters throw, plus the one they reject with on cancel.
  * code is one of the panel's error codes; kind is which of its error screens fits; scan_id and
  * revision identify the scan it happened in, for the panel's technical reference. */
-(function (root) {
+(function (/** @type {any} */ root) {
   "use strict";
 
   const KINDS = {

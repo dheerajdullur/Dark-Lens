@@ -18,7 +18,16 @@ from backend import app as app_mod
 from backend import gemini_client
 from backend.analyze import analyze
 from backend.app import app, create_app
-from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse, Control, GeminiAnswer, GeminiFinding, GeminiStatus
+from backend.schemas import (
+    MAX_BODY_BYTES,
+    AnalyzeRequest,
+    AnalyzeResponse,
+    Control,
+    GeminiAnswer,
+    GeminiFinding,
+    GeminiStatus,
+    Line,
+)
 
 client = TestClient(app)
 
@@ -157,6 +166,10 @@ def test_answer_is_exactly_the_contract_and_null_where_the_plan_says() -> None:
         "without_extras": "₹1,048",
         "next_year": "₹1,398",
         "next_year_without_extras": "₹999",
+        "first_year": "₹1,398",
+        "first_year_without_extras": "₹999",
+        "ongoing_annual": "₹1,398",
+        "ongoing_annual_without_extras": "₹999",
         "reason": "",
     }
 
@@ -420,6 +433,45 @@ def test_ground_findings_rejects_short_quotes_and_unchecked_tickables() -> None:
     ]
 
 
+def test_basket_sneaking_on_non_charge_control_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    controls = [
+        Control(id="c1", kind="text", text="Ceramic Dinnerware Set ₹1,499"),
+        Control(id="c2", kind="text", text="Priority Care Pack ₹199 (pre-added to your order)"),
+        Control(id="s_stock", kind="text", text="Only 2 left in stock"),
+    ]
+    lines = [
+        Line(control_id="c1", label="Ceramic Dinnerware Set", amount="₹1,499", period="once", optional=False),
+        Line(control_id="c2", label="Priority Care Pack", amount="₹199", period="once", optional=True),
+    ]
+    proposed = [
+        _finding("basket_sneaking", "s_stock", "Only 2 left in stock"),
+        _finding("basket_sneaking", "c2", "Priority Care Pack"),
+    ]
+    kept = gemini_client.ground_findings(proposed, controls, lines=lines)
+    assert [(f.type.value, f.control_id, f.quote) for f in kept] == [
+        ("basket_sneaking", "c2", "Priority Care Pack"),
+    ]
+
+    # Full HTTP path: Gemini flags non-charge stock banner on a balanced checkout page -> dropped.
+    _use_gemini(
+        monkeypatch,
+        answer=GeminiAnswer(findings=[_finding("basket_sneaking", "s_stock", "Only 2 left in stock")]),
+    )
+    checkout_with_stock_banner = {
+        **CHECKOUT,
+        "controls": [
+            *CHECKOUT["controls"],
+            {"id": "s_stock", "kind": "text", "text": "Only 2 left in stock"},
+        ],
+    }
+    res = client.post("/analyze", json=checkout_with_stock_banner)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["gemini"] == "used"
+    assert body["money"]["status"] == "verified"
+    assert body["findings"] == []
+
+
 def test_thinking_config_env_and_fallback_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_DISABLE_THINKING", "0")
     fake = _use_gemini(monkeypatch, answer=GeminiAnswer(findings=[]))
@@ -648,19 +700,36 @@ def test_analyze_emits_structured_json_telemetry_without_pii(
     assert "test-key-not-real" not in records[-1]
 
 
-def test_lifespan_shutdown_calls_gemini_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    closed = False
+def test_lifespan_shutdown_calls_gemini_close_and_rate_limiter_aclose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gemini_closed = False
+    limiter_closed = False
 
     async def fake_close() -> None:
-        nonlocal closed
-        closed = True
+        nonlocal gemini_closed
+        gemini_closed = True
+
+    class _ClosableLimiter:
+        async def allow(self, key: str, limit: int) -> bool:
+            return True
+
+        async def clear(self) -> None:
+            return None
+
+        async def aclose(self) -> None:
+            nonlocal limiter_closed
+            limiter_closed = True
 
     monkeypatch.setattr(app_mod, "load", lambda: None)
     monkeypatch.setattr(app_mod, "close", fake_close)
+    monkeypatch.setattr(app_mod, "_rate_limiter", _ClosableLimiter())
     with TestClient(create_app()) as tc:
         assert tc.get("/healthz").status_code == 200
-        assert closed is False
-    assert closed is True
+        assert gemini_closed is False
+        assert limiter_closed is False
+    assert gemini_closed is True
+    assert limiter_closed is True
 
 
 def test_in_memory_rate_limiter_prunes_stale_buckets_and_enforces_limit(
@@ -671,27 +740,31 @@ def test_in_memory_rate_limiter_prunes_stale_buckets_and_enforces_limit(
     now = 1000.0
     monkeypatch.setattr(ratelimit.time, "monotonic", lambda: now)
 
-    limiter = ratelimit.InMemoryRateLimiter(window_seconds=60.0)
-    assert limiter.allow("ip-a", 2) is True
-    assert limiter.allow("ip-a", 2) is True
-    assert limiter.allow("ip-a", 2) is False
-    assert limiter.allow("ip-b", 2) is True
-    assert limiter.allow("ip-a", 0) is True  # limit <= 0 disables throttling
+    async def run() -> None:
+        nonlocal now
+        limiter = ratelimit.InMemoryRateLimiter(window_seconds=60.0)
+        assert await limiter.allow("ip-a", 2) is True
+        assert await limiter.allow("ip-a", 2) is True
+        assert await limiter.allow("ip-a", 2) is False
+        assert await limiter.allow("ip-b", 2) is True
+        assert await limiter.allow("ip-a", 0) is True  # limit <= 0 disables throttling
 
-    # Populate > 256 stale buckets and advance past the window to trigger pruning.
-    for i in range(260):
-        limiter.allow(f"stale-{i}", 5)
-    assert len(limiter._hits) > 256
+        # Populate > 256 stale buckets and advance past the window to trigger pruning.
+        for i in range(260):
+            await limiter.allow(f"stale-{i}", 5)
+        assert len(limiter._hits) > 256
 
-    now += 120.0
-    assert limiter.allow("fresh-ip", 2) is True
-    assert list(limiter._hits.keys()) == ["fresh-ip"]
+        now += 120.0
+        assert await limiter.allow("fresh-ip", 2) is True
+        assert list(limiter._hits.keys()) == ["fresh-ip"]
 
-    limiter.clear()
-    assert len(limiter._hits) == 0
+        await limiter.clear()
+        assert len(limiter._hits) == 0
+
+    asyncio.run(run())
 
 
-def test_redis_rate_limiter_atomic_window_and_fail_open(
+def test_redis_rate_limiter_async_window_fail_open_and_fail_closed(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     import sys
@@ -704,13 +777,19 @@ def test_redis_rate_limiter_atomic_window_and_fail_open(
             self._ttls = ttls
             self._ops: list[tuple[str, str, int | None]] = []
 
+        async def __aenter__(self) -> _FakePipe:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
         def incr(self, key: str) -> None:
             self._ops.append(("incr", key, None))
 
         def expire(self, key: str, ttl: int) -> None:
             self._ops.append(("expire", key, ttl))
 
-        def execute(self) -> list[int | bool]:
+        async def execute(self) -> list[int | bool]:
             out: list[int | bool] = []
             for op, key, arg in self._ops:
                 if op == "incr":
@@ -725,53 +804,106 @@ def test_redis_rate_limiter_atomic_window_and_fail_open(
         def __init__(self) -> None:
             self.store: dict[str, int] = {}
             self.ttls: dict[str, int] = {}
+            self.closed = False
 
         def pipeline(self, transaction: bool = True) -> _FakePipe:
             assert transaction is True
             return _FakePipe(self.store, self.ttls)
 
-        def scan_iter(self, match: str = "*"):
+        async def scan_iter(self, match: str = "*"):
             prefix = match.rstrip("*")
-            return [k for k in list(self.store) if k.startswith(prefix)]
+            for k in list(self.store):
+                if k.startswith(prefix):
+                    yield k
 
-        def delete(self, *keys: str) -> int:
+        async def delete(self, *keys: str) -> int:
             for k in keys:
                 self.store.pop(k, None)
             return len(keys)
 
+        async def aclose(self) -> None:
+            self.closed = True
+
     fake_redis = _FakeRedisClient()
-    limiter = ratelimit.RedisRateLimiter("redis://localhost:6379/0", window_seconds=60.0, client=fake_redis)
-    assert limiter.allow("203.0.113.5", 2) is True
-    assert limiter.allow("203.0.113.5", 2) is True
-    assert limiter.allow("203.0.113.5", 2) is False
-    assert any(k.startswith("darklens:rl:203.0.113.5:") for k in fake_redis.store)
-    assert all(ttl >= 60 for ttl in fake_redis.ttls.values())
 
-    limiter.clear()
-    assert fake_redis.store == {}
+    async def exercise_limiter() -> None:
+        limiter = ratelimit.RedisRateLimiter("redis://localhost:6379/0", window_seconds=60.0, client=fake_redis)
+        assert await limiter.allow("203.0.113.5", 2) is True
+        assert await limiter.allow("203.0.113.5", 2) is True
+        assert await limiter.allow("203.0.113.5", 2) is False
+        assert any(k.startswith("darklens:rl:203.0.113.5:") for k in fake_redis.store)
+        assert all(ttl >= 60 for ttl in fake_redis.ttls.values())
 
-    # Unreachable Redis fails open and logs a warning.
+        await limiter.clear()
+        assert fake_redis.store == {}
+
+        await limiter.aclose()
+        assert fake_redis.closed is True
+
+    asyncio.run(exercise_limiter())
+
+    # Unreachable Redis: fail-open (default) returns True and logs a warning.
     class _BrokenRedis:
         def pipeline(self, transaction: bool = True):
             raise ConnectionError("redis down")
 
     caplog.set_level(logging.WARNING, logger="backend.ratelimit")
-    broken = ratelimit.RedisRateLimiter("redis://bad:6379/0", client=_BrokenRedis())
-    assert broken.allow("203.0.113.5", 1) is True
+    broken_open = ratelimit.RedisRateLimiter("redis://bad:6379/0", fail_closed=False, client=_BrokenRedis())
+    assert asyncio.run(broken_open.allow("203.0.113.5", 1)) is True
     assert any("failing open" in r.getMessage() for r in caplog.records)
 
-    # build_rate_limiter() falls back cleanly when RATE_LIMIT_REDIS_URL is unset or redis isn't installed.
+    # Unreachable Redis: fail-closed raises RateLimiterUnavailableError and POST /analyze returns 503 + CORS.
+    caplog.clear()
+    broken_closed = ratelimit.RedisRateLimiter("redis://bad:6379/0", fail_closed=True, client=_BrokenRedis())
+    with pytest.raises(ratelimit.RateLimiterUnavailableError):
+        asyncio.run(broken_closed.allow("203.0.113.5", 1))
+    assert any("failing closed" in r.getMessage() for r in caplog.records)
+
+    fail_closed_client = TestClient(create_app(rate_limit=5, rate_limiter=broken_closed))
+    resp_503 = fail_closed_client.post("/analyze", json=SALE, headers={"Origin": EXTENSION_ORIGIN})
+    assert resp_503.status_code == 503
+    assert resp_503.json() == {"detail": "Rate limiter unavailable."}
+    assert resp_503.headers.get("retry-after") == "5"
+    assert resp_503.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+    assert resp_503.headers.get("x-request-id")
+    assert resp_503.headers.get("x-content-type-options") == "nosniff"
+    assert resp_503.headers.get("cache-control") == "no-store"
+
+    # build_rate_limiter() honours RATE_LIMIT_REDIS_URL, redis.asyncio availability, and RATE_LIMIT_FAIL_CLOSED.
     monkeypatch.delenv("RATE_LIMIT_REDIS_URL", raising=False)
+    monkeypatch.delenv("RATE_LIMIT_FAIL_CLOSED", raising=False)
     assert isinstance(ratelimit.build_rate_limiter(), ratelimit.InMemoryRateLimiter)
 
     monkeypatch.setenv("RATE_LIMIT_REDIS_URL", "redis://localhost:6379/0")
     monkeypatch.setitem(sys.modules, "redis", None)
+    monkeypatch.setitem(sys.modules, "redis.asyncio", None)
     assert isinstance(ratelimit.build_rate_limiter(), ratelimit.InMemoryRateLimiter)
 
-    fake_mod = SimpleNamespace(Redis=SimpleNamespace(from_url=lambda *a, **kw: fake_redis))
-    monkeypatch.setitem(sys.modules, "redis", fake_mod)
-    built = ratelimit.build_rate_limiter()
-    assert isinstance(built, ratelimit.RedisRateLimiter)
+    # When RATE_LIMIT_FAIL_CLOSED=1 and redis.asyncio is missing, return fail-closed RedisRateLimiter (503).
+    monkeypatch.setenv("RATE_LIMIT_FAIL_CLOSED", "1")
+    built_missing_closed = ratelimit.build_rate_limiter()
+    assert isinstance(built_missing_closed, ratelimit.RedisRateLimiter)
+    assert built_missing_closed.fail_closed is True
+    missing_dep_client = TestClient(create_app(rate_limit=5, rate_limiter=built_missing_closed))
+    missing_resp = missing_dep_client.post("/analyze", json=SALE, headers={"Origin": EXTENSION_ORIGIN})
+    assert missing_resp.status_code == 503
+    assert missing_resp.headers.get("retry-after") == "5"
+    assert missing_resp.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+
+    fake_aio = SimpleNamespace(Redis=SimpleNamespace(from_url=lambda *a, **kw: fake_redis))
+    fake_pkg = SimpleNamespace(asyncio=fake_aio)
+    monkeypatch.setitem(sys.modules, "redis", fake_pkg)
+    monkeypatch.setitem(sys.modules, "redis.asyncio", fake_aio)
+
+    monkeypatch.setenv("RATE_LIMIT_FAIL_CLOSED", "0")
+    built_open = ratelimit.build_rate_limiter()
+    assert isinstance(built_open, ratelimit.RedisRateLimiter)
+    assert built_open.fail_closed is False
+
+    monkeypatch.setenv("RATE_LIMIT_FAIL_CLOSED", "true")
+    built_closed = ratelimit.build_rate_limiter()
+    assert isinstance(built_closed, ratelimit.RedisRateLimiter)
+    assert built_closed.fail_closed is True
 
 
 def test_rate_limiter_only_counts_post_analyze_not_options_or_healthz() -> None:

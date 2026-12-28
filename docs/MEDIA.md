@@ -1,6 +1,8 @@
 # DarkLens Visual Showcase & Media Guide (`docs/MEDIA.md`)
 
-Every image, animation, and video in `docs/media/` is genuinely rendered by headless Google Chrome (`scripts/capture-readme-media.mjs`) against the actual DarkLens application — zero hand-edited mockups, zero fabricated outputs, zero external video binaries, and zero real user PII.
+Every image, animation, and video in `docs/media/` is rendered by headless Google Chrome (`scripts/capture-readme-media.mjs`) against the DarkLens application — no hand-edited mockups, no external video binaries, and no real shopper PII.
+
+> **Fixture Scope Note:** All captures below run against the 5 synthetic local demo pages (`demo/*.html`), not live authenticated storefronts. Similarly, the 12 Chrome E2E merchant fixtures (`tests/e2e/real_checkout_fixtures.test.js`) are **synthetic HTML reproductions** modeling Indian checkout DOM patterns (Amazon.in, Flipkart, BookMyShow, MakeMyTrip, Zepto/Blinkit shapes), not live authenticated merchant page captures.
 
 ---
 
@@ -9,7 +11,7 @@ Every image, animation, and video in `docs/media/` is genuinely rendered by head
 | Media Files | How They Were Captured | What Runs Live vs. Replay |
 |---|---|---|
 | `01`–`10`, `darklens-demo.gif` | Real Chrome rendering `demo-sandbox.html` against the 5 synthetic demo shops (`demo/*.html`) | **Live** `extension/core/` DOM extractor (`parse.js`, `domWalk.js`, `piiRegions.js`, `highlight.js`, `extract.js`), **live** `#111827` masked canvas renderer, **live** integer-paise arithmetic & countdown timer checks, and **recorded** Gemini wording replay (`demo-sandbox-engine.js`) |
-| `darklens-walkthrough.webm` | Real Chrome recording a `1280×880 @ 30fps` canvas compositor (`HTMLCanvasElement.captureStream(30)` + `MediaRecorder`, VP9/VP8 WebM) directly from the 6 freshly captured `@2x` screenshots (`01`, `02`, `03`, `04`, `05`, `09`) | Composed entirely from the genuine Chrome frames above with `400 ms` alpha crossfades and a bottom step-caption/progress ribbon — zero FFmpeg, zero external binaries, zero synthetic mockups |
+| `darklens-walkthrough.webm` | Real Chrome recording a `1280×880 @ 30fps` canvas compositor (`HTMLCanvasElement.captureStream(30)` + `MediaRecorder`, VP9/VP8 WebM) directly from the 6 freshly captured `@2x` screenshots (`01`, `02`, `03`, `04`, `05`, `09`) | Composed from the headless Chrome frames above with `400 ms` alpha crossfades and a bottom step-caption/progress ribbon — no FFmpeg or external binaries |
 | `11-options-readyz-check.png` | Real Chrome rendering `extension/options.html` probing a live local FastAPI server (`backend/app.py`) | **Live** `GET /readyz` probe against the actual FastAPI backend (honestly showing `Gemini: not configured` when captured without `GEMINI_API_KEY`) |
 | `12-evidence-report-html.png` | Real Chrome rendering the HTML string produced by `ui/components/exportReport.js` | **Live** `DarkLensExport.toPrintableHtml(DarkLensExport.buildReport(...))` from the completed KoraClub checkout + Before/After recheck |
 | `13`, `14` | Real Chrome rendering `preview.html` (standalone UI harness) | Explicitly labeled **UI Preview** states verifying error recovery (`BACKEND_TIMEOUT_8S` + Local-Only Mode fallback) and ultra-narrow `320px` responsive stacking |
@@ -21,7 +23,7 @@ Every image, animation, and video in `docs/media/` is genuinely rendered by head
 ### HD Video Walkthrough (1280×880 @ 30fps WebM)
 
 - **File:** [`docs/media/darklens-walkthrough.webm`](media/darklens-walkthrough.webm) (`1280×880`, `30 fps`, `~18.4 s`, VP9/VP8 WebM, `1.2 Mbps` target bitrate, smooth `400 ms` crossfades, `#020617` bottom caption & progress ribbon)
-- **Playback:** Open [`media/darklens-walkthrough.webm`](media/darklens-walkthrough.webm) directly in Google Chrome, Edge, Firefox, Safari 17.4+, VLC, or any HTML5 `<video>` player. On GitHub Markdown pages where local `.webm` files do not inline-autoplay, click the file link to view/download the crisp HD recording, or preview the inline looping GIF right below.
+- **Playback:** Open [`media/darklens-walkthrough.webm`](media/darklens-walkthrough.webm) directly in Google Chrome, Edge, Firefox, Safari 17.4+, VLC, or any HTML5 `<video>` player. On GitHub Markdown pages where local `.webm` files do not inline-autoplay, click the file link to view or download the WebM recording, or preview the inline looping GIF below.
 
 | Step | Source `@2x` Frame | Walkthrough Caption |
 | :---: | --- | --- |
@@ -57,13 +59,13 @@ Every image, animation, and video in `docs/media/` is genuinely rendered by head
 | **04** | ![Before & After Standard Recheck](media/04-before-after-standard.png) | **Standard Opt-Out Recheck (`−₹399`):** After the shopper unticks `Protect+` themselves (`Pay ₹1,048`), DarkLens re-reads the checkout and verifies `₹1,447 → ₹1,048` (`−₹399 today`, renewal drops `₹1,398/yr → ₹999/yr`). |
 | **05** | ![Coupled Bundle Discount Delta](media/05-before-after-bundle-delta.png) | **Coupled Bundle Discount Loss (`demo/checkout-bundle.html`):** When removing `Protect+` causes the store to drop a `₹51` bundle discount (`₹1,447 → ₹1,099`), DarkLens catches the discrepancy between predicted (`₹399`) and observed (`₹348`) savings (`−₹51 discount dropped`). |
 | **06** | ![PII Redaction Diff](media/06-pii-redaction-diff.png) | **PII Redaction Diff (`Before & After → PII redaction`):** Transparent row-by-row proof that every typed input is `[EXCLUDED_INPUT]` (never read) while price rows and totals stay visible. |
-| **07** | ![Honest Clean Control Store](media/07-honest-checkout-clean.png) | **Clean Control Page (`demo/checkout-honest.html`):** One-time purchase (`Tarang Books`, `₹1,300` with unticked gift wrap) produces a calm **Nothing flagged on this page** state with zero false alarms, explicit coverage limits, and JSON/HTML report export. |
+| **07** | ![Honest Clean Control Store](media/07-honest-checkout-clean.png) | **Clean Control Page (`demo/checkout-honest.html`):** One-time purchase (`Tarang Books`, `₹1,300` with unticked gift wrap) produces a **Nothing flagged on this page** state with 0 findings on this synthetic control, explicit coverage limits, and JSON/HTML report export. |
 
 ### 3. Deterministic Cross-Reload Sale Timer Verification
 
 | # | Preview | What It Demonstrates |
 | :---: | --- | --- |
-| **08** | ![Sale A Honest Timer](media/08-sale-a-honest-timer.png) | **Honest Countdown (`demo/sale-a.html`):** After advancing past expiry, the offer genuinely ends and the price rises `₹499 → ₹699` — verified `Consistent` under **What we checked**. |
+| **08** | ![Sale A Honest Timer](media/08-sale-a-honest-timer.png) | **Honest Countdown (`demo/sale-a.html`):** After advancing past expiry, the offer ends and the price rises `₹499 → ₹699` — marked `Consistent` under **What we checked**. |
 | **09** | ![Sale B Resetting Timer Suspicious](media/09-sale-b-fake-timer-suspicious.png) | **Resetting Countdown (`demo/sale-b.html`, +6 min reload):** Reloading resets the timer back to `15:00` while the clock advances 6 minutes — deterministic timer math flags `The end of the sale moved 6 min later` (`Suspected`). |
 | **10** | ![Sale B Past Expiry Contradicted](media/10-sale-b-fake-timer-contradicted.png) | **Expired Countdown Contradicted (`demo/sale-b.html`, past deadline):** Countdown hits `00:00` past the 15 s grace window while price stays `₹499` — escalated to high-impact `Contradicted`. |
 

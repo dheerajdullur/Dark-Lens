@@ -8,7 +8,7 @@
  * Classic namespaced scripts, no ES modules, no build step. Load core/parse.js, core/payload.js,
  * core/store.js, core/api.js, core/mask.js, core/tabReader.js, then adapters/errors.js, the four
  * adapters and this file. Nothing here imports mock-data: no sample value can reach a real scan. */
-(function (root) {
+(function (/** @type {any} */ root) {
   "use strict";
 
   function normalizeBackendUrl(raw) {

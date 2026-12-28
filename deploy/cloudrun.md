@@ -2,7 +2,7 @@
 
 This guide deploys the stateless DarkLens FastAPI backend (`Dockerfile`) to **Google Cloud Run** with Secret Manager credentials, proxy-aware per-IP rate limiting, `/readyz` + `/healthz` probes, and Chrome Extension Options pairing.
 
-> **Security defaults:** The production container runs as a non-root `runner` user, ships zero dev/test packages, enforces a 5 MiB streaming body cap, sets `store=False` on Gemini requests, and never logs request bodies or page text.
+> **Security defaults & verification scope:** The production container runs as a non-root `runner` user, ships zero dev/test packages, enforces a 5 MiB streaming body cap, sets `store=False` on Gemini requests, and never logs request bodies or page text. Automated CI builds the Docker image and verifies the runtime imports, while live Cloud Run deployment and Redis connectivity are verified manually in your own GCP project.
 
 ---
 
@@ -152,9 +152,12 @@ Expected `/readyz` response:
 
 By default, DarkLens applies an in-memory per-IP sliding window (`RATE_LIMIT_PER_MIN=60`) inside each Cloud Run instance. When scaling across multiple instances (`--max-instances > 1`), pair DarkLens with either or both of the following:
 
-### A. Shared Redis Rate Limiter (`RATE_LIMIT_REDIS_URL`)
+### A. Shared Async Redis Rate Limiter (`RATE_LIMIT_REDIS_URL`)
 
-DarkLens natively supports Redis-backed fixed-window rate limiting (`backend/ratelimit.py` → `RedisRateLimiter`, with fail-open resilience if Redis is briefly unreachable) across all Cloud Run instances when `RATE_LIMIT_REDIS_URL` is configured (e.g., **Google Cloud Memorystore for Redis** over Direct VPC egress, or a TLS-secured managed Redis instance `rediss://...`). Note that `redis` is imported lazily, so include `redis` in your production dependencies if you enable `RATE_LIMIT_REDIS_URL`:
+DarkLens includes an async Redis-backed fixed-window rate limiter (`backend/ratelimit.py` → `RedisRateLimiter`, built on `redis.asyncio` so Redis calls never block FastAPI's event loop) across Cloud Run instances when `RATE_LIMIT_REDIS_URL` is configured (for example, **Google Cloud Memorystore for Redis** over Direct VPC egress, or a TLS-secured managed Redis instance `rediss://...`):
+
+- **Optional dependency (`pip install ".[redis]"`):** `redis` is imported lazily and is declared as an optional extra in `pyproject.toml`. Note that `requirements.lock` intentionally excludes `redis` to keep default single-instance container builds lean; if you enable `RATE_LIMIT_REDIS_URL`, install the extra (`pip install ".[redis]"`) or add `redis` to your container build before deploying.
+- **Failure policy (`RATE_LIMIT_FAIL_CLOSED`):** By default (`RATE_LIMIT_FAIL_CLOSED=0`), the limiter fails open if Redis is briefly unreachable so shopper scans are not blocked by a transient cache outage. Set `RATE_LIMIT_FAIL_CLOSED=1` to fail closed and return HTTP `503 Service Unavailable` whenever Redis cannot be reached.
 
 ```bash
 printf '%s' "rediss://default:PASSWORD@HOST:6379/0" | \
@@ -174,8 +177,11 @@ gcloud run services update "${SERVICE}" \
   --region="${REGION}" \
   --project="${PROJECT_ID}" \
   --update-secrets="RATE_LIMIT_REDIS_URL=darklens-redis-url:latest" \
+  --update-env-vars="RATE_LIMIT_FAIL_CLOSED=0" \
   --quiet
 ```
+
+*(Change `RATE_LIMIT_FAIL_CLOSED=1` above if your deployment requires strict HTTP `503` rejection during Redis outages.)*
 
 ### B. Edge Protection with Google Cloud Armor
 

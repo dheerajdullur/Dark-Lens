@@ -6,11 +6,18 @@
     "checkJs": true,
     "noEmit": true,
     "strict": false,
+    "alwaysStrict": true,
+    "noImplicitThis": true,
+    "strictBindCallApply": true,
+    "strictFunctionTypes": true,
+    "noUnusedLocals": false,
     "skipLibCheck": true
   },
   "include": [
     "services/**/*.js",
-    "extension/core/**/*.js"
+    "extension/core/**/*.js",
+    "extension/adapters/**/*.js",
+    "ui/**/*.js"
   ],
   "exclude": [
     "node_modules",
