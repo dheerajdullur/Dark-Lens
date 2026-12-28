@@ -301,6 +301,10 @@ Every HTTP response attaches `X-Request-ID` (echoed if valid `[A-Za-z0-9._-]{1,6
 
 ## Testing, Verification Boundaries & Author-Curated Benchmark
 
+**Independent text benchmark.** The offline scarcity detector reached 88.0% precision and 56.7% recall across 1,090 distinct shopping-site messages. It missed 151 of 349 low-stock or high-demand messages. [Method, limitations and reproduction](eval/RESULTS.md#independent-scarcity-test).
+
+[Report a missed or incorrect finding](https://github.com/dheerajdullur/Dark-Lens/issues/new?template=checkout-feedback.yml) using invented examples only. GitHub issues are public.
+
 ```bash
 # Backend lint, static typing, unit tests, and 60-case offline deterministic check (no API key)
 ruff check backend eval tests
@@ -385,6 +389,8 @@ Measured live on the 60-case author-curated synthetic corpus (`gemini-helium` + 
 ---
 
 ## Security, Self-Hosting & Contributing
+
+Read [how DarkLens handles your data](PRIVACY.md) before using it on a real checkout.
 
 - **Security & Privacy:** See [`SECURITY.md`](SECURITY.md) for the full threat model, privacy boundaries, and vulnerability reporting process.
 - **Optional Self-Hosting (Docker / Cloud Run):** Production non-root [`Dockerfile`](Dockerfile), Knative manifest [`deploy/service.yaml`](deploy/service.yaml), and optional step-by-step guide in [`deploy/cloudrun.md`](deploy/cloudrun.md) (no public shared API endpoint is hosted by default).
