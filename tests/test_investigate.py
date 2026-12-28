@@ -15,11 +15,17 @@ from backend import app as app_mod
 from backend import gemini_client, investigate
 from backend.investigate import (
     ArchivedPricePoint,
+    CrossStoreOffer,
+    DealAssessment,
     DomainTrust,
     InvestigateRequest,
     StoreTransparency,
     WaybackSummary,
     WebFootprint,
+    _GEMINI_TIMEOUT_SECONDS,
+    _PRICE_SEARCH_INSTRUCTION,
+    _REPUTATION_SEARCH_INSTRUCTION,
+    _parse_inr_to_paise,
     clean_public_url,
     extract_archived_price_paise,
     extract_root_domain,
@@ -407,14 +413,17 @@ def test_lookup_web_footprint_parses_fenced_json_filters_unsafe_and_extracts_sou
     monkeypatch.setattr(gemini_client, "_get_client", lambda api_key: _FakeClient())
 
     res = asyncio.run(lookup_web_footprint("example.com", "Vitamin C Serum", 159900))
+    assert _GEMINI_TIMEOUT_SECONDS == 9.0
     assert res.status == "found"
     assert res.reputation_notes == [
         "Brand sells through its website and major marketplaces.",
         "Independent buyers mention standard 4-6 day shipping.",
     ]
     assert len(res.cross_store_offers) == 2
-    assert res.cross_store_offers[0].url == "https://www.amazon.in/dp/B001"
-    assert res.cross_store_offers[1].url is None
+    assert res.cross_store_offers[0].store == "Unsafe HTTP Store"
+    assert res.cross_store_offers[0].url is None
+    assert res.cross_store_offers[1].store == "Amazon India"
+    assert res.cross_store_offers[1].url == "https://www.amazon.in/dp/B001"
     assert [(s.title, s.url) for s in res.sources] == [
         ("Amazon", "https://www.amazon.in/dp/B001"),
         ("Reddit", "https://www.reddit.com/r/india/comments/1"),
@@ -423,6 +432,163 @@ def test_lookup_web_footprint_parses_fenced_json_filters_unsafe_and_extracts_sou
     assert getattr(cfg, "response_schema", None) is None
     assert getattr(cfg, "store", None) is False
     assert cfg.tools and cfg.tools[0].google_search is not None
+
+
+def test_lookup_web_footprint_two_calls_sanitize_inr_outliers_dedup_sort_and_merge_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    price_payload = json.dumps(
+        {
+            "cross_store_offers": [
+                {"store": "Flipkart", "price_text": "₹1,699", "price_paise": None, "pack_note": "Pack of 2", "url": "https://www.flipkart.com/p/1"},
+                {"store": "flipkart", "price_text": "₹1,699", "price_paise": 169900, "url": "https://www.flipkart.com/p/dup"},
+                {"store": "Nykaa", "price_text": "Rs. 249.50", "price_paise": None, "pack_note": "guaranteed 100% legit", "url": "https://www.nykaa.com/p/1"},
+                {"store": "Amazon.in", "price_text": "₹499", "price_paise": 0, "url": "https://www.amazon.in/dp/B002"},
+                {"store": "JioMart", "price_text": "INR 599/-", "price_paise": False, "url": "https://www.jiomart.com/p/1"},
+                {"store": "BigBasket", "price_text": "₹450", "price_paise": 45000, "url": "https://www.bigbasket.com/p/1"},
+                {"store": "Blinkit", "price_text": "₹399", "price_paise": 39900, "url": "https://blinkit.com/p/1"},
+                # Unpriced / invalid entries that must be dropped
+                {"store": "Zepto", "price_text": "None", "price_paise": None},
+                {"store": "Swiggy", "price_text": "N/A", "price_paise": None},
+                {"store": "Croma", "price_text": "n/a", "price_paise": 50000},
+                {"store": "Tata CLiQ", "price_text": "Unknown", "price_paise": None},
+                {"store": "1mg", "price_text": "Unavailable", "price_paise": None},
+                {"store": "Ajio", "price_text": "Check site", "price_paise": None},
+                {"store": "Myntra", "price_text": "---", "price_paise": None},
+                {"store": "Reliance", "price_text": "See website", "price_paise": None},
+                # Extreme pack-mismatch outliers for current=₹500 (valid range ₹75..₹3,000)
+                {"store": "MiniSachet", "price_text": "₹49", "price_paise": 4900},
+                {"store": "BulkCarton", "price_text": "₹4,500", "price_paise": 450000},
+                # Unsafe store / price text
+                {"store": "Scam Store", "price_text": "₹500", "price_paise": 50000},
+                {"store": "CleanStore", "price_text": "₹500 guaranteed", "price_paise": 50000},
+            ]
+        }
+    )
+    rep_payload = json.dumps(
+        {
+            "reputation_notes": [
+                "Owned by an Indian FMCG parent company.",
+                "Listed across multiple major marketplaces.",
+            ]
+        }
+    )
+
+    price_response = SimpleNamespace(
+        text=price_payload,
+        candidates=[
+            SimpleNamespace(
+                grounding_metadata=SimpleNamespace(
+                    grounding_chunks=[
+                        SimpleNamespace(web=SimpleNamespace(title="Amazon.in", uri="https://www.amazon.in/dp/B002")),
+                    ]
+                )
+            )
+        ],
+    )
+    rep_response = SimpleNamespace(
+        text=rep_payload,
+        candidates=[
+            SimpleNamespace(
+                grounding_metadata=SimpleNamespace(
+                    grounding_chunks=[
+                        SimpleNamespace(web=SimpleNamespace(title="Amazon.in", uri="https://www.amazon.in/dp/B002")),
+                        SimpleNamespace(web=SimpleNamespace(title="Economic Times", uri="https://economictimes.indiatimes.com/brand")),
+                    ]
+                )
+            )
+        ],
+    )
+
+    class _FakeDualClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(models=SimpleNamespace(generate_content=self._gen))
+
+        async def _gen(self, *, model, contents, config):
+            calls.append(config.system_instruction)
+            if config.system_instruction == _PRICE_SEARCH_INSTRUCTION:
+                return price_response
+            if config.system_instruction == _REPUTATION_SEARCH_INSTRUCTION:
+                return rep_response
+            raise AssertionError("Unexpected system instruction")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(gemini_client, "_get_client", lambda api_key: _FakeDualClient())
+
+    res = asyncio.run(lookup_web_footprint("yogabar.in", "Yoga Bar High Protein Oats 400g", 50000))
+    assert set(calls) == {_PRICE_SEARCH_INSTRUCTION, _REPUTATION_SEARCH_INSTRUCTION}
+    assert res.status == "found"
+    # Sorted ascending, capped at 5, deduplicated, outliers & unpriced dropped
+    assert [(o.store, o.price_paise) for o in res.cross_store_offers] == [
+        ("Nykaa", 24950),
+        ("Blinkit", 39900),
+        ("BigBasket", 45000),
+        ("Amazon.in", 49900),
+        ("JioMart", 59900),
+    ]
+    # Unsafe pack_note stripped
+    assert res.cross_store_offers[0].pack_note is None
+    # Sources merged across both responses and deduplicated
+    assert [(s.title, s.url) for s in res.sources] == [
+        ("Amazon.in", "https://www.amazon.in/dp/B002"),
+        ("Economic Times", "https://economictimes.indiatimes.com/brand"),
+    ]
+    assert len(res.reputation_notes) == 2
+
+
+def test_lookup_web_footprint_offer_url_fallback_and_partial_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    price_payload = json.dumps(
+        {
+            "cross_store_offers": [
+                {"store": "Flipkart", "price_text": "₹1,699", "price_paise": None, "pack_note": "Pack of 2", "url": "https://www.flipkart.com/p/1"},
+                {"store": "Amazon.in", "price_text": "₹1,499", "price_paise": None, "url": "https://www.amazon.in/dp/B001"},
+            ]
+        }
+    )
+    price_response = SimpleNamespace(
+        text=price_payload,
+        candidates=[SimpleNamespace(grounding_metadata=SimpleNamespace(grounding_chunks=[]))],
+    )
+
+    class _PartialFailClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(models=SimpleNamespace(generate_content=self._gen))
+
+        async def _gen(self, *, model, contents, config):
+            if config.system_instruction == _REPUTATION_SEARCH_INSTRUCTION:
+                raise RuntimeError("reputation timeout")
+            return price_response
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(gemini_client, "_get_client", lambda api_key: _PartialFailClient())
+
+    res = asyncio.run(lookup_web_footprint("example.com", "Headphones", 159900))
+    assert res.status == "found"
+    assert res.reputation_notes == []
+    assert [(o.store, o.price_paise, o.pack_note) for o in res.cross_store_offers] == [
+        ("Amazon.in", 149900, None),
+        ("Flipkart", 169900, "Pack of 2"),
+    ]
+    # No grounding chunks -> unique valid https:// offer URLs used as fallback sources
+    assert [(s.title, s.url) for s in res.sources] == [
+        ("Amazon.in", "https://www.amazon.in/dp/B001"),
+        ("Flipkart", "https://www.flipkart.com/p/1"),
+    ]
+
+
+def test_parse_inr_to_paise_cases() -> None:
+    assert _parse_inr_to_paise("₹1,699") == 169900
+    assert _parse_inr_to_paise("Rs. 249.50") == 24950
+    assert _parse_inr_to_paise("INR 1,25,000/-") == 12500000
+    assert _parse_inr_to_paise("None") is None
+    assert _parse_inr_to_paise("N/A") is None
+    assert _parse_inr_to_paise("Check site") is None
+    assert _parse_inr_to_paise("---") is None
+    assert _parse_inr_to_paise("No price") is None
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +611,7 @@ def test_synthesize_verdict_bands_and_price_comparison() -> None:
         median_paise=130000,
         summary="Found 2 prices.",
     )
-    band, headline, takeaway, note, checks, limits = synthesize_verdict(
+    band, headline, takeaway, note, deal, checks, limits = synthesize_verdict(
         established_domain,
         wayback_prices,
         WebFootprint(status="no_results"),
@@ -454,11 +620,163 @@ def test_synthesize_verdict_bands_and_price_comparison() -> None:
         reference_price_paise=240000,
     )
     assert band == "established_footprint"
+    assert isinstance(deal, DealAssessment)
+    assert deal.verdict_code == "above_archived"
+    assert deal.claimed_discount_pct == 33
+    assert deal.real_discount_pct is None
     assert len(checks) == 5
     assert "₹300 above" in (note or "")
     assert "Pack sizes, variants, or bundles" in (note or "")
     assert any("cannot verify live stock" in lim for lim in limits)
     assert "scam" not in (headline + takeaway).lower()
+
+
+def test_deal_assessment_all_verdict_codes_and_mrp_inflation() -> None:
+    domain = DomainTrust(domain="brand.in", status="established", summary="Old domain.")
+    transparency = StoreTransparency(is_https=True, has_returns_policy=True, has_contact_info=True)
+    empty_wb = WaybackSummary(status="none", summary="No archive.")
+
+    # 1. overpriced_vs_market
+    web_cheaper = WebFootprint(
+        status="found",
+        cross_store_offers=[
+            CrossStoreOffer(store="Flipkart", price_text="₹1,199", price_paise=119900),
+            CrossStoreOffer(store="Amazon.in", price_text="₹1,349", price_paise=134900),
+        ],
+    )
+    wb_past = WaybackSummary(
+        status="prices_found",
+        min_paise=125000,
+        max_paise=145000,
+        median_paise=135000,
+        prices=[ArchivedPricePoint(date="2024-05-01", price_paise=135000, archive_url="https://web.archive.org/web/1/x")],
+        summary="Archived.",
+    )
+    _, _, _, _, over, _, _ = synthesize_verdict(domain, wb_past, web_cheaper, transparency, 159900, None)
+    assert over.verdict_code == "overpriced_vs_market"
+    assert over.headline == "Cheaper on other stores today"
+    assert over.market_lowest_store == "Flipkart"
+    assert over.market_lowest_paise == 119900
+    assert over.market_offer_count == 2
+    assert "₹400" in over.summary
+    assert "pack size" in over.summary.lower()
+
+    # 2. good_deal (below archived median + market)
+    web_higher = WebFootprint(
+        status="found",
+        cross_store_offers=[
+            CrossStoreOffer(store="Amazon.in", price_text="₹1,399", price_paise=139900),
+            CrossStoreOffer(store="Flipkart", price_text="₹1,499", price_paise=149900),
+        ],
+    )
+    _, _, _, _, good_both, _, _ = synthesize_verdict(domain, wb_past, web_higher, transparency, 119900, 199900)
+    assert good_both.verdict_code == "good_deal"
+    assert good_both.headline == "Strong price drop vs past & market"
+    assert good_both.claimed_discount_pct == 40
+    assert good_both.real_discount_pct == 11
+
+    # 2b. good_deal (below live market median, no archive)
+    web_spread = WebFootprint(
+        status="found",
+        cross_store_offers=[
+            CrossStoreOffer(store="Amazon.in", price_text="₹999", price_paise=99900),
+            CrossStoreOffer(store="Flipkart", price_text="₹1,299", price_paise=129900),
+            CrossStoreOffer(store="Croma", price_text="₹1,399", price_paise=139900),
+        ],
+    )
+    _, _, _, _, good_mkt, _, _ = synthesize_verdict(domain, empty_wb, web_spread, transparency, 102000, None)
+    assert good_mkt.verdict_code == "good_deal"
+    assert good_mkt.headline == "Below current market prices"
+    assert good_mkt.real_discount_pct == round((1 - 102000 / 129900) * 100)
+
+    # 3. fair_price — Yoga Bar market-vs-archive case
+    yb_wb = WaybackSummary(
+        status="prices_found",
+        min_paise=21000,
+        max_paise=24900,
+        median_paise=22500,
+        prices=[ArchivedPricePoint(date="2023-08-01", price_paise=22500, archive_url="https://web.archive.org/web/1/yb")],
+        summary="Archived.",
+    )
+    yb_web = WebFootprint(
+        status="found",
+        cross_store_offers=[
+            CrossStoreOffer(store="Blinkit", price_text="₹285", price_paise=28500),
+            CrossStoreOffer(store="Amazon.in", price_text="₹299", price_paise=29900),
+            CrossStoreOffer(store="BigBasket", price_text="₹305", price_paise=30500),
+        ],
+    )
+    _, _, _, _, yb_deal, _, _ = synthesize_verdict(domain, yb_wb, yb_web, transparency, 29500, 35000)
+    assert yb_deal.verdict_code == "fair_price"
+    assert yb_deal.headline == "In line with market · above past archive"
+    assert "₹285–₹305" in yb_deal.summary
+    assert "₹225" in yb_deal.summary
+    assert "pack size" in yb_deal.summary.lower()
+
+    # 3b. fair_price — in line with current market (no archive)
+    _, _, _, _, fair_mkt, _, _ = synthesize_verdict(domain, empty_wb, yb_web, transparency, 29500, None)
+    assert fair_mkt.verdict_code == "fair_price"
+    assert fair_mkt.headline == "In line with current market"
+
+    # 4. above_archived (no live offers)
+    _, _, _, _, above_arch, _, _ = synthesize_verdict(domain, yb_wb, WebFootprint(status="no_results"), transparency, 29500, None)
+    assert above_arch.verdict_code == "above_archived"
+    assert above_arch.headline == "Above archived price"
+    assert "No live cross-store prices" in above_arch.summary
+
+    # 4b. good_deal / fair_price from archive only
+    _, _, _, _, below_arch, _, _ = synthesize_verdict(domain, yb_wb, WebFootprint(status="no_results"), transparency, 19900, None)
+    assert below_arch.verdict_code == "good_deal"
+    assert below_arch.headline == "Below archived price"
+    _, _, _, _, eq_arch, _, _ = synthesize_verdict(domain, yb_wb, WebFootprint(status="no_results"), transparency, 22500, None)
+    assert eq_arch.verdict_code == "fair_price"
+    assert eq_arch.headline == "Matches archived price"
+
+    # 5. limited_data
+    _, _, _, _, limited, _, _ = synthesize_verdict(domain, empty_wb, WebFootprint(status="no_results"), transparency, None, None)
+    assert limited.verdict_code == "limited_data"
+
+    # MRP inflation flag — boAt case (₹4,490 MRP vs ₹1,499 observed max)
+    boat_wb = WaybackSummary(
+        status="prices_found",
+        min_paise=109900,
+        max_paise=149900,
+        median_paise=129900,
+        prices=[ArchivedPricePoint(date="2024-02-01", price_paise=129900, archive_url="https://web.archive.org/web/1/boat")],
+        summary="Archived.",
+    )
+    boat_web = WebFootprint(
+        status="found",
+        cross_store_offers=[
+            CrossStoreOffer(store="Amazon.in", price_text="₹1,299", price_paise=129900),
+            CrossStoreOffer(store="Flipkart", price_text="₹1,399", price_paise=139900),
+        ],
+    )
+    _, _, _, _, boat_deal, _, _ = synthesize_verdict(domain, boat_wb, boat_web, transparency, 129900, 449000)
+    assert boat_deal.mrp_inflation_flag is True
+    assert boat_deal.mrp_inflation_note is not None
+    assert "₹4,490" in boat_deal.mrp_inflation_note
+    assert "₹1,499" in boat_deal.mrp_inflation_note
+    assert boat_deal.claimed_discount_pct == 71
+    assert boat_deal.real_discount_pct is None
+
+    # MRP inflation negative case (gap under ₹200 even if ratio >= 1.35)
+    small_wb = WaybackSummary(status="none", summary="None.")
+    small_web = WebFootprint(
+        status="found",
+        cross_store_offers=[CrossStoreOffer(store="Amazon.in", price_text="₹200", price_paise=20000)],
+    )
+    _, _, _, _, small_deal, _, _ = synthesize_verdict(domain, small_wb, small_web, transparency, 18000, 35000)
+    assert small_deal.mrp_inflation_flag is False
+    assert small_deal.mrp_inflation_note is None
+
+    # Epistemic guardrails on all generated copy
+    all_copy = " ".join(
+        d.headline + " " + d.summary + " " + (d.mrp_inflation_note or "")
+        for d in (over, good_both, good_mkt, yb_deal, fair_mkt, above_arch, below_arch, eq_arch, limited, boat_deal)
+    ).lower()
+    for banned in ("scam", "fraud", "fake", "illegal", "cheating", "guaranteed", "100% legit"):
+        assert banned not in all_copy
 
     new_domain = DomainTrust(domain="fresh.shop", status="very_new", summary="New.")
     band_new, *_ = synthesize_verdict(
@@ -509,15 +827,32 @@ def test_investigate_offer_caches_results_and_skips_all_unavailable(
     monkeypatch.setattr(investigate, "lookup_wayback", fake_wayback)
     monkeypatch.setattr(investigate, "lookup_web_footprint", fake_web)
 
-    req1 = InvestigateRequest(url="https://www.brand.in/products/shoe?utm_source=ig", current_price_paise=199900)
-    req2 = InvestigateRequest(url="https://www.brand.in/products/shoe?fbclid=xyz", current_price_paise=199900)
+    req1 = InvestigateRequest(
+        url="https://www.brand.in/products/shoe?utm_source=ig",
+        current_price_paise=199900,
+        reference_price_paise=299900,
+    )
+    req2 = InvestigateRequest(
+        url="https://www.brand.in/products/shoe?fbclid=xyz",
+        current_price_paise=199900,
+        reference_price_paise=299900,
+    )
+    req3_diff_mrp = InvestigateRequest(
+        url="https://www.brand.in/products/shoe",
+        current_price_paise=199900,
+        reference_price_paise=499900,
+    )
 
     first = asyncio.run(investigate_offer(req1))
     second = asyncio.run(investigate_offer(req2))
+    third = asyncio.run(investigate_offer(req3_diff_mrp))
     assert first.cached is False
     assert second.cached is True
+    assert third.cached is False
     assert first.overall_band == "established_footprint"
-    assert calls == {"rdap": 1, "wayback": 1, "web": 1}
+    assert first.deal_assessment.claimed_discount_pct == 33
+    assert third.deal_assessment.claimed_discount_pct == 60
+    assert calls == {"rdap": 2, "wayback": 2, "web": 2}
 
     investigate.clear_cache()
     unavail_calls = 0

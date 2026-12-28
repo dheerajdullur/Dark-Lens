@@ -1024,3 +1024,79 @@ test("shield.investigate runs on live public HTTPS products, blocks private/loop
   assert.ok(offlineRes.report);
   assert.match(offlineRes.investigationError, /Could not reach/i);
 });
+
+test("page_type product is accepted, masks screenshot like checkout, sends to /analyze, and adds honest limitation", async () => {
+  const productPage = {
+    page_type: "product",
+    url: "https://shop.example.in/products/kettle",
+    title: "Steel Kettle",
+    time_ms: 1798436400000,
+    timer_seconds: 0,
+    timer_control: null,
+    price: "₹1,299",
+    displayed_total: null,
+    total_control: null,
+    controls: [
+      { id: "c1", text: "Steel Kettle ₹1,299", kind: "text", font_px: 20, contrast: 14 },
+      { id: "c2", text: "Add to Cart", kind: "button", font_px: 14, contrast: 12 },
+      { id: "c3", text: "2-year Warranty Protection ₹299", kind: "checkbox", checked: true, font_px: 13, contrast: 10 }
+    ],
+    lines: [],
+    private_regions: [
+      { x: 10, y: 20, width: 200, height: 30, kind: "input", inputType: "text", label: "Pincode", toggleable: false },
+      { x: 10, y: 80, width: 120, height: 16, kind: "text", label: "Email address", pattern: "email", toggleable: true }
+    ],
+    viewport: { width: 1000, height: 700 }
+  };
+  const sent = [];
+  const { bundle, chrome } = bundleFor(productPage, async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      json: async () => ({
+        findings: [
+          { type: "basket_sneaking", control_id: "c3", quote: "2-year Warranty Protection ₹299", explanation: "Pre-selected warranty add-on." }
+        ],
+        timer: null,
+        money: null,
+        gemini: "used",
+        used_screenshot: true
+      })
+    };
+  });
+
+  const snapshot = await bundle.pageReader.readSnapshot({});
+  assert.equal(snapshot.stage, "PRODUCT");
+  assert.equal((await bundle.pageReader.getContext()).stage, "PRODUCT");
+
+  const preview = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(preview.summary.imageDataUrl, "data:image/png;base64,MASKED2x1000");
+  assert.equal(preview.fields.length, 2);
+  assert.equal(preview.summary.keptVisible.length, 3);
+
+  const result = await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(chrome.calls.includes("capture"), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].page_type, "product");
+  assert.equal(sent[0].use_gemini, true);
+  assert.equal(sent[0].price, "₹1,299");
+  assert.equal(sent[0].displayed_total, null);
+  assert.equal(sent[0].timer_seconds, 0);
+  assert.deepEqual(sent[0].lines, []);
+  assert.deepEqual(sent[0].controls, productPage.controls);
+  assert.match(sent[0].screenshot, /^MASKED2x1000/);
+
+  assert.equal(result.money, null);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].type, "basket_sneaking");
+  assert.equal(result.findings[0].assessment, "OBSERVED");
+  assert.equal(result.findings[0].verification, "UNCERTAIN");
+  assert.ok(result.limitations.includes("Product page check — checkout totals and shipping fees are checked on the checkout page."));
+  assert.ok(result.checkedItems.includes("Product page wording and controls read"));
+
+  // Local-only product scan also carries the honest limitation note and sends nothing.
+  sent.length = 0;
+  const localResult = await bundle.analyzerClient.analyze({ mode: "local-only" });
+  assert.equal(sent.length, 0);
+  assert.ok(localResult.limitations.includes("Product page check — checkout totals and shipping fees are checked on the checkout page."));
+});

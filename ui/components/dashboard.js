@@ -150,21 +150,113 @@
       rangeNote,
     ]);
   }
-  function buildWebCard(inv) {
+  const UNPRICED_TEXT_RE = /^(?:none|null|n\/?a|unknown|unavailable|check\s+site|[-—.\s]+)$/i;
+  function isPricedOffer(o) {
+    if (!o || typeof o !== "object") return false;
+    const paise = o.price_paise != null ? Number(o.price_paise) : null;
+    if (paise != null && !Number.isNaN(paise) && paise > 0) return true;
+    const txt = typeof o.price_text === "string" ? o.price_text.trim() : "";
+    return Boolean(txt) && !UNPRICED_TEXT_RE.test(txt);
+  }
+  function buildOfferDeltaBadge(offerPaise, todayPaise) {
+    if (offerPaise == null || todayPaise == null) return null;
+    const op = Number(offerPaise);
+    const tp = Number(todayPaise);
+    if (Number.isNaN(op) || Number.isNaN(tp) || op <= 0 || tp <= 0) return null;
+    const diff = op - tp;
+    if (diff < 0) {
+      return el("span", {
+        className: "ds-delta-badge ds-delta-cheaper",
+        text: `${formatINR(Math.abs(diff))} cheaper`,
+      });
+    }
+    if (diff > 0) {
+      return el("span", {
+        className: "ds-delta-badge ds-delta-higher",
+        text: `${formatINR(diff)} more`,
+      });
+    }
+    return el("span", {
+      className: "ds-delta-badge ds-delta-same",
+      text: "Same",
+    });
+  }
+  function buildMrpCalloutText(da) {
+    if (!da || !da.mrp_inflation_flag) return null;
+    const claimed = da.claimed_discount_pct != null && !Number.isNaN(Number(da.claimed_discount_pct))
+      ? Math.round(Number(da.claimed_discount_pct))
+      : null;
+    const real = da.real_discount_pct != null && !Number.isNaN(Number(da.real_discount_pct))
+      ? Math.round(Number(da.real_discount_pct))
+      : null;
+    if (claimed != null && real != null) {
+      return `Claimed ${claimed}% off MRP · Real ${real}% below usual`;
+    }
+    if (claimed != null) {
+      return `Claimed ${claimed}% off MRP · Above or at usual price`;
+    }
+    return da.mrp_inflation_note || null;
+  }
+  function buildMarketCard(inv, todayPaise) {
+    const rawOffers = Array.isArray(inv?.web?.cross_store_offers) ? inv.web.cross_store_offers : [];
+    const offers = rawOffers.filter(isPricedOffer);
+    if (!offers.length) return null;
+    const offerRows = offers.map(o => {
+      const paise = o.price_paise != null ? Number(o.price_paise) : null;
+      const hasValidPaise = paise != null && !Number.isNaN(paise) && paise > 0;
+      const priceLabel = hasValidPaise ? formatINR(paise) : String(o.price_text).trim();
+      const packNote = typeof o.pack_note === "string" && o.pack_note.trim() ? o.pack_note.trim() : null;
+      return el("div", { className: "ds-offer-row" }, [
+        el("div", { className: "ds-offer-main" }, [
+          el("span", { className: "ds-offer-store", text: o.store || "Store" }),
+          packNote ? el("span", { className: "ds-pack-note", text: packNote }) : null,
+        ]),
+        el("div", { className: "ds-offer-meta" }, [
+          el("strong", { className: "ds-offer-price", text: priceLabel }),
+          buildOfferDeltaBadge(hasValidPaise ? paise : null, todayPaise),
+          safeExternalLink(o.url, "Open ↗"),
+        ]),
+      ]);
+    });
+    return el("section", { className: "dl-card ds-market-card" }, [
+      el("div", { className: "ds-split ds-wrap-row" }, [
+        label("Compare prices today"),
+        el("span", {
+          className: "ds-options-pill",
+          text: `${offers.length} ${offers.length === 1 ? "store" : "stores"}`,
+        }),
+      ]),
+      el("div", { className: "ds-offer-list" }, offerRows),
+    ]);
+  }
+  function buildTacticsCard(inv, findings, hasScanned, footerNode) {
+    const da = inv?.deal_assessment;
+    const hasMrpFlag = Boolean(da?.mrp_inflation_flag);
+    const hasFindings = Array.isArray(findings) && findings.length > 0;
+    if (!hasMrpFlag && !hasFindings && !hasScanned) return null;
+    const mrpItem = hasMrpFlag
+      ? el("div", { className: "ds-tactic-item" }, [
+          el("strong", { className: "ds-tactic-title", text: "High crossed-out MRP anchor" }),
+          da.mrp_inflation_note ? note(da.mrp_inflation_note) : null,
+        ])
+      : null;
+    const calmLine = hasScanned && !hasMrpFlag && !hasFindings
+      ? note("No pre-selected extras, hidden fees, or urgency traps spotted on this product page.")
+      : null;
+    return el("section", { className: "dl-card ds-tactics-card" }, [
+      label("Pricing & page tactics"),
+      mrpItem,
+      ...(hasFindings ? findings : []),
+      calmLine,
+      footerNode || null,
+    ]);
+  }
+  function buildWebNotesCard(inv) {
     const web = inv?.web;
     if (!web) return null;
-    const offers = Array.isArray(web.cross_store_offers) ? web.cross_store_offers : [];
     const repNotes = Array.isArray(web.reputation_notes) ? web.reputation_notes.filter(Boolean) : [];
     const sources = Array.isArray(web.sources) ? web.sources.filter(s => safeHttpsUrl(s?.url)) : [];
-    if (!offers.length && !repNotes.length && !sources.length) return null;
-    const offersList = offers.length ? el("div", { className: "ds-offer-list" }, offers.map(o => {
-      const priceLabel = o.price_text || (o.price_paise != null ? formatINR(o.price_paise) : "—");
-      return el("div", { className: "ds-offer-row" }, [
-        el("span", { className: "ds-offer-store", text: o.store || "Store" }),
-        el("strong", { className: "ds-offer-price", text: priceLabel }),
-        safeExternalLink(o.url, "Open ↗"),
-      ]);
-    })) : null;
+    if (!repNotes.length && !sources.length) return null;
     const repList = repNotes.length ? el("ul", { className: "ds-reputation-list" },
       repNotes.map(n => el("li", { text: n }))
     ) : null;
@@ -172,8 +264,7 @@
       sources.map(s => safeExternalLink(s.url, sourceLabel(s) + " ↗", "ds-source-chip"))
     ) : null;
     return el("section", { className: "dl-card ds-web-card" }, [
-      label("Web footprint & other stores"),
-      offersList,
+      label("Web footprint & sources"),
       repList,
       chips,
     ]);
@@ -281,8 +372,23 @@
       ? Number(inv.wayback.median_paise)
       : null;
     const hasInvMedian = invMedian != null && !Number.isNaN(invMedian);
+    const da = inv?.deal_assessment && typeof inv.deal_assessment === "object"
+      ? inv.deal_assessment
+      : null;
     if (!state.dealBusy && inv && signals.length === 0 && !hasLocalMedian) {
-      if (hasInvMedian && hasPriceData) {
+      if (da) {
+        headline = da.headline || headline;
+        verdictDetail = da.summary || verdictDetail;
+        if (da.verdict_code === "overpriced_vs_market" || da.verdict_code === "above_archived") {
+          effectiveLevel = "review";
+        } else if (da.verdict_code === "good_deal") {
+          effectiveLevel = inv.overall_band === "established_footprint" ? "clear" : "review";
+        } else {
+          effectiveLevel = inv.overall_band === "low_public_trail" || inv.overall_band === "verify_carefully"
+            ? "review"
+            : "idle";
+        }
+      } else if (hasInvMedian && hasPriceData) {
         const diff = Number(todayPaise) - invMedian;
         if (diff > 0) {
           headline = "Above archived price";
@@ -305,6 +411,8 @@
         }
       }
     }
+    const marketLowRaw = da?.market_lowest_paise != null ? Number(da.market_lowest_paise) : null;
+    const marketLow = marketLowRaw != null && !Number.isNaN(marketLowRaw) && marketLowRaw > 0 ? marketLowRaw : null;
     const codDiff = report?.payment && report.payment.cod != null && report.payment.online != null
       ? report.payment.cod - report.payment.online
       : null;
@@ -326,30 +434,36 @@
           : `${domainAgeDays} ${domainAgeDays === 1 ? "day" : "days"}`)
       : null;
     const tile2Label = hasLocalMedian ? "Usual"
+      : marketLow != null ? "Market low"
       : hasInvMedian ? "Archived"
       : (refPaise != null && refPaise > todayPaise) ? "Listed MRP"
       : "Usual";
     const tile2Value = hasLocalMedian ? formatINR(report.median)
+      : marketLow != null ? formatINR(marketLow)
       : hasInvMedian ? formatINR(invMedian)
       : (refPaise != null && refPaise > todayPaise) ? formatINR(refPaise)
       : "—";
     const tile3Label = codDiff != null ? "COD extra"
+      : (marketLow != null && hasInvMedian) ? "Archived"
       : shortDomainAge != null ? "Domain age"
       : (claimedOffPct != null && claimedOffPct > 0) ? "Claimed off"
       : "COD extra";
     const tile3Value = codDiff != null ? codExtra
+      : (marketLow != null && hasInvMedian) ? formatINR(invMedian)
       : shortDomainAge != null ? shortDomainAge
       : (claimedOffPct != null && claimedOffPct > 0) ? `${claimedOffPct}%*`
       : "—";
     let heroSource = report?.historySource;
     if (!state.dealBusy && inv && !hasLocalMedian) {
       const parts = [
+        Number(da?.market_offer_count || 0) > 0 ? "Live market" : null,
         hasInvMedian ? "Wayback archive" : (Number(inv.wayback?.snapshot_count || 0) > 0 ? "Web archive" : null),
         inv.domain?.status && inv.domain.status !== "unavailable" ? "RDAP" : null,
         inv.web?.status === "found" ? "Web search" : null,
       ].filter(Boolean);
       heroSource = { kind: "community", label: parts.length ? parts.join(" · ") : "Public web signals" };
     }
+    const mrpCalloutText = !state.dealBusy ? buildMrpCalloutText(da) : null;
     const metrics = hasPriceData ? el("div",{className:"ds-metrics"},[
       el("div",{className:"ds-metric"},[
         el("span",{className:"ds-metric-k",text:"Today"}),
@@ -413,6 +527,7 @@
       note(report ? (report.heading || "Current page") + " · "+signals.length+" flag"+(signals.length===1?"":"s")
         : "Check visible prices and paid extras on this device. No upload."),
       metrics,
+      mrpCalloutText ? el("div", { className: "ds-mrp-callout", text: mrpCalloutText }) : null,
       sourcePill(heroSource),
       report?.simulation ? label("Simulated shop") : null,
       heroActions,
@@ -456,7 +571,8 @@
       : null;
     const trustCard = buildTrustCard(inv);
     const waybackCard = buildWaybackCard(inv);
-    const webCard = buildWebCard(inv);
+    const marketCard = buildMarketCard(inv, hasPriceData ? Number(todayPaise) : null);
+    const webNotesCard = buildWebNotesCard(inv);
     const scopeItems = [scopeLimitFor(report?.historySource)];
     if (Array.isArray(inv?.limitations)) {
       for (const item of inv.limitations) {
@@ -467,6 +583,7 @@
     const viewAllFlags = tab==="Overview" && signals.length > 1
       ? el("button",{type:"button",className:"dl-btn dl-btn-secondary dl-btn-sm ds-view-all",text:"View all "+signals.length+" flags",onclick:()=>actions.dealTab("Evidence")})
       : null;
+    const tacticsCard = buildTacticsCard(inv, findings, Boolean(report || inv), viewAllFlags);
     if (tab==="History") {
       const wbRows = waybackChartRows(inv, todayPaise);
       const historyVisual = wbRows
@@ -477,8 +594,8 @@
               note("Check a single product to start a local price history.")]);
       return [hero,nav,invErrorCard,historyVisual,waybackCard,summary,controls];
     }
-    if (tab==="Evidence") return [hero,nav,invErrorCard,...findings,webCard,payment,summary,scopeNote];
-    return [hero,nav,invErrorCard,trustCard,waybackCard,webCard,...findings,viewAllFlags,payment,summary,scopeNote,controls];
+    if (tab==="Evidence") return [hero,nav,invErrorCard,tacticsCard,marketCard,webNotesCard,payment,summary,scopeNote];
+    return [hero,nav,invErrorCard,marketCard,tacticsCard,waybackCard,trustCard,webNotesCard,payment,summary,scopeNote,controls];
   }
   global.DarkLensDashboard = dashboard;
 })(window);

@@ -38,6 +38,7 @@
 
   function build(page, { previous, useGemini, screenshot }) {
     const sale = page.page_type === "sale";
+    const product = page.page_type === "product";
     const wantGemini = Boolean(useGemini);
     return assignClaimFields(
       {
@@ -47,10 +48,10 @@
         tab_hidden: Boolean(page.tab_hidden),
         previous: previous || null,
         timer_seconds: sale ? page.timer_seconds : 0,
-        price: sale ? page.price : null,
+        price: sale ? page.price : (product ? (page.price || null) : null),
         controls: sale && !wantGemini ? [] : (Array.isArray(page.controls) ? page.controls : []),
-        lines: sale ? [] : page.lines,
-        displayed_total: page.displayed_total,
+        lines: sale || product ? [] : page.lines,
+        displayed_total: product ? null : page.displayed_total,
         screenshot: screenshot ? String(screenshot).split(",")[1] : null
       },
       page

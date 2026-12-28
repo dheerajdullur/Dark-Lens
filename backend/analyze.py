@@ -41,6 +41,7 @@ def _resolve_claim_type(claims: list[CommercialClaim]) -> ClaimType | None:
 
 async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
     is_checkout = request.page_type is PageType.CHECKOUT
+    is_product = request.page_type is PageType.PRODUCT
     money = check_money(request.lines, request.controls, request.displayed_total) if is_checkout else None
 
     findings: list[Finding] = []
@@ -48,7 +49,7 @@ async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
     status = GeminiStatus.NOT_ASKED
     used_screenshot = False
 
-    if is_checkout:
+    if is_checkout or is_product:
         timer = None
         if request.use_gemini:
             status = GeminiStatus.FAILED

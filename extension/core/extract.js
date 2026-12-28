@@ -5,7 +5,7 @@
  * page, so a control can be outlined later without sending anything more.
  *
  * Output of describe():
- *   page_type      "checkout" | "sale" | "none"
+ *   page_type      "checkout" | "product" | "sale" | "none"
  *   time_ms        the page's visible Demo time, else the real clock
  *   timer_seconds  whole seconds on the countdown, 0 when a sale shows none
  *   price          the most prominent amount on a sale page, else null
@@ -27,6 +27,7 @@
   const SAVING_RE = /\b(?:sav(?:e|es|ed|ing|ings?)|discount|cashback|coupon)\b/i;
   const TIMER_CONTEXT_RE = /\b(?:ends?|left|remaining|hurry|closing|only|until|expire[sd]?)\b/i;
   const DEMO_TIME_RE = /demo\s*time/i;
+  const PURCHASE_CTA_RE = /\b(?:add\s+to\s+(?:cart|bag)|buy\s+(?:it\s+)?now|proceed\s+to\s+(?:buy|checkout))\b/i;
   const FIELD_SELECTOR = [
     "input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset])",
     "textarea",
@@ -210,7 +211,7 @@
       }
       const full = P.maskSensitiveText(P.cleanText(textOf(el)));
       if (full.length <= MAX_TEXT) {
-        const text = full || accessibleName(el);
+        const text = full || accessibleName(el) || (el.matches("input[type=submit], input[type=button]") ? P.maskSensitiveText(P.cleanText(el.value || "")) : "");
         if (text) {
           addEntry(el, generic(el, kind, text));
         }
@@ -229,7 +230,7 @@
 
     const demoTime = findDemoTime(textNodes, now);
     return Object.assign(base, {
-      page_type: total ? "checkout" : timer && occurrences.length ? "sale" : "none",
+      page_type: total ? "checkout" : timer && occurrences.length ? "sale" : hasPurchaseCta(entries) && occurrences.length ? "product" : "none",
       time_ms: demoTime === null ? now : demoTime,
       demo_time: demoTime === null ? null : P.formatClock(demoTime),
       timer_seconds: timer ? timer.seconds : 0,
@@ -428,11 +429,21 @@
     return P.maskSensitiveText(el.getAttribute("aria-label") || el.getAttribute("title") || "");
   }
 
+  function hasPurchaseCta(entries) {
+    return entries.some(
+      (entry) =>
+        entry &&
+        entry.control &&
+        (entry.control.kind === "button" || entry.control.kind === "link") &&
+        PURCHASE_CTA_RE.test(entry.control.text || "")
+    );
+  }
+
   function controlKind(el) {
     if (el.matches("a[href], [role=link]")) {
       return "link";
     }
-    return el.matches("button, [role=button], summary") ? "button" : null;
+    return el.matches("button, [role=button], summary, input[type=submit], input[type=button]") ? "button" : null;
   }
 
   function generic(el, kind, text) {
@@ -798,6 +809,7 @@
     describe,
     timer,
     regions,
+    hasPurchaseCta,
     highlight(ids, focusId) {
       const items = [];
       for (const id of ids) {

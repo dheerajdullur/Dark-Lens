@@ -216,6 +216,9 @@
   function keptVisible(page) {
     const ids = new Set(page.lines.map((line) => line.control_id));
     const kept = page.controls.filter((own) => ids.has(own.id) || own.id === page.total_control || own.id === page.timer_control);
+    if (!kept.length && page.page_type === "product") {
+      return page.controls.map((own) => own.text).filter(Boolean).slice(0, 8);
+    }
     return kept.map((own) => own.text).filter(Boolean).slice(0, 8);
   }
 

@@ -38,11 +38,98 @@
         (anchors[s.kind] ? match(anchors[s.kind]) : null);
       add(s, visible(node) ? node : null);
     }
+    const EXTRA_RE = /cover|insurance|protection|gift.?wrap|donation|warranty|care\+|protect\+|add.?on|tip\b|optional/i;
+    const seenExtras = new Set();
+    const extraContainer = (box) => {
+      const candidates = [];
+      if (box.labels && box.labels[0]) candidates.push(box.labels[0]);
+      const enclosingLabel = box.closest && box.closest("label");
+      if (enclosingLabel && enclosingLabel !== candidates[0]) candidates.push(enclosingLabel);
+      for (const cand of candidates) {
+        if (visible(cand) && EXTRA_RE.test(cand.innerText || cand.textContent || "") && amount(cand) > 0) return cand;
+      }
+      let cur = box.parentElement;
+      for (let depth = 0; depth < 3 && cur && cur !== document.body; depth++) {
+        const txt = cur.innerText || cur.textContent || "";
+        if (txt.length >= 160) break;
+        if (visible(cur) && EXTRA_RE.test(txt) && amount(cur) > 0) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
     for (const box of document.querySelectorAll('input[type="checkbox"]:checked')) {
-      const label = box.labels?.[0];
-      if (!visible(label) || !/cover|insurance|protection|gift.?wrap|donation|warranty|add.on|tip\b|optional/i.test(label.innerText)) continue;
-      const cost = amount(label);
-      if (cost > 0) add({kind:"extra", title:"Paid extra selected", reason:"A "+money(cost)+" option is currently selected. Check whether you want it."},label);
+      const container = extraContainer(box);
+      if (!container || seenExtras.has(container)) continue;
+      const cost = amount(container);
+      if (cost > 0) {
+        seenExtras.add(container);
+        add({kind:"extra", title:"Paid extra selected", reason:"A "+money(cost)+" option is currently selected. Check whether you want it."}, container);
+      }
+    }
+    const SUB_RE = /\b(?:subscribe\s*(?:&|and)\s*save|auto[- ]?deliver|monthly\s+plan|recurring)\b/i;
+    const ONE_TIME_RE = /\b(?:one[- ]?time|single\s+purchase|buy\s+once)\b/i;
+    const optionTarget = (el) => {
+      if (el.labels && el.labels[0] && visible(el.labels[0])) return el.labels[0];
+      const lbl = el.closest && el.closest("label");
+      if (lbl && visible(lbl)) return lbl;
+      if (visible(el)) return el;
+      const p = el.parentElement;
+      return p && visible(p) && (p.innerText || p.textContent || "").length < 160 ? p : null;
+    };
+    const optionText = (el, target) =>
+      String((target && (target.innerText || target.textContent)) || el.getAttribute?.("aria-label") || el.innerText || el.textContent || "").trim();
+    const selectedOpts = [...document.querySelectorAll('input[type="radio"]:checked,[role="radio"][aria-checked="true"],[aria-pressed="true"]')];
+    const unselectedOpts = [...document.querySelectorAll('input[type="radio"]:not(:checked),[role="radio"][aria-checked="false"],[aria-pressed="false"],[role="tab"][aria-selected="false"]')];
+    let subTarget = null;
+    for (const el of selectedOpts) {
+      const target = optionTarget(el);
+      if (target && SUB_RE.test(optionText(el, target))) {
+        subTarget = target;
+        break;
+      }
+    }
+    if (subTarget && unselectedOpts.some((el) => {
+      const target = optionTarget(el);
+      return target && ONE_TIME_RE.test(optionText(el, target));
+    })) {
+      add({
+        kind: "subscription",
+        title: "Auto-delivery selected by default",
+        reason: "A recurring subscription option is selected instead of one-time purchase. Check before adding to cart.",
+        strong: false
+      }, subTarget);
+    }
+    if (!findings.some((f) => f.kind === "stock")) {
+      const VIEWER_RE = /\b\d{1,4}\+?\s*(?:people|shoppers|users|customers)\s+(?:are\s+)?(?:viewing|watching|looking\s+at|have\s+this\s+in\s+(?:their\s+)?cart)/i;
+      const SOLD_RE = /\b\d{1,4}\+?\s*(?:sold|bought|ordered)\s+in\s+(?:the\s+)?(?:last|past)\s+\d*\s*(?:mins?|minutes?|hrs?|hours?|days?)/i;
+      const URGENCY_RE = /\b(?:only\s+\d{1,3}\s+(?:units?\s+|items?\s+|pieces?\s+)?left(?:\s+in\s+stock)?|hurry[,!]?\s*(?:only|selling|almost)|selling\s+(?:out\s+)?fast|almost\s+gone|low\s+stock)\b/i;
+      for (const node of snippets) {
+        const txt = String(node.innerText || node.textContent || "").trim().replace(/\s+/g, " ");
+        const m = txt.match(VIEWER_RE) || txt.match(SOLD_RE) || txt.match(URGENCY_RE);
+        if (m) {
+          add({
+            kind: "scarcity",
+            title: "Unverified urgency or viewer claim",
+            reason: 'The page displays "' + m[0].slice(0, 100) + '". A browser cannot verify live stock or viewer counts.',
+            strong: false
+          }, node);
+          break;
+        }
+      }
+    }
+    const PAYMENT_INCENTIVE_RE = /\b(?:prepaid\s+only|no\s+cod|cod\s+not\s+available|(?:extra|additional)\s+(?:₹|rs\.?|inr)\s*\d+\s*(?:for|on)?\s*cod|pay\s+online\s*(?:&|and)\s*get\s+(?:an\s+)?extra\s+\d+%\s*off)\b/i;
+    for (const node of snippets) {
+      const txt = String(node.innerText || node.textContent || "").trim().replace(/\s+/g, " ");
+      const m = txt.match(PAYMENT_INCENTIVE_RE);
+      if (m) {
+        add({
+          kind: "payment_incentive",
+          title: "Payment-method incentive shown",
+          reason: 'Observed "' + m[0].slice(0, 100) + '". Compare final prepaid vs Cash on Delivery totals at checkout.',
+          strong: false
+        }, node);
+        break;
+      }
     }
     const fees = new Set();
     for (const node of snippets) {

@@ -28,6 +28,7 @@
   function create(session) {
     const Base = root.DarkLensAdapterBase;
     const { chrome } = session;
+    const stageOf = (pageType) => (pageType === "product" ? "PRODUCT" : Base.stageOf(pageType));
 
     function contextFor(tab) {
       const url = tab && tab.url;
@@ -37,7 +38,7 @@
         isMock: false,
         siteLabel: url ? TabReader.label(url).split("/")[0] : "This tab",
         pageTitle: (tab && tab.title) || "—",
-        stage: pageType ? Base.stageOf(pageType) : "NOT READ YET",
+        stage: pageType ? stageOf(pageType) : "NOT READ YET",
         currency: "INR",
         locale: "en-IN",
         document_id: documentId || "d-unknown",
@@ -192,7 +193,7 @@
         document_id: scan.document_id,
         revision: scan.revision,
         offer_ref: scan.offer_ref,
-        stage: Base.stageOf(page.page_type),
+        stage: stageOf(page.page_type),
         currency: "INR",
         controlsCount: page.controls.length,
         excludedInputs: page.private_regions.filter((region) => region.kind !== "text").length

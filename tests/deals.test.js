@@ -973,3 +973,57 @@ test("readOffer extracts deterministic on-page transparency signals without read
     if (!hadLocation) globalThis.location = savedLoc;
   }
 });
+
+test("readOffer prioritizes footer links and scans up to 800 links so mega-menus cannot hide policy links", () => {
+  const savedDoc = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
+  const hadLocation = "location" in globalThis && globalThis.location != null;
+  const savedLoc = hadLocation ? undefined : globalThis.location;
+  const makeLink = (href, innerText) => ({
+    href,
+    innerText,
+    textContent: innerText,
+    getAttribute: (k) => (k === "href" ? href : "")
+  });
+  try {
+    if (!hadLocation) {
+      globalThis.location = { protocol: "https:", href: "https://www.boat-lifestyle.com/products/airdopes", hostname: "www.boat-lifestyle.com", pathname: "/products/airdopes" };
+    }
+    const megaMenuLinks = Array.from({ length: 500 }, (_, i) => makeLink("/collections/cat-" + i, "Category " + i));
+    const footerLinks = [
+      makeLink("/pages/return-policy", "Return Policy"),
+      makeLink("/pages/contact-us", "Contact Us"),
+      makeLink("/pages/shipping-policy", "Shipping Policy"),
+      makeLink("/pages/privacy-policy", "Privacy Policy")
+    ];
+    const allLinks = [...megaMenuLinks, ...footerLinks];
+    globalThis.getComputedStyle = () => ({ visibility: "visible", fontSize: "20px" });
+    globalThis.document = {
+      hidden: false,
+      body: { innerText: "boAt Airdopes ₹1,299", dataset: {} },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === "footer a[href]") return footerLinks;
+        if (sel === "a[href]") return allLinks;
+        return [];
+      }
+    };
+    const offer = readOffer();
+    assert.equal(offer.transparency.has_returns_policy, true);
+    assert.equal(offer.transparency.has_contact_info, true);
+    assert.equal(offer.transparency.has_shipping_policy, true);
+    assert.equal(offer.transparency.has_legal_policies, true);
+
+    // Even if footer selector yields nothing, scanning up to 800 total links still finds links past index 400.
+    globalThis.document.querySelectorAll = (sel) => (sel === "a[href]" ? allLinks : []);
+    const fallbackOffer = readOffer();
+    assert.equal(fallbackOffer.transparency.has_returns_policy, true);
+    assert.equal(fallbackOffer.transparency.has_contact_info, true);
+    assert.equal(fallbackOffer.transparency.has_shipping_policy, true);
+    assert.equal(fallbackOffer.transparency.has_legal_policies, true);
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.getComputedStyle = savedGcs;
+    if (!hadLocation) globalThis.location = savedLoc;
+  }
+});

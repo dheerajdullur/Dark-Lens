@@ -25,6 +25,7 @@ _TEXT = Field(default="", max_length=2000)
 class PageType(str, Enum):
     SALE = "sale"
     CHECKOUT = "checkout"
+    PRODUCT = "product"
 
 
 class FindingType(str, Enum):

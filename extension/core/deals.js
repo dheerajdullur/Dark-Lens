@@ -608,7 +608,16 @@
     const reference = salePaise != null
       ? (pickReference(heroScope, salePaise) || pickReference(document, salePaise))
       : (one(refSelectors, heroScope, true) || one(refSelectors, document, true));
-    const links = [...document.querySelectorAll("a[href]")].slice(0, 400);
+    const footerLinks = [...document.querySelectorAll("footer a[href]")];
+    const seenLinks = new Set(footerLinks);
+    const links = footerLinks.slice(0, 800);
+    if (links.length < 800) {
+      for (const a of document.querySelectorAll("a[href]")) {
+        if (seenLinks.has(a)) continue;
+        links.push(a);
+        if (links.length >= 800) break;
+      }
+    }
     const returnsLinkRe = /\b(?:return|refund|cancellation|exchange)(?:\s*(?:policy|&\s*refund|and\s*refund))?\b/i;
     const returnsBodyRe = /(?:return|refund|cancellation|exchange)\s+policy|\d+\s*-?\s*day\s+(?:return|refund|exchange)/i;
     const contactLinkRe = /\b(?:contact(?:\s+us)?|support|help\s*center|customer\s*care|reach\s*us)\b/i;

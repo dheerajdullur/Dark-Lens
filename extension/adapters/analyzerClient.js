@@ -43,6 +43,7 @@
     stock_claim: { category: "unverified_scarcity", title: "A stock claim cannot be checked", impact: "info", message_key: "unknown_stock", missing: ["live stock, which a browser cannot see"] }
   };
   const MODE_LABEL = { used: "Gemini", not_asked: "Rules and arithmetic, Gemini not asked", failed: "Rules and arithmetic (Gemini failed)" };
+  const PRODUCT_LIMITATION = "Product page check — checkout totals and shipping fees are checked on the checkout page.";
 
   /* Badges, by the rule that only says what we can stand behind: a ticked box or a print size read
    * from the page is OBSERVED; an add-on whose rupees add up in the backend's sum is VERIFIED;
@@ -155,6 +156,9 @@
   function coverageAndLimitations({ request, money, timer, gemini, usedScreenshot }) {
     const coverage = ["visible_dom"];
     const limitations = [];
+    if (request && request.page_type === "product") {
+      limitations.push(PRODUCT_LIMITATION);
+    }
     if (gemini === "failed") {
       limitations.push("Gemini could not read this page, so the wording was not checked.");
     } else if (gemini === "used") {
@@ -201,7 +205,11 @@
       }
     }
     const ticked = page.lines.filter((line) => line.optional).length;
-    items.push(ticked ? ticked + " optional add-on" + (ticked === 1 ? "" : "s") + " looked at" : "No optional add-ons on the bill");
+    if (page.page_type === "product" && !ticked) {
+      items.push("Product page wording and controls read");
+    } else {
+      items.push(ticked ? ticked + " optional add-on" + (ticked === 1 ? "" : "s") + " looked at" : "No optional add-ons on the bill");
+    }
     if (timer && timer.verdict !== "not_enough_yet") {
       items.push("The countdown compared with the last scan");
     } else if (page.timer_control) {
@@ -233,7 +241,7 @@
       limitations,
       findings: timerCard(answer, { request, page, timer, verified }),
       claims,
-      money: request.page_type === "sale" ? null : moneyView(money, request),
+      money: request.page_type === "sale" || request.page_type === "product" ? null : moneyView(money, request),
       deadline_assessment: timer ? DEADLINE[timer.verdict] || ASSESSMENT.INSUFFICIENT : ASSESSMENT.INSUFFICIENT,
       deadline_reason: timer ? timer.reason || "" : "No countdown was compared on this page.",
       page_facts: Payload.recordOf(request, null, 0).request,
@@ -286,7 +294,13 @@
       siteLabel: tab ? TabReader.label(tab.url).split("/")[0] : "",
       pageTitle: (tab && tab.title) || page.title || "",
       coverage: ["visible_dom", timerSamples ? "short_timer_sample" : "no_countdown"],
-      limitations: ["Totals were not added up: that is done by the checking service, which was not contacted.", "The countdown's end time was not compared with an earlier scan.", "Wording was not read by Gemini.", "Embedded frames and other pages of the shop were not looked at."],
+      limitations: [
+        ...(page.page_type === "product" ? [PRODUCT_LIMITATION] : []),
+        "Totals were not added up: that is done by the checking service, which was not contacted.",
+        "The countdown's end time was not compared with an earlier scan.",
+        "Wording was not read by Gemini.",
+        "Embedded frames and other pages of the shop were not looked at."
+      ],
       findings: items,
       money: null,
       deadline_assessment: ASSESSMENT.INSUFFICIENT,

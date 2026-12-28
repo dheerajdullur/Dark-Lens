@@ -206,3 +206,266 @@ test("backend call: an answer, a refusal and a connection that fails", async () 
 
   await assert.rejects(api.analyze("http://127.0.0.1:8000", request, { fetchImpl: async () => { throw new TypeError("Failed to fetch"); } }), api.UnreachableError);
 });
+
+test("payload.build treats product pages like checkout for controls and screenshot", () => {
+  const productPage = {
+    page_type: "product",
+    url: "https://shop.example.in/products/headphones",
+    time_ms: Date.UTC(2026, 11, 28, 5, 0, 0),
+    timer_seconds: 120,
+    price: "₹1,999",
+    displayed_total: "₹9,999",
+    controls: [{ id: "c1", text: "Add to Bag", kind: "button" }],
+    lines: [{ control_id: "c1", label: "Ignored", amount: "₹1", period: "once", optional: false }]
+  };
+  const built = payload.build(productPage, { previous: null, useGemini: true, screenshot: "data:image/png;base64,PRODIMG" });
+  assert.equal(built.page_type, "product");
+  assert.equal(built.use_gemini, true);
+  assert.equal(built.timer_seconds, 0);
+  assert.equal(built.price, "₹1,999");
+  assert.equal(built.displayed_total, null);
+  assert.deepEqual(built.lines, []);
+  assert.deepEqual(built.controls, productPage.controls);
+  assert.equal(built.screenshot, "PRODIMG");
+
+  const withoutPrice = payload.build({ ...productPage, price: "" }, { previous: null, useGemini: false, screenshot: null });
+  assert.equal(withoutPrice.price, null);
+  assert.equal(withoutPrice.use_gemini, false);
+  assert.deepEqual(withoutPrice.controls, productPage.controls);
+  assert.equal(withoutPrice.screenshot, null);
+});
+
+test("extract.js classifies product pages via hasPurchaseCta while keeping non-CTA pages as none", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const code = fs.readFileSync(path.join(__dirname, "../extension/core/extract.js"), "utf8");
+  const ctx = {
+    DarkLensParse: parse,
+    window: { innerWidth: 1200, height: 800, innerHeight: 800 },
+    location: { href: "https://shop.example.in/products/item" },
+    document: { body: null, title: "" },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_POSITION_PRECEDING: 2 },
+    HTMLElement: class HTMLElement {}
+  };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(code, ctx);
+  const { hasPurchaseCta } = ctx.darklens;
+
+  assert.equal(hasPurchaseCta([{ control: { kind: "button", text: "Add to Cart" } }]), true);
+  assert.equal(hasPurchaseCta([{ control: { kind: "button", text: "Add to Bag" } }]), true);
+  assert.equal(hasPurchaseCta([{ control: { kind: "link", text: "Buy it now" } }]), true);
+  assert.equal(hasPurchaseCta([{ control: { kind: "button", text: "Buy Now" } }]), true);
+  assert.equal(hasPurchaseCta([{ control: { kind: "link", text: "Proceed to Buy" } }]), true);
+  assert.equal(hasPurchaseCta([{ control: { kind: "button", text: "Proceed to Checkout" } }]), true);
+
+  // Backwards compatibility: text nodes, savings rows, plain clocks, and unrelated buttons never match.
+  assert.equal(hasPurchaseCta([{ control: { kind: "text", text: "Lamp ₹900" } }]), false);
+  assert.equal(hasPurchaseCta([{ control: { kind: "text", text: "Book ₹499 10:00" } }]), false);
+  assert.equal(hasPurchaseCta([{ control: { kind: "text", text: "Add to cart" } }]), false);
+  assert.equal(hasPurchaseCta([{ control: { kind: "button", text: "Learn more" } }]), false);
+  assert.equal(hasPurchaseCta([]), false);
+
+  // Full describe() check on minimal DOM for product vs onlySavings vs plain clock.
+  function runDescribe(spec) {
+    const mkText = (data, el) => ({ nodeType: 3, data, parentElement: el, childNodes: [] });
+    const mkEl = (tag, attrs = {}, children = [], style = {}) => {
+      const el = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        isConnected: true,
+        childNodes: [],
+        labels: [],
+        value: attrs.value || "",
+        getAttribute: (k) => (attrs[k] ?? null),
+        closest: () => null,
+        getRootNode: () => doc,
+        compareDocumentPosition: () => 0,
+        getBoundingClientRect: () => ({ left: 10, top: 10, right: 100, bottom: 40, width: 90, height: 30 }),
+        matches: (sel) => sel.split(",").map((s) => s.trim()).some((s) => {
+          if (s === "button") return el.tagName === "BUTTON";
+          if (s === "a[href]") return el.tagName === "A" && Boolean(attrs.href);
+          if (s === "input[type=submit]") return el.tagName === "INPUT" && attrs.type === "submit";
+          if (s === "input[type=button]") return el.tagName === "INPUT" && attrs.type === "button";
+          if (s === "a" || s === "button") return el.tagName === s.toUpperCase();
+          return false;
+        }),
+        _style: Object.assign({ display: "block", visibility: "visible", opacity: "1", fontSize: "16px", color: "rgb(17, 24, 39)", backgroundColor: "rgb(255, 255, 255)", textDecorationLine: attrs.struck ? "line-through" : "none" }, style)
+      };
+      el.childNodes = children.map((c) => (typeof c === "string" ? mkText(c, el) : (c.parentElement = el, c)));
+      return el;
+    };
+    const body = mkEl("body", {}, spec.nodes(mkEl));
+    const allEls = [];
+    const walk = (n) => {
+      if (n.nodeType === 1) allEls.push(n);
+      for (const c of n.childNodes) walk(c);
+    };
+    walk(body);
+    allEls.forEach((a, i) => {
+      a.compareDocumentPosition = (b) => {
+        const ib = allEls.indexOf(b);
+        return ib < i ? 2 : 4;
+      };
+    });
+    const doc = { body, title: spec.title || "Shop", hidden: false };
+    const env = {
+      DarkLensParse: parse,
+      window: { innerWidth: 1200, innerHeight: 800 },
+      location: { href: "https://shop.example.in/products/lamp" },
+      document: doc,
+      getComputedStyle: (el) => el._style,
+      Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_POSITION_PRECEDING: 2 },
+      HTMLElement: class HTMLElement {}
+    };
+    env.globalThis = env;
+    vm.runInNewContext(code, env);
+    return env.darklens.describe();
+  }
+
+  const productPage = runDescribe({
+    nodes: (el) => [el("h1", {}, ["Lamp"]), el("p", {}, ["₹900"]), el("button", {}, ["Add to Cart"])]
+  });
+  assert.equal(productPage.page_type, "product");
+  assert.equal(productPage.price, "₹900");
+
+  const submitProduct = runDescribe({
+    nodes: (el) => [el("h1", {}, ["Bag"]), el("p", {}, ["₹1,299"]), el("input", { type: "submit", value: "Buy it now" })]
+  });
+  assert.equal(submitProduct.page_type, "product");
+  assert.equal(submitProduct.price, "₹1,299");
+
+  const onlySavings = runDescribe({
+    nodes: (el) => [el("p", {}, ["Lamp ₹900"]), el("p", {}, ["Total ", el("s", { struck: true }, ["₹1,000"]), el("span", {}, ["You saved ₹100"])])]
+  });
+  assert.equal(onlySavings.page_type, "none");
+
+  const plainClock = runDescribe({
+    nodes: (el) => [el("h1", {}, ["Book"]), el("p", {}, ["₹499"]), el("div", {}, ["10:00"])]
+  });
+  assert.equal(plainClock.page_type, "none");
+});
+
+test("shield.js detects warranty container extras, default subscription, scarcity/viewer claims, and payment incentives neutrally", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const code = fs.readFileSync(path.join(__dirname, "../extension/shield.js"), "utf8");
+
+  async function runShieldScan({ checkboxes = [], selectedRadios = [], unselectedRadios = [], snippets = [], dealSignals = [] }) {
+    let listener = null;
+    const mkNode = (text, extra = {}) => Object.assign({
+      innerText: text,
+      textContent: text,
+      childElementCount: 0,
+      parentElement: null,
+      labels: [],
+      isConnected: true,
+      getClientRects: () => [{}],
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 }),
+      getAttribute: () => null,
+      closest: () => null,
+      scrollIntoView: () => {}
+    }, extra);
+    const snippetEls = snippets.map((t) => mkNode(t));
+    const doc = {
+      hidden: false,
+      body: mkNode(""),
+      documentElement: { append: () => {} },
+      createElement: () => ({
+        style: {},
+        dataset: {},
+        className: "",
+        textContent: "",
+        hidden: false,
+        append: () => {},
+        remove: () => {},
+        setAttribute: () => {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+        attachShadow: () => ({ append: () => {}, querySelector: () => null, querySelectorAll: () => [] })
+      }),
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === 'input[type="checkbox"]:checked') return checkboxes;
+        if (sel.includes('input[type="radio"]:checked')) return selectedRadios;
+        if (sel.includes('input[type="radio"]:not(:checked)')) return unselectedRadios;
+        if (sel.startsWith("p,span,label")) return snippetEls;
+        return [];
+      },
+      addEventListener: () => {}
+    };
+    const sandbox = {
+      location: { protocol: "https:", hostname: "shop.example.in", href: "https://shop.example.in/products/serum", pathname: "/products/serum" },
+      document: doc,
+      getComputedStyle: () => ({ visibility: "visible", fontSize: "14px", color: "rgb(0,0,0)", backgroundColor: "rgb(255,255,255)" }),
+      MutationObserver: class { disconnect() {} observe() {} },
+      setTimeout: (fn) => 1,
+      clearTimeout: () => {},
+      addEventListener: () => {},
+      chrome: {
+        storage: {
+          local: { get: async () => ({}) },
+          onChanged: { addListener: () => {} }
+        },
+        runtime: {
+          sendMessage: async () => true,
+          onMessage: { addListener: (fn) => { listener = fn; } }
+        }
+      },
+      DarkLensParse: parse,
+      DarkLensDeals: {
+        readOffer: () => ({ claims: [], offset: null }),
+        observe: async () => ({ key: "k1", sample: { end: null, claimEnd: null } }),
+        save: async () => ({ signals: dealSignals, notes: [], rows: [], prices: [], dealQuality: "insufficient" })
+      }
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(code, sandbox);
+    return new Promise((resolve) => listener({ dl: "scan" }, {}, resolve));
+  }
+
+  const warrantyRow = {
+    innerText: "Add 2-year Care+ warranty ₹499",
+    textContent: "Add 2-year Care+ warranty ₹499",
+    getClientRects: () => [{}]
+  };
+  const checkedWarranty = {
+    id: "w1",
+    labels: [],
+    closest: () => null,
+    parentElement: warrantyRow
+  };
+  const subLabel = { innerText: "Subscribe & Save (15% off)", textContent: "Subscribe & Save (15% off)", getClientRects: () => [{}] };
+  const oneTimeLabel = { innerText: "One-time purchase", textContent: "One-time purchase", getClientRects: () => [{}] };
+  const subRadio = { labels: [subLabel], closest: () => null, getClientRects: () => [{}], getAttribute: () => null };
+  const oneTimeRadio = { labels: [oneTimeLabel], closest: () => null, getClientRects: () => [{}], getAttribute: () => null };
+
+  const report = await runShieldScan({
+    checkboxes: [checkedWarranty],
+    selectedRadios: [subRadio],
+    unselectedRadios: [oneTimeRadio],
+    snippets: [
+      "34 people are viewing this right now",
+      "Only 2 left in stock",
+      "Prepaid only — no COD",
+      "Pay online & get extra 5% off"
+    ]
+  });
+  assert.equal(report.signals.filter((s) => s.kind === "extra").length, 1);
+  assert.equal(report.signals.filter((s) => s.kind === "subscription").length, 1);
+  assert.equal(report.signals.filter((s) => s.kind === "scarcity").length, 1);
+  assert.equal(report.signals.filter((s) => s.kind === "payment_incentive").length, 1);
+  for (const s of report.signals) {
+    assert.doesNotMatch(s.title + " " + s.reason, /\b(?:scam|fraud|fake|cheating|safe)\b/i);
+  }
+
+  // Existing `stock` signal from deals.js suppresses duplicate `scarcity` signal.
+  const deduped = await runShieldScan({
+    snippets: ["34 people are viewing this right now", "Only 2 left in stock"],
+    dealSignals: [{ kind: "stock", title: "Repeated stock claim", reason: "Same claim of 2 left on 2 days." }]
+  });
+  assert.equal(deduped.signals.filter((s) => s.kind === "stock").length, 1);
+  assert.equal(deduped.signals.filter((s) => s.kind === "scarcity").length, 0);
+});
