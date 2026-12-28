@@ -50,6 +50,9 @@
       errorKind: ERROR_KINDS.NETWORK,
       error: null,
       toast: null,
+      investigation: null,
+      investigating: false,
+      investigationError: null,
     };
 
     function clearTimers() {
@@ -256,6 +259,42 @@
         }
       },
 
+      async investigateStore() {
+        if (state.investigating || state.dealBusy) return;
+        if (!adapters.shield || typeof adapters.shield.investigate !== "function") {
+          return actions.checkDeal(false);
+        }
+        const revision = ++dealRevision;
+        state.investigating = true;
+        state.dealBusy = true;
+        state.investigationError = null;
+        render();
+        try {
+          const res = await adapters.shield.investigate();
+          if (revision === dealRevision) {
+            state.dealTab = "Overview";
+            if (res?.report) state.deal = res.report;
+            state.investigation = res?.investigation || null;
+            state.investigationError = res?.investigationError || null;
+            state.context = await adapters.pageReader.getContext();
+            const freshSite = await adapters.shield.get().catch(() => null);
+            if (freshSite && revision === dealRevision) {
+              state.site = Object.assign({}, freshSite, { report: state.deal });
+            }
+          }
+        } catch (_) {
+          if (revision === dealRevision) {
+            showNotice("Click the DarkLens toolbar icon once on this tab, then try again.");
+          }
+        } finally {
+          if (revision === dealRevision) {
+            state.investigating = false;
+            state.dealBusy = false;
+            render();
+          }
+        }
+      },
+
       async goToScreen(screenId, opts) {
         clearTimers();
         const o = opts || {};
@@ -269,6 +308,9 @@
           state.site = null;
           state.deal = null;
           state.dealBusy = false;
+          state.investigation = null;
+          state.investigating = false;
+          state.investigationError = null;
           // A fresh look at the active tab: new context, and nothing left over from the last page.
           state.context = await adapters.pageReader.getContext();
           if (adapters.shield) {

@@ -577,7 +577,8 @@
     const unknownQty = allQtyInputs.length > 0 && !quantity;
     const method = all('input[type=radio]:checked,[role=radio][aria-checked=true],option:checked')
       .map(el => text(el.labels?.[0] || el.closest("label") || el));
-    const lines = document.body.innerText.slice(0, 50000).split(/\n+/).map(s => s.trim()).filter(s => s && s.length < 180);
+    const bodyText = String(document.body?.innerText || "").slice(0, 50000);
+    const lines = bodyText.split(/\n+/).map(s => s.trim()).filter(s => s && s.length < 180);
     const claimRe = /fee|surcharge|handling charge|delivery|delivered|arrives|tomorrow|dispatch|ships?\b|order\s+within|ends|expires|valid\s+(?:until|till|through)|left|today|last chance|remaining|off\b|coupon|voucher|promo|bundle|reserved|reservation|holding\s+your|sale|deal|offer|discount|flash/i;
     const timeLikeRe = /\b\d{1,3}:\d{2}(?::\d{2})?\b|\b\d{1,3}\s*(?:h|hrs?|hours?|m|mins?|minutes?)\b|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?(?![a-z])|\b\d{4}-\d{2}-\d{2}\b|\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2})\b/i;
     const claims = [];
@@ -607,6 +608,37 @@
     const reference = salePaise != null
       ? (pickReference(heroScope, salePaise) || pickReference(document, salePaise))
       : (one(refSelectors, heroScope, true) || one(refSelectors, document, true));
+    const links = [...document.querySelectorAll("a[href]")].slice(0, 400);
+    const returnsLinkRe = /\b(?:return|refund|cancellation|exchange)(?:\s*(?:policy|&\s*refund|and\s*refund))?\b/i;
+    const returnsBodyRe = /(?:return|refund|cancellation|exchange)\s+policy|\d+\s*-?\s*day\s+(?:return|refund|exchange)/i;
+    const contactLinkRe = /\b(?:contact(?:\s+us)?|support|help\s*center|customer\s*care|reach\s*us)\b/i;
+    const shippingLinkRe = /\b(?:shipping|delivery)(?:\s*(?:policy|info|details))?\b/i;
+    const legalRe = /\b(?:privacy\s*policy|terms\s*(?:of\s*(?:service|use)|&\s*conditions|and\s*conditions)|grievance|gstin)\b/i;
+    const noCodRe = /\b(?:no\s+cod|cod\s+not\s+available|prepaid\s+only)\b/i;
+    const codRe = /\b(?:cash\s+on\s+delivery|cod\s+available|pay\s+on\s+delivery)\b/i;
+    let has_returns_policy = returnsBodyRe.test(bodyText);
+    let has_contact_info = false;
+    let has_shipping_policy = false;
+    let has_legal_policies = legalRe.test(bodyText);
+    for (const a of links) {
+      const href = String((a.getAttribute && a.getAttribute("href")) || a.href || "").trim();
+      const label = String(a.innerText || a.textContent || (a.getAttribute && a.getAttribute("aria-label")) || "").trim();
+      const combined = href + " " + label;
+      if (!has_returns_policy && returnsLinkRe.test(combined)) has_returns_policy = true;
+      if (!has_contact_info && (/^(?:mailto|tel):/i.test(href) || contactLinkRe.test(combined))) has_contact_info = true;
+      if (!has_shipping_policy && shippingLinkRe.test(combined)) has_shipping_policy = true;
+      if (!has_legal_policies && legalRe.test(combined)) has_legal_policies = true;
+      if (has_returns_policy && has_contact_info && has_shipping_policy && has_legal_policies) break;
+    }
+    const has_cod_option = noCodRe.test(bodyText) ? false : (codRe.test(bodyText) ? true : null);
+    const transparency = {
+      is_https: location.protocol === "https:",
+      has_returns_policy,
+      has_contact_info,
+      has_shipping_policy,
+      has_legal_policies,
+      has_cod_option
+    };
     return {
       url: location.href, title, sku, price, variants, quantity, unknownQty, method,
       reference,
@@ -614,7 +646,8 @@
       claims,
       offset: demo ? Number(document.body.dataset.minutes || 0) : null,
       hidden: document.hidden,
-      hasPrivateInputs
+      hasPrivateInputs,
+      transparency
     };
   }
 

@@ -25,6 +25,7 @@ from backend.history_store import (
     make_contributor_hash,
     today_ist,
 )
+from backend.investigate import InvestigateRequest, InvestigateResponse, investigate_offer
 from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -51,7 +52,7 @@ def set_history_store(store: HistoryRepository | None) -> None:
 
 
 def _is_rate_limited_path(path: str) -> bool:
-    return path == "/analyze" or path.startswith("/history/")
+    return path == "/analyze" or path == "/investigate" or path.startswith("/history/")
 
 
 @asynccontextmanager
@@ -168,6 +169,11 @@ async def healthz() -> dict[str, object]:
 @app.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_route(request: AnalyzeRequest) -> AnalyzeResponse:
     return await analyze(request)
+
+
+@app.post("/investigate", response_model=InvestigateResponse)
+async def investigate_route(request: InvestigateRequest) -> InvestigateResponse:
+    return await investigate_offer(request)
 
 
 @app.get("/history/{product_key:path}", response_model=HistorySummary)

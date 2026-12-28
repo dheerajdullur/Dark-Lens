@@ -905,3 +905,71 @@ test("buyOrWaitVerdict details use calm, non-accusatory plain English", () => {
     assert.doesNotMatch(v.detail, /\b(?:scam|fraud|fake|safe)\b/i);
   }
 });
+
+test("readOffer extracts deterministic on-page transparency signals without reading inputs", () => {
+  const savedDoc = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
+  const hadLocation = "location" in globalThis && globalThis.location != null;
+  const savedLoc = hadLocation ? undefined : globalThis.location;
+  const makeLink = (href, innerText, ariaLabel = "") => ({
+    href,
+    innerText,
+    textContent: innerText,
+    getAttribute: (k) => (k === "href" ? href : k === "aria-label" ? ariaLabel : "")
+  });
+  const makeOffer = ({ links, bodyText }) => {
+    globalThis.getComputedStyle = () => ({ visibility: "visible", fontSize: "20px" });
+    globalThis.document = {
+      hidden: false,
+      body: { innerText: bodyText, dataset: {} },
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === "a[href]" ? links : [])
+    };
+    return readOffer();
+  };
+  try {
+    if (!hadLocation) {
+      globalThis.location = { protocol: "https:", href: "https://shop.example.in/products/kettle", hostname: "shop.example.in", pathname: "/products/kettle" };
+    }
+    const rich = makeOffer({
+      links: [
+        makeLink("/pages/returns-policy", "Return & Refund Policy"),
+        makeLink("mailto:care@shop.example.in", "Email us"),
+        makeLink("/pages/shipping-details", "Shipping info"),
+        makeLink("/pages/privacy-policy", "Privacy Policy")
+      ],
+      bodyText: "Cash on Delivery available across India."
+    });
+    assert.equal(typeof rich.transparency.is_https, "boolean");
+    if (!hadLocation) assert.equal(rich.transparency.is_https, true);
+    assert.equal(rich.transparency.has_returns_policy, true);
+    assert.equal(rich.transparency.has_contact_info, true);
+    assert.equal(rich.transparency.has_shipping_policy, true);
+    assert.equal(rich.transparency.has_legal_policies, true);
+    assert.equal(rich.transparency.has_cod_option, true);
+
+    const noCod = makeOffer({
+      links: [makeLink("#help", "", "Customer care")],
+      bodyText: "7-day return available. Prepaid only — no COD. GSTIN: 29ABCDE1234F1Z5"
+    });
+    assert.equal(noCod.transparency.has_returns_policy, true);
+    assert.equal(noCod.transparency.has_contact_info, true);
+    assert.equal(noCod.transparency.has_shipping_policy, false);
+    assert.equal(noCod.transparency.has_legal_policies, true);
+    assert.equal(noCod.transparency.has_cod_option, false);
+
+    const sparse = makeOffer({
+      links: [],
+      bodyText: "Product description with no policy or payment statements."
+    });
+    assert.equal(sparse.transparency.has_returns_policy, false);
+    assert.equal(sparse.transparency.has_contact_info, false);
+    assert.equal(sparse.transparency.has_shipping_policy, false);
+    assert.equal(sparse.transparency.has_legal_policies, false);
+    assert.equal(sparse.transparency.has_cod_option, null);
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.getComputedStyle = savedGcs;
+    if (!hadLocation) globalThis.location = savedLoc;
+  }
+});

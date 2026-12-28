@@ -77,7 +77,20 @@
     );
   }
 
-  const api = { analyze, getHistory, observeHistory, RejectedError, UnreachableError };
+  async function investigate(backendUrl, payload, { timeoutMs = 12000, fetchImpl = globalThis.fetch, signal } = {}) {
+    const base = backendUrl.replace(/\/+$/, "");
+    return requestJson(
+      base + "/investigate",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      },
+      { timeoutMs, fetchImpl, signal }
+    );
+  }
+
+  const api = { analyze, getHistory, observeHistory, investigate, RejectedError, UnreachableError };
 
   if (typeof module === "object" && module.exports) {
     module.exports = api;

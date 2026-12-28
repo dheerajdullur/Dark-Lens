@@ -883,3 +883,144 @@ test("shield.scan requests optional host permission on live HTTPS sites and sync
   assert.equal(badgeMsg.count, report.signals.length);
   assert.equal(badgeMsg.level, report.level);
 });
+
+test("api.investigate posts JSON payload to /investigate", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+    return { ok: true, json: async () => ({ store_trust: { status: "ok" } }) };
+  };
+  const payload = {
+    url: "https://shop.example.in/products/kettle",
+    title: "Steel Kettle",
+    current_price_paise: 99900,
+    reference_price_paise: 149900,
+    transparency: { is_https: true, has_returns_policy: true }
+  };
+  const res = await Api.investigate("http://127.0.0.1:8000/", payload, { fetchImpl });
+  assert.deepEqual(res, { store_trust: { status: "ok" } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://127.0.0.1:8000/investigate");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].headers["Content-Type"], "application/json");
+  assert.deepEqual(calls[0].body, payload);
+});
+
+test("shield.investigate runs on live public HTTPS products, blocks private/loopback URLs, and degrades offline", async () => {
+  const now = Date.UTC(2026, 11, 28, 6);
+  const liveUrl = "https://shop.example.in/products/kettle";
+  const baseEntry = await globalThis.DarkLensDeals.observe({
+    title: "Steel Kettle",
+    url: liveUrl,
+    price: "₹999",
+    reference: "₹1,499",
+    quantity: "1",
+    variants: [],
+    offset: null,
+    method: [],
+    total: "",
+    claims: [],
+    hasPrivateInputs: false
+  }, now);
+  const storage = memoryStorage();
+  const baseReport = await globalThis.DarkLensDeals.save(storage, baseEntry, now);
+  const transparency = {
+    is_https: true,
+    has_returns_policy: true,
+    has_contact_info: true,
+    has_shipping_policy: false,
+    has_legal_policies: true,
+    has_cod_option: true
+  };
+  let activeUrl = liveUrl;
+  let pageMeta = {
+    url: liveUrl,
+    title: "Steel Kettle",
+    price: "₹999",
+    reference: "₹1,499",
+    hasPrivateInputs: false,
+    transparency
+  };
+  const calls = [];
+  let fetchMode = "ok";
+  const chrome = {
+    runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    tabs: {
+      query: async () => [{ id: 15, windowId: 1, url: activeUrl, title: "Kettle" }],
+      sendMessage: async () => baseReport
+    },
+    scripting: {
+      executeScript: async (options) => (options.func ? [{ result: pageMeta }] : [{}])
+    },
+    storage
+  };
+  const bundle = create({
+    chrome,
+    storage,
+    backendUrl: "http://127.0.0.1:8000",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      if (fetchMode === "offline") throw new TypeError("Failed to fetch");
+      return { ok: true, json: async () => ({ archive: { snapshots: 3 } }) };
+    },
+    maskImpl,
+    timerGapMs: 0
+  });
+
+  // Live public HTTPS product URL calls /investigate with transparency
+  const okRes = await bundle.shield.investigate();
+  assert.equal(okRes.investigationError, undefined);
+  assert.deepEqual(okRes.investigation, { archive: { snapshots: 3 } });
+  assert.ok(okRes.report);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://127.0.0.1:8000/investigate");
+  assert.equal(calls[0].method, "POST");
+  assert.deepEqual(calls[0].body, {
+    url: liveUrl,
+    title: "Steel Kettle",
+    current_price_paise: 99900,
+    reference_price_paise: 149900,
+    transparency
+  });
+
+  // Empty raw.price/raw.reference falls back to report prices/reference
+  calls.length = 0;
+  pageMeta = { url: liveUrl, title: "Steel Kettle", price: "", reference: "", hasPrivateInputs: false, transparency };
+  await bundle.shield.investigate();
+  assert.equal(calls[0].body.current_price_paise, 99900);
+  assert.equal(calls[0].body.reference_price_paise, 149900);
+
+  // Private checkout URL must be blocked without calling fetch
+  calls.length = 0;
+  activeUrl = "https://shop.example.in/checkout";
+  const checkoutRes = await bundle.shield.investigate();
+  assert.equal(checkoutRes.investigation, null);
+  assert.match(checkoutRes.investigationError, /live public HTTPS/i);
+  assert.equal(calls.length, 0);
+
+  // Loopback demo URL must not call /investigate (scan() may still fetch /history?demo=true)
+  calls.length = 0;
+  activeUrl = "http://127.0.0.1:8080/offers.html?shop=bars";
+  const loopbackRes = await bundle.shield.investigate();
+  assert.equal(loopbackRes.investigation, null);
+  assert.match(loopbackRes.investigationError, /live public HTTPS/i);
+  assert.equal(calls.some((c) => c.url.includes("/investigate")), false);
+
+  // Page with sensitive form inputs must skip /investigate
+  calls.length = 0;
+  activeUrl = liveUrl;
+  pageMeta = { url: liveUrl, title: "Steel Kettle", price: "₹999", reference: "", hasPrivateInputs: true, transparency };
+  const privateInputRes = await bundle.shield.investigate();
+  assert.equal(privateInputRes.investigation, null);
+  assert.match(privateInputRes.investigationError, /sensitive form fields/i);
+  assert.equal(calls.length, 0);
+
+  // Offline backend degrades cleanly with investigationError
+  calls.length = 0;
+  fetchMode = "offline";
+  pageMeta = { url: liveUrl, title: "Steel Kettle", price: "₹999", reference: "₹1,499", hasPrivateInputs: false, transparency };
+  const offlineRes = await bundle.shield.investigate();
+  assert.equal(offlineRes.investigation, null);
+  assert.ok(offlineRes.report);
+  assert.match(offlineRes.investigationError, /Could not reach/i);
+});

@@ -182,11 +182,74 @@
       const sharedHistory = optedIn !== undefined ? optedIn : isDemo;
       return enrichReport(rawReport, site, sharedHistory, optedIn, true);
     }
+    async function investigate() {
+      const report = await scan();
+      const site = await context();
+      const deals = root.DarkLensDeals;
+      const api = root.DarkLensApi;
+      const P = root.DarkLensParse;
+      if (
+        !site.tabId ||
+        !site.url ||
+        !deals?.isPublicOfferUrl?.(site.url) ||
+        ["127.0.0.1", "localhost"].includes(site.host) ||
+        !site.url.startsWith("https://")
+      ) {
+        return {
+          report,
+          investigation: null,
+          investigationError: "Store & archive lookup runs on live public HTTPS product pages only."
+        };
+      }
+      const res = await chrome.scripting.executeScript({
+        target: { tabId: site.tabId },
+        func: () => globalThis.DarkLensDeals?.readOffer?.() || null
+      }).catch(() => null);
+      const raw = res && res[0] ? res[0].result : null;
+      if (raw?.hasPrivateInputs) {
+        return {
+          report,
+          investigation: null,
+          investigationError: "Skipped external lookup because this page contains sensitive form fields."
+        };
+      }
+      const rawCurrent = raw?.price ? P?.findAmounts(raw.price)[0]?.paise : undefined;
+      const rawRef = raw?.reference ? P?.findAmounts(raw.reference)[0]?.paise : undefined;
+      const current_price_paise = rawCurrent ?? report?.prices?.at(-1)?.[1] ?? null;
+      const reference_price_paise = rawRef ?? report?.reference ?? null;
+      if (!session.backendUrl || !api?.investigate) {
+        return {
+          report,
+          investigation: null,
+          investigationError: "Store & archive checking service is not configured."
+        };
+      }
+      try {
+        const investigation = await api.investigate(
+          session.backendUrl,
+          {
+            url: site.url,
+            title: String(raw?.title || "").slice(0, 200),
+            current_price_paise,
+            reference_price_paise,
+            transparency: raw?.transparency || {}
+          },
+          { timeoutMs: 12000, fetchImpl: session.fetchImpl }
+        );
+        return { report, investigation };
+      } catch (_) {
+        return {
+          report,
+          investigation: null,
+          investigationError: "Could not reach the store & archive checking service. Local check results are shown above."
+        };
+      }
+    }
     async function send(dl, index) {
       const site = await context();
       if (site.tabId) return chrome.tabs.sendMessage(site.tabId,{dl,index}).catch(()=>null);
     }
-    return {get, configure, scan, send};
+    return {get, configure, scan, investigate, send};
   }
   root.DarkLensShield = {create};
   if (typeof module === "object" && module.exports) module.exports = root.DarkLensShield;

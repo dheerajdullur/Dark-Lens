@@ -7,6 +7,198 @@
   const button = (text,onclick,kind="secondary",disabled=false)=>el("button",{
     type:"button",className:"dl-btn dl-btn-"+kind,text,onclick,disabled
   });
+  function safeHttpsUrl(url) {
+    if (typeof url !== "string") return null;
+    const trimmed = url.trim();
+    return /^https:\/\//i.test(trimmed) ? trimmed : null;
+  }
+  function safeWaybackUrl(url) {
+    const safe = safeHttpsUrl(url);
+    return safe && /^https:\/\/web\.archive\.org\//i.test(safe) ? safe : null;
+  }
+  function parseIsoDate(raw) {
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    const s = raw.trim();
+    const ms = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s + "T12:00:00Z" : s);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  function formatMonthYear(raw) {
+    const ms = parseIsoDate(raw);
+    if (ms == null) return "";
+    return new Date(ms).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", month: "short", year: "numeric" });
+  }
+  function formatShortDate(raw) {
+    const ms = parseIsoDate(raw);
+    if (ms == null) return String(raw || "");
+    return new Date(ms).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
+  }
+  function formatDomainAge(domain) {
+    if (!domain || domain.status === "unavailable" || domain.age_days == null) return "Not published";
+    const days = Number(domain.age_days);
+    if (Number.isNaN(days) || days < 0) return "Not published";
+    const monYr = formatMonthYear(domain.registered_at);
+    const ageText = days >= 365
+      ? `${Math.floor(days / 365)} ${Math.floor(days / 365) === 1 ? "yr" : "yrs"}`
+      : `${days} ${days === 1 ? "day" : "days"}`;
+    return monYr ? `${ageText} · ${monYr}` : ageText;
+  }
+  function formatArchiveFact(wayback) {
+    if (!wayback) return "No archive found";
+    if (wayback.status === "unavailable") return "Archive unavailable";
+    const count = Number(wayback.snapshot_count || 0);
+    const monYr = formatMonthYear(wayback.first_archived);
+    if (monYr && count > 0) return `Since ${monYr} · ${count} ${count === 1 ? "snapshot" : "snapshots"}`;
+    if (monYr) return `Since ${monYr}`;
+    if (count > 0) return `${count} ${count === 1 ? "snapshot" : "snapshots"}`;
+    return "No archive found";
+  }
+  function bandMeta(band) {
+    const map = {
+      established_footprint: { label: "Established footprint", cls: "ok" },
+      verify_carefully: { label: "Verify carefully", cls: "warn" },
+      low_public_trail: { label: "Low public trail", cls: "danger" },
+      limited_data: { label: "Limited public data", cls: "neutral" },
+    };
+    return map[band] || map.limited_data;
+  }
+  function safeExternalLink(url, text, className = "ds-link") {
+    const href = safeHttpsUrl(url);
+    if (!href) return null;
+    return el("a", {
+      className,
+      href,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text,
+    });
+  }
+  function sourceLabel(src) {
+    if (src?.title && String(src.title).trim()) return String(src.title).trim();
+    try {
+      return new URL(src.url).hostname.replace(/^www\./i, "");
+    } catch (_) {
+      return "Source";
+    }
+  }
+  function buildTrustCard(inv) {
+    if (!inv) return null;
+    const band = bandMeta(inv.overall_band);
+    const domain = inv.domain || {};
+    const wayback = inv.wayback || {};
+    const domainTone = domain.status === "very_new" ? "warn"
+      : domain.status === "established" ? "ok"
+      : "neutral";
+    const archiveTone = wayback.status === "prices_found" ? "ok" : "neutral";
+    const checks = Array.isArray(inv.transparency_checks) ? inv.transparency_checks : [];
+    const policyPills = checks.length ? el("div", { className: "ds-policy-grid" }, checks.map(c => {
+      const ok = c.present === true;
+      const missing = c.present === false;
+      const cls = ok ? "ok" : missing ? "warn" : "neutral";
+      const icon = ok ? "✓" : missing ? "!" : "–";
+      return el("span", {
+        className: "ds-policy-pill ds-policy-" + cls,
+        title: c.note || undefined,
+        text: `${icon} ${c.label || "Check"}`,
+      });
+    })) : null;
+    return el("section", { className: "dl-card ds-trust-card" }, [
+      el("div", { className: "ds-split ds-wrap-row" }, [
+        label("Store authenticity" + (inv.root_domain ? " · " + inv.root_domain : "")),
+        el("span", { className: "ds-band ds-band-" + band.cls, text: band.label }),
+      ]),
+      inv.headline ? el("h2", { className: "ds-trust-headline", text: inv.headline }) : null,
+      inv.takeaway ? note(inv.takeaway) : null,
+      el("div", { className: "ds-fact-grid" }, [
+        el("div", { className: "ds-fact ds-fact-" + domainTone }, [
+          el("span", { className: "ds-fact-k", text: "Domain age" }),
+          el("strong", { className: "ds-fact-v", text: formatDomainAge(domain) }),
+        ]),
+        el("div", { className: "ds-fact ds-fact-" + archiveTone }, [
+          el("span", { className: "ds-fact-k", text: "Web archive" }),
+          el("strong", { className: "ds-fact-v", text: formatArchiveFact(wayback) }),
+        ]),
+      ]),
+      policyPills,
+    ]);
+  }
+  function buildWaybackCard(inv) {
+    if (!inv) return null;
+    const wb = inv.wayback || {};
+    const prices = Array.isArray(wb.prices) ? wb.prices.filter(p => p && p.price_paise != null) : [];
+    const archiveRows = prices.length ? el("div", { className: "ds-archive-list" }, prices.map(p => {
+      const linkUrl = safeWaybackUrl(p.archive_url);
+      return el("div", { className: "ds-archive-row" }, [
+        el("span", { className: "ds-archive-date", text: formatShortDate(p.date) }),
+        el("strong", { className: "ds-archive-price", text: formatINR(p.price_paise) }),
+        linkUrl ? el("a", {
+          className: "ds-link",
+          href: linkUrl,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          text: "View archive ↗",
+        }) : null,
+      ]);
+    })) : null;
+    const rangeNote = prices.length > 1 && wb.min_paise != null && wb.max_paise != null
+      ? note(`Archived range: ${formatINR(wb.min_paise)} – ${formatINR(wb.max_paise)}` +
+          (wb.median_paise != null ? ` · Median ${formatINR(wb.median_paise)}` : ""))
+      : null;
+    return el("section", { className: "dl-card ds-wayback-card" }, [
+      label("Past prices · Wayback Machine"),
+      inv.price_comparison_note ? el("div", { className: "ds-price-callout", text: inv.price_comparison_note }) : null,
+      archiveRows || note(wb.summary || "No archived price snapshots found for this URL yet."),
+      rangeNote,
+    ]);
+  }
+  function buildWebCard(inv) {
+    const web = inv?.web;
+    if (!web) return null;
+    const offers = Array.isArray(web.cross_store_offers) ? web.cross_store_offers : [];
+    const repNotes = Array.isArray(web.reputation_notes) ? web.reputation_notes.filter(Boolean) : [];
+    const sources = Array.isArray(web.sources) ? web.sources.filter(s => safeHttpsUrl(s?.url)) : [];
+    if (!offers.length && !repNotes.length && !sources.length) return null;
+    const offersList = offers.length ? el("div", { className: "ds-offer-list" }, offers.map(o => {
+      const priceLabel = o.price_text || (o.price_paise != null ? formatINR(o.price_paise) : "—");
+      return el("div", { className: "ds-offer-row" }, [
+        el("span", { className: "ds-offer-store", text: o.store || "Store" }),
+        el("strong", { className: "ds-offer-price", text: priceLabel }),
+        safeExternalLink(o.url, "Open ↗"),
+      ]);
+    })) : null;
+    const repList = repNotes.length ? el("ul", { className: "ds-reputation-list" },
+      repNotes.map(n => el("li", { text: n }))
+    ) : null;
+    const chips = sources.length ? el("div", { className: "ds-source-chips" },
+      sources.map(s => safeExternalLink(s.url, sourceLabel(s) + " ↗", "ds-source-chip"))
+    ) : null;
+    return el("section", { className: "dl-card ds-web-card" }, [
+      label("Web footprint & other stores"),
+      offersList,
+      repList,
+      chips,
+    ]);
+  }
+  function waybackChartRows(inv, todayPaise) {
+    const prices = Array.isArray(inv?.wayback?.prices) ? inv.wayback.prices : [];
+    const rows = [];
+    for (const p of prices) {
+      const ms = parseIsoDate(p?.date);
+      const paise = Number(p?.price_paise);
+      if (ms == null || p?.price_paise == null || Number.isNaN(paise)) continue;
+      rows.push([ms, paise]);
+    }
+    if (!rows.length) return null;
+    rows.sort((a, b) => a[0] - b[0]);
+    if (todayPaise != null && !Number.isNaN(Number(todayPaise))) {
+      const now = Date.now();
+      const fmtDay = ms => new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const last = rows[rows.length - 1];
+      const sameDayAndPrice = fmtDay(last[0]) === fmtDay(now) && last[1] === Number(todayPaise);
+      if (!sameDayAndPrice) rows.push([now, Number(todayPaise)]);
+    }
+    rows.sort((a, b) => a[0] - b[0]);
+    return rows;
+  }
   function scopeLimitFor(historySource) {
     if (historySource?.tier === "community" || historySource?.tier === "demo_seeded") {
       return "Checks visible page behaviour plus shared and local observations — cannot verify seller reliability, stock, or delivery fulfilment.";
@@ -77,7 +269,7 @@
     const tab = state.dealTab || "Overview";
     const level = resolveLevel(state,report,signals);
     const fallbackVerdict = {high:"Repeated discrepancies",review:"Worth a closer look",clear:"No flags in checked items",
-      scanning:"Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level] || "Limited evidence";
+      scanning:state.investigating ? "Checking store & archive…" : "Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level] || "Limited evidence";
     const headline = !state.dealBusy && report?.verdict?.headline ? report.verdict.headline : fallbackVerdict;
     const verdictDetail = !state.dealBusy && report?.verdict?.detail ? report.verdict.detail : null;
     const todayPaise = report?.prices?.at(-1)?.[1];
@@ -130,22 +322,36 @@
     const isCheckoutLike = /\/(checkout|cart|basket|pay)\b|checkout|order summary|cart/i.test(
       (site.url || "") + " " + (state.context?.pageTitle || "")
     );
+    const isLiveHttpsProduct = Boolean(site.url && /^https:\/\//i.test(site.url) && !isCheckoutLike);
     const localBtn = button(
-      state.dealBusy ? "Checking…" : "Check deal locally",
+      state.dealBusy && !state.investigating ? "Checking…" : "Check deal locally",
       () => actions.checkDeal(),
-      isCheckoutLike ? "secondary" : "primary",
+      isCheckoutLike || isLiveHttpsProduct ? "secondary" : "primary",
       state.dealBusy
     );
     const reviewBtn = button(
       "Review this offer",
       () => actions.startLocalScan(),
-      isCheckoutLike ? "primary" : "secondary"
+      isCheckoutLike && !isLiveHttpsProduct ? "primary" : "secondary"
     );
-    const heroActions = el(
-      "div",
-      { className: "ds-hero-actions" },
-      isCheckoutLike ? [reviewBtn, localBtn] : [localBtn, reviewBtn]
-    );
+    const heroActions = isLiveHttpsProduct
+      ? el("div", { className: "ds-hero-actions" }, [
+          button(
+            state.investigating ? "Checking store & archive…" : "Check store & past prices",
+            () => actions.investigateStore(),
+            "primary",
+            state.dealBusy
+          ),
+          el("div", { className: "ds-hero-subactions" }, [localBtn, reviewBtn]),
+        ])
+      : el(
+          "div",
+          { className: "ds-hero-actions" },
+          isCheckoutLike ? [reviewBtn, localBtn] : [localBtn, reviewBtn]
+        );
+    const heroHint = isLiveHttpsProduct
+      ? "Checks domain age, Wayback past prices & web footprint for this public URL. No inputs read."
+      : "Quick local check stays on-device · Offer review checks masked checkouts or timers.";
     const hero = el("section",{className:"dl-card ds-hero ds-"+level,"aria-live":"polite"},[
       el("div",{className:"ds-split"},[label(site.host || state.context.siteLabel),
         el("span",{className:"ds-tag",text:site.enabled ? "Auto Shield on" : "Manual"})]),
@@ -157,7 +363,7 @@
       sourcePill(report?.historySource),
       report?.simulation ? label("Simulated shop") : null,
       heroActions,
-      el("p",{className:"ds-hero-hint",text:"Quick local check stays on-device · Offer review checks masked checkouts or timers."})
+      el("p",{className:"ds-hero-hint",text:heroHint})
     ]);
     const controls = el("details",{className:"dl-card ds-options"},[
       el("summary",{className:"ds-options-head"},[
@@ -189,15 +395,38 @@
     const summary = notes.length ? el("section",{className:"dl-card ds-summary"},[
       label("Observations"), ...notes.map(note)
     ]) : null;
-    const scopeNote = el("div",{className:"ds-scope"},[note(scopeLimitFor(report?.historySource))]);
+    const inv = state.investigation;
+    const invErrorCard = !inv && state.investigationError
+      ? el("section", { className: "dl-card ds-inline-warn", role: "status" }, [
+          label("Store & archive check"),
+          note(state.investigationError),
+        ])
+      : null;
+    const trustCard = buildTrustCard(inv);
+    const waybackCard = buildWaybackCard(inv);
+    const webCard = buildWebCard(inv);
+    const scopeItems = [scopeLimitFor(report?.historySource)];
+    if (Array.isArray(inv?.limitations)) {
+      for (const item of inv.limitations) {
+        if (item && !scopeItems.includes(item)) scopeItems.push(item);
+      }
+    }
+    const scopeNote = el("div",{className:"ds-scope"},scopeItems.map(note));
     const viewAllFlags = tab==="Overview" && signals.length > 1
       ? el("button",{type:"button",className:"dl-btn dl-btn-secondary dl-btn-sm ds-view-all",text:"View all "+signals.length+" flags",onclick:()=>actions.dealTab("Evidence")})
       : null;
-    if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices,report.historySource) :
-      el("section",{className:"dl-card ds-summary"},[sourcePill(report?.historySource),
-        note("Check a single product to start a local price history.")]),summary,controls];
-    if (tab==="Evidence") return [hero,nav,...findings,payment,summary,scopeNote];
-    return [hero,nav,...findings,viewAllFlags,payment,summary,scopeNote,controls];
+    if (tab==="History") {
+      const wbRows = waybackChartRows(inv, todayPaise);
+      const historyVisual = wbRows
+        ? chart(wbRows, { kind: "community", label: "Wayback Machine + today" })
+        : report?.prices?.length
+          ? chart(report.prices, report.historySource)
+          : el("section",{className:"dl-card ds-summary"},[sourcePill(report?.historySource),
+              note("Check a single product to start a local price history.")]);
+      return [hero,nav,invErrorCard,historyVisual,waybackCard,summary,controls];
+    }
+    if (tab==="Evidence") return [hero,nav,invErrorCard,...findings,webCard,payment,summary,scopeNote];
+    return [hero,nav,invErrorCard,trustCard,waybackCard,webCard,...findings,viewAllFlags,payment,summary,scopeNote,controls];
   }
   global.DarkLensDashboard = dashboard;
 })(window);
