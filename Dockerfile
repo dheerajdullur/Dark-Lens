@@ -1,5 +1,5 @@
 # DarkLens backend. Cloud Run tells the container which port to listen on through $PORT.
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
