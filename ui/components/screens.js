@@ -96,7 +96,7 @@
         }),
         el("p", {
           className: "dl-subtitle",
-          style: { textAlign: "center", fontSize: "11px" },
+          style: { textAlign: "center", fontSize: "11.5px" },
           text: t.privacyNote,
         }),
       ]),
@@ -246,7 +246,7 @@
           ]),
           el("div", {
             className: "dl-subtitle",
-            style: { marginTop: "6px", fontSize: "11px" },
+            style: { marginTop: "6px", fontSize: "11.5px" },
             text: preview.summary.cropMeta,
           }),
         ]))(preview.summary.imageDataUrl),
@@ -283,22 +283,33 @@
       ]),
 
       el("section", { className: "dl-card dl-card-muted" }, [
-        el("p", { className: "dl-section-label", text: "Included allowlisted facts" }),
-        el(
-          "div",
-          { className: "dl-chip-list" },
-          preview.summary.keptVisible.map((item) =>
-            el("span", { className: "dl-chip", text: item }),
-          ),
-        ),
-        el("p", {
-          className: "dl-subtitle",
-          style: { marginTop: "8px", fontSize: "11px" },
-          text: preview.summary.apiDisclosure,
-        }),
+        el("details", { className: "dl-details dl-facts-details", open: preview.summary.keptVisible.length <= 3 }, [
+          el("summary", { className: "dl-facts-summary" }, [
+            el("span", {
+              className: "dl-section-label",
+              style: { margin: "0" },
+              text: `Included allowlisted facts (${preview.summary.keptVisible.length})`,
+            }),
+            el("span", { className: "dl-facts-chevron", "aria-hidden": "true", text: "▸" }),
+          ]),
+          el("div", { className: "dl-details-body" }, [
+            el(
+              "div",
+              { className: "dl-chip-list" },
+              preview.summary.keptVisible.map((item) =>
+                el("span", { className: "dl-chip", text: item }),
+              ),
+            ),
+            el("p", {
+              className: "dl-subtitle",
+              style: { marginTop: "6px", fontSize: "11.5px" },
+              text: preview.summary.apiDisclosure,
+            }),
+          ]),
+        ]),
       ]),
 
-      el("div", { className: "dl-actions" }, [
+      el("div", { className: "dl-actions dl-actions-sticky" }, [
         el("button", {
           type: "button",
           className: "dl-btn dl-btn-primary",
@@ -386,14 +397,21 @@
         // Comparing totals is for a checkout that went through the checking service: a sale page has
         // no bill, and local-only promised to send nothing.
         res.mode !== "local-only" && (state.isMock || money?.status === "verified") && (!res.page_facts || res.page_facts.page_type !== "sale")
-          ? el("div", { className: "dl-actions-row", style: { marginTop: "10px" } }, [
-              el("button", {
-                type: "button",
-                className: "dl-btn dl-btn-primary dl-btn-sm",
-                style: { flex: "1 1 160px" },
-                text: t.compareBtn,
-                onclick: () => actions.openBeforeAfter("checkout", "standard"),
+          ? el("div", { style: { marginTop: "10px" } }, [
+              el("p", {
+                className: "dl-subtitle",
+                style: { marginBottom: "6px", fontSize: "12px" },
+                text: "Changed an option on the page? Tap below to check the real new total.",
               }),
+              el("div", { className: "dl-actions-row" }, [
+                el("button", {
+                  type: "button",
+                  className: "dl-btn dl-btn-primary dl-btn-sm",
+                  style: { flex: "1 1 160px" },
+                  text: t.compareBtn,
+                  onclick: () => actions.openBeforeAfter("checkout", "standard"),
+                }),
+              ]),
             ])
           : null,
       ]),
@@ -642,7 +660,7 @@
         ),
         el("div", {
           className: "dl-subtitle",
-          style: { marginTop: "6px", fontSize: "11px" },
+          style: { marginTop: "6px", fontSize: "11.5px" },
           text: col.renewal_paise == null ? "Renewal unverified" : `Renewal: ${formatINR(col.renewal_paise)}/yr`,
         }),
       ]);
@@ -754,7 +772,7 @@
       diffBody,
       el("p", {
         className: "dl-subtitle",
-        style: { fontSize: "11px", textAlign: "center" },
+        style: { fontSize: "11.5px", textAlign: "center" },
         text: cmp.caveat,
       }),
       el("div", { className: "dl-actions-row" }, [
@@ -807,6 +825,12 @@
       ? `Totals checked: ${formatINR(money.due_now_paise)} today, ${formatINR(money.estimated_without_extra_paise)} without the extras.`
       : null;
 
+    const statusBadge = !incomplete
+      ? { cls: "dl-badge dl-badge-ok", text: "✓ Checked · No flags found" }
+      : warning
+        ? { cls: "dl-badge dl-badge-warn", text: geminiFailed ? "! Wording check unavailable" : "! Total unverified" }
+        : { cls: "dl-badge dl-badge-neutral", text: "i Partial / first check" };
+
     return [
       el("section", { className: incomplete ? "dl-card" : "dl-card dl-card-positive" }, [
         el("div", { className: "dl-state-hero" }, [
@@ -816,6 +840,9 @@
             text: warning ? "!" : incomplete ? "i" : "✓",
           }),
           el("div", { style: { minWidth: 0 } }, [
+            el("div", { className: "dl-badge-row", style: { marginBottom: "6px" } }, [
+              el("span", { className: statusBadge.cls, text: statusBadge.text }),
+            ]),
             el("h1", { className: "dl-title", text: title }),
             detailNote ? el("p", { className: "dl-subtitle", text: detailNote }) : null,
             detailNote !== scopeNote
@@ -826,10 +853,10 @@
                 })
               : null,
             money && !state.isMock ? el("button", {
-              type:"button", className:"dl-btn dl-btn-primary", text:"Compare Before & After",
+              type:"button", className:"dl-btn dl-btn-primary", style:{ marginTop: "10px" }, text:"Compare Before & After",
               onclick:()=>actions.openBeforeAfter("checkout","standard")
             }) : null,
-            totals ? el("p", { className: "dl-subtitle", style: { fontWeight: "600", color: "var(--dl-text)" }, text: totals }) : null,
+            totals ? el("p", { className: "dl-subtitle", style: { marginTop: "8px", fontWeight: "600", color: "var(--dl-text)" }, text: totals }) : null,
           ]),
         ]),
         empty
@@ -900,6 +927,12 @@
     const err = state.error;
     const activeKind = state.errorKind || ERROR_KINDS.NETWORK;
     const isWarn = activeKind === ERROR_KINDS.NETWORK;
+    const nextStepTip =
+      err && err.code === "TAB_ACCESS_DENIED"
+        ? "Click the DarkLens icon in Chrome's toolbar once on this tab, then tap Try again."
+        : err && err.code === "NOTHING_TO_CHECK"
+          ? "Open a product page or checkout screen, or go Back to Start and tap Check deal locally."
+          : null;
 
     return [
       // Quick selector for previewing all 3 required error variants inline (mock/preview mode only)
@@ -951,6 +984,17 @@
           ])
         : null,
 
+      nextStepTip
+        ? el("section", { className: "dl-card dl-card-muted dl-tip-card" }, [
+            el("p", { className: "dl-section-label", text: "Next step" }),
+            el("p", {
+              className: "dl-subtitle",
+              style: { color: "var(--dl-ink)", fontWeight: "500" },
+              text: nextStepTip,
+            }),
+          ])
+        : null,
+
       err
         ? el("section", { className: "dl-card" }, [
             el("p", { className: "dl-section-label", text: "Privacy status" }),
@@ -961,7 +1005,7 @@
                 el("div", { className: "dl-mono", text: `code: ${err.code}` }),
                 el("div", { className: "dl-mono", text: `scan_id: ${err.meta.scan_id}` }),
                 el("div", { className: "dl-mono", text: `revision: ${err.meta.revision}` }),
-                el("div", { className: "dl-subtitle", style: { fontSize: "11px" }, text: err.meta.detail }),
+                el("div", { className: "dl-subtitle", style: { fontSize: "11.5px" }, text: err.meta.detail }),
               ]),
             ]),
           ])

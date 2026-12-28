@@ -296,14 +296,100 @@
     for (const raw of (jsonLdTexts || [])) {
       try { visit(JSON.parse(raw)); } catch (_) {}
     }
-    if (products.length === 1 && groups.length === 0) {
-      const prod = products[0];
-      if (typeof prod.name === "string") out.title = prod.name.trim().replace(/\s+/g, " ").slice(0, 200);
-      if (typeof prod.sku === "string" || typeof prod.sku === "number") out.sku = String(prod.sku).trim().slice(0, 100);
-      out.price = extractOfferPrice(prod.offers);
-    } else if (groups.length === 1 && products.length === 0) {
-      const group = groups[0];
-      if (typeof group.name === "string") out.title = group.name.trim().replace(/\s+/g, " ").slice(0, 200);
+    const normText = (v) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ").toLowerCase() : "");
+    const normSku = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim().toLowerCase() : "");
+    const normUrl = (v) => {
+      if (typeof v !== "string") return "";
+      const s = v.trim();
+      if (!s) return "";
+      try {
+        const u = new URL(s);
+        return (u.origin + u.pathname + u.search).toLowerCase();
+      } catch (_) {
+        return s.toLowerCase();
+      }
+    };
+    const rawTitle = (v) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, 200) : "");
+    const rawSku = (v) => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, 100) : "");
+    const sameProduct = (a, b) => {
+      const na = normText(a && a.name), nb = normText(b && b.name);
+      if (na && nb && na === nb) return true;
+      const sa = normSku(a && a.sku), sb = normSku(b && b.sku);
+      if (sa && sb && sa === sb) return true;
+      return false;
+    };
+    const allSameProduct = (list) => {
+      if (list.length <= 1) return true;
+      const seen = [list[0]];
+      const remaining = list.slice(1);
+      let changed = true;
+      while (remaining.length && changed) {
+        changed = false;
+        for (let i = remaining.length - 1; i >= 0; i--) {
+          if (seen.some((s) => sameProduct(s, remaining[i]))) {
+            seen.push(remaining[i]);
+            remaining.splice(i, 1);
+            changed = true;
+          }
+        }
+      }
+      return remaining.length === 0;
+    };
+    const productMatchesGroup = (prod, group) => {
+      const gName = normText(group && group.name);
+      const pName = normText(prod && prod.name);
+      if (gName && pName && pName === gName) return true;
+      const pSku = normSku(prod && prod.sku);
+      const pUrl = normUrl(prod && prod.url);
+      const variants = Array.isArray(group && group.hasVariant) ? group.hasVariant : [];
+      for (const v of variants) {
+        if (!v || typeof v !== "object") continue;
+        const vName = normText(v.name);
+        const vSku = normSku(v.sku);
+        const vUrl = normUrl(v.url);
+        if (pName && vName && pName === vName) return true;
+        if (pSku && vSku && pSku === vSku) return true;
+        if (pUrl && vUrl && pUrl === vUrl) return true;
+      }
+      return false;
+    };
+    const resolveFromProductList = (list) => {
+      const res = { title: "", sku: "", price: "" };
+      if (!list.length) return res;
+      const matched = variantParam
+        ? list.filter((p) => matchesVariant(p) || (p && p.offers && (Array.isArray(p.offers) ? p.offers.some(matchesVariant) : matchesVariant(p.offers))))
+        : [];
+      const ordered = matched.length ? [...matched, ...list.filter((p) => !matched.includes(p))] : list;
+      const candidatePrices = [];
+      for (const prod of ordered) {
+        if (!res.title && rawTitle(prod.name)) res.title = rawTitle(prod.name);
+        if (!res.sku && rawSku(prod.sku)) res.sku = rawSku(prod.sku);
+        const p = extractOfferPrice(prod.offers);
+        if (p) candidatePrices.push(p);
+      }
+      if (candidatePrices.length === 1) {
+        res.price = candidatePrices[0];
+      } else if (candidatePrices.length > 1) {
+        const uniq = new Set(candidatePrices);
+        if (uniq.size === 1) {
+          res.price = candidatePrices[0];
+        } else if (matched.length === 1) {
+          const mp = extractOfferPrice(matched[0].offers);
+          if (mp) res.price = mp;
+        } else {
+          const byPaise = new Map();
+          for (const cp of candidatePrices) {
+            const found = P.findAmounts(cp);
+            if (found.length === 1 && !byPaise.has(found[0].paise)) byPaise.set(found[0].paise, cp);
+          }
+          if (byPaise.size === 1) res.price = [...byPaise.values()][0];
+        }
+      }
+      return res;
+    };
+    const resolveFromGroup = (group) => {
+      const res = { title: "", sku: "", price: "" };
+      if (typeof group.name === "string") res.title = rawTitle(group.name);
       const variants = Array.isArray(group.hasVariant) ? group.hasVariant : [];
       let chosen = null;
       if (variantParam && variants.length) {
@@ -314,9 +400,9 @@
         chosen = variants[0];
       }
       if (chosen) {
-        if (!out.title && typeof chosen.name === "string") out.title = chosen.name.trim().replace(/\s+/g, " ").slice(0, 200);
-        if (typeof chosen.sku === "string" || typeof chosen.sku === "number") out.sku = String(chosen.sku).trim().slice(0, 100);
-        out.price = extractOfferPrice(chosen.offers);
+        if (!res.title && typeof chosen.name === "string") res.title = rawTitle(chosen.name);
+        if (typeof chosen.sku === "string" || typeof chosen.sku === "number") res.sku = rawSku(chosen.sku);
+        res.price = extractOfferPrice(chosen.offers);
       } else if (variants.length > 1) {
         const variantPrices = new Set();
         let allValid = true;
@@ -326,9 +412,27 @@
           variantPrices.add(vp);
         }
         if (allValid && variantPrices.size === 1) {
-          out.price = [...variantPrices][0];
+          res.price = [...variantPrices][0];
         }
       }
+      return res;
+    };
+    if (products.length >= 1 && groups.length === 0 && allSameProduct(products)) {
+      const pRes = resolveFromProductList(products);
+      out.title = pRes.title;
+      out.sku = pRes.sku;
+      out.price = pRes.price;
+    } else if (groups.length === 1 && products.length === 0) {
+      const gRes = resolveFromGroup(groups[0]);
+      out.title = gRes.title;
+      out.sku = gRes.sku;
+      out.price = gRes.price;
+    } else if (groups.length === 1 && products.length >= 1 && products.every((p) => productMatchesGroup(p, groups[0]))) {
+      const gRes = resolveFromGroup(groups[0]);
+      const pRes = resolveFromProductList(products);
+      out.title = gRes.title || pRes.title;
+      out.sku = gRes.sku || pRes.sku;
+      out.price = gRes.price || pRes.price;
     }
     if (metaMap) {
       if (!out.title && metaMap["og:title"]) out.title = String(metaMap["og:title"]).trim().replace(/\s+/g, " ").slice(0, 200);
@@ -405,6 +509,12 @@
       '[itemprop="price"]',
       '.a-price:not([data-a-strike]) .a-offscreen',
       '.Nx9bqj.CxhGGd',
+      '.price__sale .price-item--sale',
+      '.price--on-sale .price-item--sale',
+      '[data-product-price]',
+      '.current-price',
+      '.pdp-price',
+      '.product-price__price',
       '.sale-price',
       '.product-price',
       '.product__price',
@@ -435,7 +545,8 @@
     const variants = [];
     for (const el of variantEls) {
       const label = text(el.selectedOptions?.[0] || el.labels?.[0] || el) ||
-        (el.getAttribute("aria-label") || el.getAttribute("title") || el.dataset?.variant || "").trim();
+        (el.getAttribute("aria-label") || el.getAttribute("title") || el.dataset?.variant || "").trim() ||
+        (el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox") && el.value && el.value.toLowerCase() !== "on" ? String(el.value).trim() : "");
       const isFormControl = el.tagName === "SELECT" || el.tagName === "INPUT";
       if (label || isFormControl) variants.push(label);
     }
@@ -568,7 +679,7 @@
       return {
         code: "wait",
         headline: "No rush — consider waiting",
-        detail: "Observed deadline extensions or post-expiry pricing alongside a typical or higher-than-usual price.",
+        detail: "This countdown moved or ended while the price stayed the same. There is no rush to buy right now.",
         tone: "high"
       };
     }
@@ -577,8 +688,8 @@
         code: "above_usual",
         headline: "Higher than usual — consider waiting",
         detail: report?.median != null
-          ? "Current price is above the " + money(report.median) + " observed usual median."
-          : "Current price is above the observed usual median for this offer.",
+          ? "Today's price is above the " + money(report.median) + " usual price we've seen. Waiting may save you money."
+          : "Today's price is higher than the usual price we've seen.",
         tone: "review"
       };
     }
@@ -586,7 +697,7 @@
       return {
         code: "compare_payment",
         headline: "Compare payment terms first",
-        detail: "Observed totals or delivery estimates differ between online payment and COD.",
+        detail: "Online payment and Cash on Delivery show different totals or delivery times. Compare both before you order.",
         tone: "review"
       };
     }
@@ -594,7 +705,7 @@
       return {
         code: "review_charges",
         headline: "Review charges before paying",
-        detail: "A pre-selected paid extra or small/low-contrast fee is visible on this page.",
+        detail: "An optional paid add-on is ticked or a fee is in small, faint print. Double-check the total before paying.",
         tone: "review"
       };
     }
@@ -603,8 +714,8 @@
         code: "favorable",
         headline: "Below observed usual price",
         detail: report?.median != null
-          ? "Current price is below the " + money(report.median) + " observed usual median, with no flags in checked items."
-          : "Current price is below the observed usual median, with no flags in checked items.",
+          ? "Today's price is lower than the " + money(report.median) + " usual price we've seen, with no flags in checked items."
+          : "Today's price is lower than the usual price we've seen, with no flags in checked items.",
         tone: "clear"
       };
     }
@@ -612,8 +723,8 @@
       code: "limited",
       headline: "Limited evidence so far",
       detail: signals.length > 0
-        ? "Some visible claims merit a closer look; review the Evidence tab for details."
-        : "Not enough price history yet to judge whether today's price is unusual.",
+        ? "A few claims on this page are worth checking. Open Evidence to see what we spotted."
+        : "We don't have enough price history yet to tell if today's price is a good deal.",
       tone: "idle"
     };
   }

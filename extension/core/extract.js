@@ -21,7 +21,7 @@
   const MAX_CONTROLS = 300;
   const MAX_TEXT = 200;
   const MAX_ROW_TEXT = 160;
-  const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b/i;
+  const TOTAL_LABEL_RE = /\b(?:grand\s+|order\s+|estimated\s+)?total\b|\bamount\s+due\b|\b(?:net\s+)?payable(?:\s+amount)?\b|\bamount\s+payable\b|\byou\s+pay\b|\bto\s+pay\b/i;
   const SUBTOTAL_RE = /\bsub\s*-?\s*total\b/i;
   // A saving printed beside the total ("You saved ₹497!") is not the total.
   const SAVING_RE = /\b(?:sav(?:e|es|ed|ing|ings?)|discount|cashback|coupon)\b/i;

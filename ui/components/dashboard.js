@@ -111,6 +111,25 @@
       el("summary",{},[el("b",{text:i+1}),s.title]),note(s.reason),
       s.linked ? button("Show on page",()=>actions.focusDeal(i)) : null
     ]));
+    const isCheckoutLike = /\/(checkout|cart|basket|pay)\b|checkout|order summary|cart/i.test(
+      (site.url || "") + " " + (state.context?.pageTitle || "")
+    );
+    const localBtn = button(
+      state.dealBusy ? "Checking…" : "Check deal locally",
+      () => actions.checkDeal(),
+      isCheckoutLike ? "secondary" : "primary",
+      state.dealBusy
+    );
+    const reviewBtn = button(
+      "Review this offer",
+      () => actions.startLocalScan(),
+      isCheckoutLike ? "primary" : "secondary"
+    );
+    const heroActions = el(
+      "div",
+      { className: "ds-hero-actions" },
+      isCheckoutLike ? [reviewBtn, localBtn] : [localBtn, reviewBtn]
+    );
     const hero = el("section",{className:"dl-card ds-hero ds-"+level,"aria-live":"polite"},[
       el("div",{className:"ds-split"},[label(site.host || state.context.siteLabel),
         el("span",{className:"ds-tag",text:site.enabled ? "Auto Shield on" : "Manual"})]),
@@ -121,27 +140,29 @@
       metrics,
       sourcePill(report?.historySource),
       report?.simulation ? label("Simulated shop") : null,
-      button(state.dealBusy ? "Checking…" : "Check deal locally",()=>actions.checkDeal(),"primary",state.dealBusy)
+      heroActions,
+      el("p",{className:"ds-hero-hint",text:"Quick local check stays on-device · Offer review checks masked checkouts or timers."})
     ]);
-    const controls = el("section",{className:"dl-card ds-options"},[
-      label("Site controls"),
-      site.supported ? toggle("enabled","Auto Shield") : note("Open an HTTPS shop and click the DarkLens icon to enable automatic checks."),
-      site.supported ? note("On this host, automatically check visible offers and save local price samples. No screenshots or Gemini calls.") : null,
-      site.enabled ? toggle("alerts","Floating alerts") : null,
-      site.supported ? toggle("marks","Mark findings on the page") : null,
-      toggle("dark","Dark theme"),
-      toggle("sharedHistory","Shared anonymous history"),
-      note("Public product pages only — never checkouts, carts, or personal inputs."),
-      button("Clear all scan history",()=>{
-        if (global.confirm("Remove saved offer and countdown history for all sites?")) actions.checkDeal(true);
-      })
+    const controls = el("details",{className:"dl-card ds-options"},[
+      el("summary",{className:"ds-options-head"},[
+        el("span",{className:"ds-options-title",text:"Site controls & settings"}),
+        el("span",{className:"ds-options-pill",text:site.dark ? "Dark" : "Light"})
+      ]),
+      el("div",{className:"ds-options-body"},[
+        site.supported ? toggle("enabled","Auto Shield") : note("Open an HTTPS shop and click the DarkLens icon to enable automatic checks."),
+        site.supported ? note("On this host, automatically check visible offers and save local price samples. No screenshots or Gemini calls.") : null,
+        site.enabled ? toggle("alerts","Floating alerts") : null,
+        site.supported ? toggle("marks","Mark findings on the page") : null,
+        toggle("dark","Dark theme"),
+        toggle("sharedHistory","Shared anonymous history"),
+        note("Public product pages only — never checkouts, carts, or personal inputs."),
+        button("Clear all scan history",()=>{
+          if (global.confirm("Remove saved offer and countdown history for all sites?")) actions.checkDeal(true);
+        })
+      ])
     ]);
     const nav = el("nav",{className:"ds-nav","aria-label":"Deal details"},["Overview","Evidence","History"].map(name=>
       el("button",{type:"button",text:name,"aria-pressed":String(tab===name),onclick:()=>actions.dealTab(name)})));
-    const deep = el("section",{className:"dl-card ds-deep"},[
-      label("Checkout review"),note("Preview a masked checkout before sending it to Gemini. Sale reviews send price and timing to the backend."),
-      button("Review this offer",()=>actions.startLocalScan())
-    ]);
     const pay = report?.payment;
     const payment = pay ? el("section",{className:"dl-card ds-pay"},[label("Observed totals"),
       el("div",{className:"ds-split"},["online","cod"].map(key=>el("div",{},[
@@ -152,12 +173,15 @@
     const summary = notes.length ? el("section",{className:"dl-card ds-summary"},[
       label("Observations"), ...notes.map(note)
     ]) : null;
-    const scopeNote = note(scopeLimitFor(report?.historySource));
+    const scopeNote = el("div",{className:"ds-scope"},[note(scopeLimitFor(report?.historySource))]);
+    const viewAllFlags = tab==="Overview" && signals.length > 1
+      ? el("button",{type:"button",className:"dl-btn dl-btn-secondary dl-btn-sm ds-view-all",text:"View all "+signals.length+" flags",onclick:()=>actions.dealTab("Evidence")})
+      : null;
     if (tab==="History") return [hero,nav,report?.prices?.length ? chart(report.prices,report.historySource) :
       el("section",{className:"dl-card ds-summary"},[sourcePill(report?.historySource),
         note("Check a single product to start a local price history.")]),summary,controls];
-    if (tab==="Evidence") return [hero,nav,...findings,payment,summary,scopeNote,deep];
-    return [hero,nav,...findings,payment,summary,scopeNote,deep,controls];
+    if (tab==="Evidence") return [hero,nav,...findings,payment,summary,scopeNote];
+    return [hero,nav,...findings,viewAllFlags,payment,summary,scopeNote,controls];
   }
   global.DarkLensDashboard = dashboard;
 })(window);

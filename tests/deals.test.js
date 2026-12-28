@@ -5,7 +5,7 @@ require("../extension/core/parse");
 require("../extension/adapters/errors");
 const {recheckOf} = require("../extension/adapters/comparisonProvider");
 require("../extension/core/api");
-const {observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, extractStructuredProduct, save, create} = require("../extension/core/deals");
+const {observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, extractStructuredProduct, save, create, readOffer} = require("../extension/core/deals");
 const day = 86400000;
 const now = Date.UTC(2026,11,21,6);
 const raw = {
@@ -562,4 +562,219 @@ test("extractStructuredProduct supports Shopify ProductGroup hasVariant with ?va
     ]
   });
   assert.equal(extractStructuredProduct([samePriceGroup], {}, "https://shop.example.in/products/tee").price, "₹499");
+});
+
+test("extractStructuredProduct deduplicates same Product blocks and handles ProductGroup + Product (beminimalist pattern)", () => {
+  // Duplicate Product blocks describing the same product (case/whitespace normalized name)
+  const dupByName = [
+    JSON.stringify({ "@type": "Product", name: "  Vitamin C 10% Serum ", sku: "", offers: { price: "664", priceCurrency: "INR" } }),
+    JSON.stringify({ "@type": "Product", name: "vitamin c 10% serum", sku: "MIN-VC-30" })
+  ];
+  assert.deepEqual(extractStructuredProduct(dupByName, {}), {
+    title: "Vitamin C 10% Serum",
+    sku: "MIN-VC-30",
+    price: "₹664"
+  });
+
+  // Duplicate Product blocks matching by non-empty SKU
+  const dupBySku = [
+    JSON.stringify({ "@type": "Product", name: "Protein Bar Box", sku: "YB-PRO-10", offers: { price: "450", priceCurrency: "INR" } }),
+    JSON.stringify({ "@type": "Product", name: "Protein Bar Box (Pack of 10)", sku: "yb-pro-10", offers: { price: "450.00", priceCurrency: "INR" } })
+  ];
+  assert.deepEqual(extractStructuredProduct(dupBySku, {}), {
+    title: "Protein Bar Box",
+    sku: "YB-PRO-10",
+    price: "₹450"
+  });
+
+  // Duplicate Product blocks with conflicting INR prices stay ambiguous for price
+  const conflictDup = [
+    JSON.stringify({ "@type": "Product", name: "Vitamin C Serum", offers: { price: "599", priceCurrency: "INR" } }),
+    JSON.stringify({ "@type": "Product", name: "Vitamin C Serum", offers: { price: "699", priceCurrency: "INR" } })
+  ];
+  assert.equal(extractStructuredProduct(conflictDup, {}).price, "");
+
+  // Distinct multi-product array must STILL be rejected
+  const distinctMulti = JSON.stringify([
+    { "@type": "Product", name: "Item A", offers: { price: "100", priceCurrency: "INR" } },
+    { "@type": "Product", name: "Item B", offers: { price: "200", priceCurrency: "INR" } }
+  ]);
+  assert.deepEqual(extractStructuredProduct([distinctMulti], {}), { title: "", sku: "", price: "" });
+
+  // ProductGroup + matching Product (beminimalist.co Shopify pattern)
+  const groupBlock = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "ProductGroup",
+    name: "Niacinamide 10% Face Serum",
+    hasVariant: [
+      {
+        "@type": "Product",
+        name: "Niacinamide 10% Face Serum - 30 ml",
+        sku: "MIN-NIA-30",
+        url: "https://beminimalist.co/products/niacinamide-10?variant=101",
+        offers: { "@type": "Offer", price: "599", priceCurrency: "INR", availability: "https://schema.org/InStock" }
+      },
+      {
+        "@type": "Product",
+        name: "Niacinamide 10% Face Serum - 60 ml",
+        sku: "MIN-NIA-60",
+        url: "https://beminimalist.co/products/niacinamide-10?variant=202",
+        offers: { "@type": "Offer", price: "999", priceCurrency: "INR", availability: "https://schema.org/InStock" }
+      }
+    ]
+  });
+  const matchingProdByName = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: "Niacinamide 10% Face Serum",
+    sku: "MIN-NIA-30",
+    offers: { "@type": "Offer", price: "599", priceCurrency: "INR" }
+  });
+  assert.deepEqual(
+    extractStructuredProduct([groupBlock, matchingProdByName], {}, "https://beminimalist.co/products/niacinamide-10?variant=202"),
+    { title: "Niacinamide 10% Face Serum", sku: "MIN-NIA-60", price: "₹999" }
+  );
+  // Falls back to matching Product's price/SKU when ProductGroup yields no unambiguous price
+  assert.deepEqual(
+    extractStructuredProduct([groupBlock, matchingProdByName], {}, "https://beminimalist.co/products/niacinamide-10"),
+    { title: "Niacinamide 10% Face Serum", sku: "MIN-NIA-30", price: "₹599" }
+  );
+  // Matching via hasVariant SKU/name/URL works too
+  const matchingProdByVariantSku = JSON.stringify({
+    "@type": "Product",
+    name: "30ml Bottle",
+    sku: "MIN-NIA-30",
+    offers: { "@type": "Offer", price: "599", priceCurrency: "INR" }
+  });
+  assert.deepEqual(
+    extractStructuredProduct([groupBlock, matchingProdByVariantSku], {}, "https://beminimalist.co/products/niacinamide-10"),
+    { title: "Niacinamide 10% Face Serum", sku: "MIN-NIA-30", price: "₹599" }
+  );
+
+  // Unrelated Product + ProductGroup must STILL be rejected
+  const unrelatedProd = JSON.stringify({
+    "@type": "Product",
+    name: "Completely Different Sunscreen",
+    sku: "SUN-999",
+    url: "https://beminimalist.co/products/sunscreen",
+    offers: { "@type": "Offer", price: "399", priceCurrency: "INR" }
+  });
+  assert.deepEqual(
+    extractStructuredProduct([groupBlock, unrelatedProd], {}, "https://beminimalist.co/products/niacinamide-10?variant=202"),
+    { title: "", sku: "", price: "" }
+  );
+});
+
+test("readOffer extracts Shopify sale-price selectors and color-swatch radio values without reading text inputs", () => {
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedGcs = globalThis.getComputedStyle;
+  const makeEl = (opts = {}) => ({
+    tagName: opts.tagName || "DIV",
+    type: opts.type || "",
+    name: opts.name || "",
+    id: opts.id || "",
+    className: opts.className || "",
+    value: opts.value ?? "",
+    innerText: opts.innerText ?? "",
+    textContent: opts.textContent ?? opts.innerText ?? "",
+    labels: opts.labels || [],
+    selectedOptions: opts.selectedOptions || [],
+    dataset: opts.dataset || {},
+    parentElement: opts.parentElement || null,
+    previousElementSibling: null,
+    classList: { contains: () => false },
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ height: 400 }),
+    getAttribute: (k) => (opts.attrs && opts.attrs[k]) || "",
+    closest: () => null,
+    querySelectorAll: () => []
+  });
+  const h1El = makeEl({ tagName: "H1", innerText: "boAt Airdopes 141" });
+  const salePriceEl = makeEl({ tagName: "SPAN", className: "price-item price-item--sale", innerText: "₹1,299" });
+  const swatchEl = makeEl({
+    tagName: "INPUT",
+    type: "radio",
+    name: "Color",
+    value: "Hulk Green",
+    labels: [makeEl({ tagName: "LABEL", innerText: "" })]
+  });
+  const defaultOnRadio = makeEl({
+    tagName: "INPUT",
+    type: "radio",
+    name: "Color",
+    value: "on",
+    labels: [makeEl({ tagName: "LABEL", innerText: "" })]
+  });
+  const textInput = makeEl({
+    tagName: "INPUT",
+    type: "text",
+    name: "Color",
+    value: "SECRET-TYPED-VALUE",
+    labels: [makeEl({ tagName: "LABEL", innerText: "" })]
+  });
+  try {
+    globalThis.location = { href: "https://www.boat-lifestyle.com/products/airdopes-141", hostname: "www.boat-lifestyle.com", pathname: "/products/airdopes-141" };
+    globalThis.getComputedStyle = () => ({ visibility: "visible", fontSize: "20px" });
+    globalThis.document = {
+      hidden: false,
+      body: { innerText: "", dataset: {} },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === "h1") return [h1El];
+        if (sel === ".price__sale .price-item--sale") return [salePriceEl];
+        if (sel.includes("input[type=radio]:checked")) return [swatchEl, defaultOnRadio, textInput];
+        return [];
+      }
+    };
+    const offer = readOffer();
+    assert.equal(offer.title, "boAt Airdopes 141");
+    assert.equal(offer.price, "₹1,299");
+    assert.equal(offer.variants[0], "Hulk Green");
+    assert.equal(offer.variants[1], "");
+    assert.equal(offer.variants[2], "");
+    assert.equal(JSON.stringify(offer).includes("SECRET-TYPED-VALUE"), false);
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.getComputedStyle = savedGcs;
+  }
+});
+
+test("extract.js TOTAL_LABEL_RE matches Indian D2C checkout totals and findTotalRow logic excludes Subtotal", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.join(__dirname, "../extension/core/extract.js"), "utf8");
+  const totalMatch = src.match(/const TOTAL_LABEL_RE = \/(.+?)\/([a-z]*);/);
+  const subMatch = src.match(/const SUBTOTAL_RE = \/(.+?)\/([a-z]*);/);
+  assert.ok(totalMatch, "TOTAL_LABEL_RE must exist in extract.js");
+  assert.ok(subMatch, "SUBTOTAL_RE must exist in extract.js");
+  const totalRe = new RegExp(totalMatch[1], totalMatch[2]);
+  const subtotalRe = new RegExp(subMatch[1], subMatch[2]);
+  const isTotalLabel = (s) => totalRe.test(s) && !subtotalRe.test(s);
+
+  for (const label of ["Estimated total", "Order Total", "Grand Total", "Total", "To Pay", "Net Payable", "Payable Amount", "Amount Due", "Amount Payable", "You Pay"]) {
+    assert.equal(isTotalLabel(label), true, "expected total match for: " + label);
+  }
+  for (const label of ["Subtotal", "Sub-total", "Sub Total", "Discount", "You saved ₹200"]) {
+    assert.equal(isTotalLabel(label), false, "expected rejection for: " + label);
+  }
+});
+
+test("buyOrWaitVerdict details use calm, non-accusatory plain English", () => {
+  const cases = [
+    buyOrWaitVerdict({ dealQuality: "typical", signals: [{ kind: "timer", title: "Deadline extended", reason: "Moved" }] }),
+    buyOrWaitVerdict({ dealQuality: "above_usual", median: 7900, signals: [] }),
+    buyOrWaitVerdict({ dealQuality: "above_usual", signals: [] }),
+    buyOrWaitVerdict({ dealQuality: "insufficient", signals: [{ kind: "payment", title: "Diff", reason: "COD" }] }),
+    buyOrWaitVerdict({ dealQuality: "insufficient", signals: [{ kind: "fee", title: "Fee", reason: "Small" }] }),
+    buyOrWaitVerdict({ dealQuality: "below_usual", median: 9900, signals: [] }),
+    buyOrWaitVerdict({ dealQuality: "below_usual", signals: [] }),
+    buyOrWaitVerdict({ dealQuality: "insufficient", signals: [{ kind: "stock", title: "Stock", reason: "2 left" }] }),
+    buyOrWaitVerdict({ dealQuality: "insufficient", signals: [] })
+  ];
+  for (const v of cases) {
+    assert.ok(v.detail && v.detail.length > 10);
+    assert.doesNotMatch(v.detail, /\b(?:scam|fraud|fake|safe)\b/i);
+  }
 });

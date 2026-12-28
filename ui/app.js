@@ -178,7 +178,8 @@
 
       settings() {
         actions.dealTab("Overview");
-        mountEl.querySelector(".ds-options")?.scrollIntoView({block:"start"});
+        const opt = mountEl.querySelector(".ds-options");
+        if (opt) { opt.open = true; opt.scrollIntoView({block:"start", behavior:"smooth"}); }
       },
 
       async configure(field,value) {
