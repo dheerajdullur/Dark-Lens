@@ -265,15 +265,46 @@
   function dashboard(state,actions) {
     const site = state.site || {};
     const report = state.deal;
+    const inv = state.investigation;
     const signals = report?.signals || [];
     const tab = state.dealTab || "Overview";
     const level = resolveLevel(state,report,signals);
     const fallbackVerdict = {high:"Repeated discrepancies",review:"Worth a closer look",clear:"No flags in checked items",
       scanning:state.investigating ? "Checking store & archive…" : "Checking locally…", idle:report ? "Limited evidence" : "Check before you buy"}[level] || "Limited evidence";
-    const headline = !state.dealBusy && report?.verdict?.headline ? report.verdict.headline : fallbackVerdict;
-    const verdictDetail = !state.dealBusy && report?.verdict?.detail ? report.verdict.detail : null;
+    let effectiveLevel = level;
+    let headline = !state.dealBusy && report?.verdict?.headline ? report.verdict.headline : fallbackVerdict;
+    let verdictDetail = !state.dealBusy && report?.verdict?.detail ? report.verdict.detail : null;
     const todayPaise = report?.prices?.at(-1)?.[1];
     const hasPriceData = todayPaise != null && !Number.isNaN(Number(todayPaise));
+    const hasLocalMedian = report?.median != null;
+    const invMedian = inv?.wayback?.status === "prices_found" && inv?.wayback?.median_paise != null
+      ? Number(inv.wayback.median_paise)
+      : null;
+    const hasInvMedian = invMedian != null && !Number.isNaN(invMedian);
+    if (!state.dealBusy && inv && signals.length === 0 && !hasLocalMedian) {
+      if (hasInvMedian && hasPriceData) {
+        const diff = Number(todayPaise) - invMedian;
+        if (diff > 0) {
+          headline = "Above archived price";
+          verdictDetail = inv.price_comparison_note || inv.takeaway || null;
+          effectiveLevel = "review";
+        } else if (diff < 0) {
+          headline = "Below archived price";
+          verdictDetail = inv.price_comparison_note || inv.takeaway || null;
+          effectiveLevel = inv.overall_band === "established_footprint" ? "clear" : "review";
+        } else {
+          headline = "Matches archived price";
+          verdictDetail = inv.price_comparison_note || inv.takeaway || null;
+          effectiveLevel = inv.overall_band === "low_public_trail" || inv.overall_band === "verify_carefully" ? "review" : "idle";
+        }
+      } else {
+        headline = inv.headline || headline;
+        verdictDetail = inv.takeaway || verdictDetail;
+        if (inv.overall_band === "low_public_trail" || inv.overall_band === "verify_carefully") {
+          effectiveLevel = "review";
+        }
+      }
+    }
     const codDiff = report?.payment && report.payment.cod != null && report.payment.online != null
       ? report.payment.cod - report.payment.online
       : null;
@@ -285,18 +316,40 @@
     const claimedOffPct = refPaise != null && refPaise > todayPaise
       ? Math.round((1 - todayPaise / refPaise) * 100)
       : null;
-    const tile2Label = report?.median != null ? "Usual"
+    const domainAgeDays = inv?.domain && inv.domain.status !== "unavailable" && inv.domain.age_days != null
+      ? Number(inv.domain.age_days)
+      : null;
+    const hasDomainAge = domainAgeDays != null && !Number.isNaN(domainAgeDays) && domainAgeDays >= 0;
+    const shortDomainAge = hasDomainAge
+      ? (domainAgeDays >= 365
+          ? `${Math.floor(domainAgeDays / 365)} ${Math.floor(domainAgeDays / 365) === 1 ? "yr" : "yrs"}`
+          : `${domainAgeDays} ${domainAgeDays === 1 ? "day" : "days"}`)
+      : null;
+    const tile2Label = hasLocalMedian ? "Usual"
+      : hasInvMedian ? "Archived"
       : (refPaise != null && refPaise > todayPaise) ? "Listed MRP"
       : "Usual";
-    const tile2Value = report?.median != null ? formatINR(report.median)
+    const tile2Value = hasLocalMedian ? formatINR(report.median)
+      : hasInvMedian ? formatINR(invMedian)
       : (refPaise != null && refPaise > todayPaise) ? formatINR(refPaise)
       : "—";
     const tile3Label = codDiff != null ? "COD extra"
+      : shortDomainAge != null ? "Domain age"
       : (claimedOffPct != null && claimedOffPct > 0) ? "Claimed off"
       : "COD extra";
     const tile3Value = codDiff != null ? codExtra
+      : shortDomainAge != null ? shortDomainAge
       : (claimedOffPct != null && claimedOffPct > 0) ? `${claimedOffPct}%*`
       : "—";
+    let heroSource = report?.historySource;
+    if (!state.dealBusy && inv && !hasLocalMedian) {
+      const parts = [
+        hasInvMedian ? "Wayback archive" : (Number(inv.wayback?.snapshot_count || 0) > 0 ? "Web archive" : null),
+        inv.domain?.status && inv.domain.status !== "unavailable" ? "RDAP" : null,
+        inv.web?.status === "found" ? "Web search" : null,
+      ].filter(Boolean);
+      heroSource = { kind: "community", label: parts.length ? parts.join(" · ") : "Public web signals" };
+    }
     const metrics = hasPriceData ? el("div",{className:"ds-metrics"},[
       el("div",{className:"ds-metric"},[
         el("span",{className:"ds-metric-k",text:"Today"}),
@@ -352,7 +405,7 @@
     const heroHint = isLiveHttpsProduct
       ? "Checks domain age, Wayback past prices & web footprint for this public URL. No inputs read."
       : "Quick local check stays on-device · Offer review checks masked checkouts or timers.";
-    const hero = el("section",{className:"dl-card ds-hero ds-"+level,"aria-live":"polite"},[
+    const hero = el("section",{className:"dl-card ds-hero ds-"+effectiveLevel,"aria-live":"polite"},[
       el("div",{className:"ds-split"},[label(site.host || state.context.siteLabel),
         el("span",{className:"ds-tag",text:site.enabled ? "Auto Shield on" : "Manual"})]),
       el("h1",{text:headline}),
@@ -360,10 +413,10 @@
       note(report ? (report.heading || "Current page") + " · "+signals.length+" flag"+(signals.length===1?"":"s")
         : "Check visible prices and paid extras on this device. No upload."),
       metrics,
-      sourcePill(report?.historySource),
+      sourcePill(heroSource),
       report?.simulation ? label("Simulated shop") : null,
       heroActions,
-      el("p",{className:"ds-hero-hint",text:heroHint})
+      !inv ? el("p",{className:"ds-hero-hint",text:heroHint}) : null
     ]);
     const controls = el("details",{className:"dl-card ds-options"},[
       el("summary",{className:"ds-options-head"},[
@@ -395,7 +448,6 @@
     const summary = notes.length ? el("section",{className:"dl-card ds-summary"},[
       label("Observations"), ...notes.map(note)
     ]) : null;
-    const inv = state.investigation;
     const invErrorCard = !inv && state.investigationError
       ? el("section", { className: "dl-card ds-inline-warn", role: "status" }, [
           label("Store & archive check"),
