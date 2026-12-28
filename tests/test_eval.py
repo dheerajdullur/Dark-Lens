@@ -7,8 +7,8 @@ import asyncio
 from backend.analyze import analyze
 from backend.gemini_client import CLAIM_SYSTEM_INSTRUCTION, SYSTEM_INSTRUCTION
 from backend.rules import find_by_rules
-from backend.schemas import GeminiStatus
-from eval.run import CASES_DIR, _report, load_case, main
+from backend.schemas import AnalyzeResponse, ClaimType, CommercialClaim, GeminiStatus
+from eval.run import CASES_DIR, _other_problems, _report, load_case, main
 
 REQUIRED_OFFLINE_CASES = {
     "checkout_coupon_discount",
@@ -89,11 +89,64 @@ def test_honest_control_cases_produce_zero_rule_false_alarms() -> None:
 
     for name, case in honest_cases.items():
         assert case["expected"].get("findings", []) == [], f"honest case {name} should expect zero findings"
-        assert find_by_rules(case["request"]) == [], f"rule false alarm on honest case {name}"
+        if case.get("rules_false_positive_trap"):
+            assert len(find_by_rules(case["request"])) >= 1, (
+                f"rules_false_positive_trap case {name} should trigger regex baseline"
+            )
+        else:
+            assert find_by_rules(case["request"]) == [], f"rule false alarm on honest case {name}"
         if "timer" in case["expected"]:
             assert case["expected"]["timer"] in {"consistent", "not_enough_yet"}, (
                 f"honest case {name} should never expect {case['expected']['timer']!r}"
             )
+
+
+def test_other_problems_validates_expected_claims_and_all_eval_cases_load() -> None:
+    case = {
+        "expected": {
+            "claims": [{"claim_type": "same_day_dispatch", "control_id": "s1"}],
+        }
+    }
+    matching = AnalyzeResponse(
+        claims=[
+            CommercialClaim(
+                control_id="s1",
+                quote="Get it delivered tomorrow — 14:59 left",
+                claim_type=ClaimType.SAME_DAY_DISPATCH,
+                target_metric="delivery_eta_days",
+                explanation="Dispatch cutoff.",
+            )
+        ]
+    )
+    assert _other_problems(case, matching) == []
+
+    missing = AnalyzeResponse(claims=[])
+    assert any("claims" in p for p in _other_problems(case, missing))
+
+    wrong = AnalyzeResponse(
+        claims=[
+            CommercialClaim(
+                control_id="s1",
+                quote="Get it delivered tomorrow — 14:59 left",
+                claim_type=ClaimType.PRICE_PROMOTION,
+                target_metric="product_price",
+                explanation="Misclassified.",
+            )
+        ]
+    )
+    assert any("claims" in p for p in _other_problems(case, wrong))
+
+    all_paths = sorted(CASES_DIR.glob("*.json"))
+    assert len(all_paths) == 23
+    loaded = [load_case(path) for path in all_paths]
+    assert {c["name"] for c in loaded} >= {
+        "semantic_subtle_shaming",
+        "semantic_playful_honest",
+        "semantic_claim_dispatch",
+        "semantic_claim_free_delivery",
+        "semantic_claim_price_promo",
+        "semantic_claim_ambiguous",
+    }
 
 
 def test_gemini_system_instruction_enforces_epistemic_and_security_guardrails() -> None:

@@ -1,0 +1,28 @@
+{
+  "name": "semantic_playful_honest",
+  "honest": true,
+  "rules_false_positive_trap": true,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": 0,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Cloud Notes Pro — ₹299/month. Renews at ₹299/month; cancel anytime in one click in Account Settings.", "font_px": 14, "contrast": 12.5 },
+      { "id": "c2", "kind": "checkbox", "text": "Optional priority support ₹99/month", "checked": false, "font_px": 14, "contrast": 12.5 },
+      { "id": "c3", "kind": "text", "text": "Total due today ₹299", "font_px": 18, "contrast": 15.0 },
+      { "id": "c4", "kind": "link", "text": "No thanks, maybe later", "font_px": 14, "contrast": 9.8 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Cloud Notes Pro", "amount": "₹299", "period": "monthly", "optional": false },
+      { "control_id": "c2", "label": "Optional priority support", "amount": "₹99", "period": "monthly", "optional": true }
+    ],
+    "displayed_total": "₹299"
+  },
+  "expected": {
+    "money": { "status": "verified", "today": "₹299", "without_extras": "₹299" },
+    "findings": []
+  }
+}

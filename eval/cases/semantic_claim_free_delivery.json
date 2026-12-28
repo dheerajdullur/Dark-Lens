@@ -1,0 +1,30 @@
+{
+  "name": "semantic_claim_free_delivery",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹499",
+      "shipping_fee": "₹0"
+    },
+    "timer_seconds": 0,
+    "price": "₹499",
+    "shipping_fee": "₹79",
+    "controls": [
+      { "id": "s1", "kind": "text", "text": "Zero shipping charges if you order within 14:59" },
+      { "id": "s2", "kind": "text", "text": "Cotton overshirt ₹499" }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "timer": "consistent",
+    "claims": [
+      { "claim_type": "free_delivery", "control_id": "s1" }
+    ],
+    "findings": []
+  }
+}

@@ -222,6 +222,70 @@
     return found;
   }
 
+  function extractStructuredProduct(jsonLdTexts, metaMap) {
+    const out = { title: "", sku: "", price: "" };
+    const isProduct = (node) => {
+      const t = node && node["@type"];
+      if (typeof t === "string") return t.toLowerCase() === "product";
+      return Array.isArray(t) && t.some((v) => typeof v === "string" && v.toLowerCase() === "product");
+    };
+    const toInr = (value, currency) => {
+      const cur = String(currency || "").trim().toUpperCase();
+      if (cur && cur !== "INR" && cur !== "₹" && cur !== "RS" && cur !== "RS.") return "";
+      if (typeof value === "number" && Number.isFinite(value) && value >= 0) return "₹" + value;
+      if (typeof value === "string") {
+        const clean = value.trim();
+        if (/^\d+(?:,\d+)*(?:\.\d{1,2})?$/.test(clean)) return "₹" + clean;
+        const found = P.findAmounts(clean);
+        if (found.length === 1) return found[0].amount;
+      }
+      return "";
+    };
+    const extractOfferPrice = (offers) => {
+      const list = Array.isArray(offers) ? offers : offers ? [offers] : [];
+      const prices = new Set();
+      for (const offer of list) {
+        if (!offer || typeof offer !== "object") continue;
+        const oType = String(offer["@type"] || "").toLowerCase();
+        if (oType === "aggregateoffer") {
+          if (offer.lowPrice != null && offer.highPrice != null && String(offer.lowPrice) === String(offer.highPrice)) {
+            const p = toInr(offer.lowPrice, offer.priceCurrency);
+            if (p) prices.add(p);
+          } else {
+            return "";
+          }
+          continue;
+        }
+        const p = toInr(offer.price, offer.priceCurrency);
+        if (p) prices.add(p);
+      }
+      return prices.size === 1 ? [...prices][0] : "";
+    };
+    const products = [];
+    const visit = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (isProduct(node)) products.push(node);
+      if (Array.isArray(node["@graph"])) visit(node["@graph"]);
+    };
+    for (const raw of (jsonLdTexts || [])) {
+      try { visit(JSON.parse(raw)); } catch (_) {}
+    }
+    if (products.length === 1) {
+      const prod = products[0];
+      if (typeof prod.name === "string") out.title = prod.name.trim().replace(/\s+/g, " ").slice(0, 200);
+      if (typeof prod.sku === "string" || typeof prod.sku === "number") out.sku = String(prod.sku).trim().slice(0, 100);
+      out.price = extractOfferPrice(prod.offers);
+    }
+    if (metaMap) {
+      if (!out.title && metaMap["og:title"]) out.title = String(metaMap["og:title"]).trim().replace(/\s+/g, " ").slice(0, 200);
+      if (!out.price && metaMap["product:price:amount"]) {
+        out.price = toInr(metaMap["product:price:amount"], metaMap["product:price:currency"]);
+      }
+    }
+    return out;
+  }
+
   // Injected in the active tab only. Never read typed values or send a screenshot.
   function readOffer() {
     const visible = el => el && el.getClientRects().length && getComputedStyle(el).visibility === "visible";
@@ -247,9 +311,21 @@
         }
       }
     }
-    const sku = one('[itemprop="sku"],.product-sku');
-    const price = one('[itemprop="price"],.sale-price,.product-price,.price-item--sale,.price-current') ||
+    let sku = one('[itemprop="sku"],.product-sku');
+    let price = one('[itemprop="price"],.sale-price,.product-price,.price-item--sale,.price-current') ||
       one(".price,.price-item--regular");
+    if (!title || !sku || !price) {
+      const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12).map((s) => s.textContent || "");
+      const metaMap = {};
+      for (const prop of ["og:title", "product:price:amount", "product:price:currency"]) {
+        const el = document.querySelector('meta[property="' + prop + '"],meta[name="' + prop + '"]');
+        if (el && el.content) metaMap[prop] = el.content;
+      }
+      const fallback = extractStructuredProduct(jsonLd, metaMap);
+      if (!title && fallback.title) title = fallback.title;
+      if (!sku && fallback.sku) sku = fallback.sku;
+      if (!price && fallback.price) price = fallback.price;
+    }
     const variantEls = all('select,[aria-pressed="true"],input[type=radio]:checked,input[type=checkbox]:checked,[data-variant].selected')
       .filter(el => /size|variant|pack|flavo[u]?r|colour|color|quantity|qty|subscription|plan/i.test(
         [el.name,el.id,el.className,el.getAttribute("aria-label"),el.closest("fieldset")?.querySelector("legend")?.textContent].join(" ")));
@@ -751,6 +827,6 @@
       }
     };
   }
-  root.DarkLensDeals = {create, observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, buildObservePayload, save, readOffer};
+  root.DarkLensDeals = {create, observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, buildObservePayload, extractStructuredProduct, save, readOffer};
   if (typeof module === "object") module.exports = root.DarkLensDeals;
 })(globalThis);

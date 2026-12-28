@@ -45,6 +45,7 @@ def load_case(path: Path) -> dict:
     return {
         "name": case.get("name", path.stem),
         "honest": bool(case.get("honest")),
+        "rules_false_positive_trap": bool(case.get("rules_false_positive_trap")),
         "request": AnalyzeRequest.model_validate(request),
         "expected": case.get("expected", {}),
     }
@@ -62,6 +63,11 @@ def _other_problems(case: dict, response: AnalyzeResponse) -> list[str]:
         got = response.timer.verdict.value if response.timer else None
         if got != expected["timer"]:
             problems.append(f"timer {got!r}, expected {expected['timer']!r}")
+    if "claims" in expected:
+        want_claims = {(item["claim_type"], item["control_id"]) for item in expected["claims"]}
+        got_claims = {(c.claim_type.value, c.control_id) for c in response.claims}
+        if got_claims != want_claims:
+            problems.append(f"claims {sorted(got_claims)!r}, expected {sorted(want_claims)!r}")
     money = response.money.model_dump() if response.money else {}
     for field, want in expected.get("money", {}).items():
         if money.get(field) != want:
@@ -176,7 +182,7 @@ def _report(results: list[dict], repeat: int) -> None:
     print(f"  rules:  {rules_alarms} of {len(honest_cases)} cases")
 
     all_runs = [run for r in results for run in r["runs"]]
-    print(f"\nMoney and timer answers as expected: {sum(1 for run in all_runs if not run['problems'])} of {len(all_runs)} checks")
+    print(f"\nMoney, timer and claim answers as expected: {sum(1 for run in all_runs if not run['problems'])} of {len(all_runs)} checks")
     print(f"Gemini calls made: {len(gemini_runs)} ({len(failed)} failed)")
     print(f"Latency per run when Gemini is asked: {_latency([run['seconds'] for run in gemini_runs])}")
     print(f"Latency of the keyword rules: median {statistics.median(r['rules_seconds'] for r in results) * 1000:.2f} ms")

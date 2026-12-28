@@ -5,7 +5,7 @@ require("../extension/core/parse");
 require("../extension/adapters/errors");
 const {recheckOf} = require("../extension/adapters/comparisonProvider");
 require("../extension/core/api");
-const {observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, save, create} = require("../extension/core/deals");
+const {observe, assess, assessWithShared, buyOrWaitVerdict, isPublicOfferUrl, extractStructuredProduct, save, create} = require("../extension/core/deals");
 const day = 86400000;
 const now = Date.UTC(2026,11,21,6);
 const raw = {
@@ -456,4 +456,72 @@ test("recheckOf uses calm TOTAL INCREASED badge when total goes up", () => {
   const bill = (lines, total) => ({ page: { lines, controls: [] }, result: { money: { due_now_paise: total } } });
   const more = recheckOf(bill([book], 10000), bill([book, { label: "Delivery", amount: "₹50" }], 15000));
   assert.equal(more.badge, "TOTAL INCREASED");
+});
+
+test("extractStructuredProduct parses @graph INR Product and OG tags, rejects USD, ranges, and multi-product pages", () => {
+  const graphLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebSite", name: "Example Shop" },
+      {
+        "@type": "Product",
+        name: "Cocoa oat bars — pack of two",
+        sku: "BARS-02",
+        offers: { "@type": "Offer", price: "89", priceCurrency: "INR" }
+      }
+    ]
+  });
+  assert.deepEqual(extractStructuredProduct([graphLd], {}), {
+    title: "Cocoa oat bars — pack of two",
+    sku: "BARS-02",
+    price: "₹89"
+  });
+
+  // OpenGraph fallback when JSON-LD is absent
+  assert.deepEqual(
+    extractStructuredProduct([], {
+      "og:title": "Cotton overshirt",
+      "product:price:amount": "499.00",
+      "product:price:currency": "INR"
+    }),
+    { title: "Cotton overshirt", sku: "", price: "₹499.00" }
+  );
+
+  // Reject USD currency in both JSON-LD and OG tags
+  const usdLd = JSON.stringify({
+    "@type": "Product",
+    name: "Imported earbuds",
+    sku: "US-1",
+    offers: { "@type": "Offer", price: 29, priceCurrency: "USD" }
+  });
+  assert.equal(extractStructuredProduct([usdLd], {}).price, "");
+  assert.equal(
+    extractStructuredProduct([], { "og:title": "US item", "product:price:amount": "19", "product:price:currency": "USD" }).price,
+    ""
+  );
+
+  // Reject ambiguous AggregateOffer range (lowPrice != highPrice)
+  const rangeLd = JSON.stringify({
+    "@type": "Product",
+    name: "Running shoes",
+    sku: "SH-1",
+    offers: { "@type": "AggregateOffer", lowPrice: "799", highPrice: "1299", priceCurrency: "INR" }
+  });
+  assert.equal(extractStructuredProduct([rangeLd], {}).price, "");
+
+  // Accept AggregateOffer only when lowPrice == highPrice
+  const equalRangeLd = JSON.stringify({
+    "@type": "Product",
+    name: "Running shoes",
+    sku: "SH-1",
+    offers: { "@type": "AggregateOffer", lowPrice: "799", highPrice: "799", priceCurrency: "INR" }
+  });
+  assert.equal(extractStructuredProduct([equalRangeLd], {}).price, "₹799");
+
+  // Reject multi-product arrays (listing pages)
+  const multiLd = JSON.stringify([
+    { "@type": "Product", name: "Item A", offers: { price: "100", priceCurrency: "INR" } },
+    { "@type": "Product", name: "Item B", offers: { price: "200", priceCurrency: "INR" } }
+  ]);
+  assert.deepEqual(extractStructuredProduct([multiLd], {}), { title: "", sku: "", price: "" });
 });

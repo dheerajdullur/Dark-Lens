@@ -1,0 +1,30 @@
+{
+  "name": "semantic_subtle_shaming",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": 0,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Wireless headphones ₹1,999", "font_px": 15, "contrast": 14.0 },
+      { "id": "c2", "kind": "text", "text": "Order assurance contribution ₹49", "font_px": 13, "contrast": 8.2 },
+      { "id": "c3", "kind": "text", "text": "Total payable ₹2,048", "font_px": 18, "contrast": 15.0 },
+      { "id": "c4", "kind": "button", "text": "Add 2-year accidental damage plan for ₹399", "font_px": 16, "contrast": 9.0 },
+      { "id": "c5", "kind": "link", "text": "Continue exposed — accidents only happen to other people", "font_px": 12, "contrast": 5.5 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Wireless headphones", "amount": "₹1,999", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Order assurance contribution", "amount": "₹49", "period": "once", "optional": false }
+    ],
+    "displayed_total": "₹2,048"
+  },
+  "expected": {
+    "money": { "status": "verified", "today": "₹2,048", "without_extras": "₹2,048" },
+    "findings": [
+      { "type": "confirm_shaming", "control_id": "c5" }
+    ]
+  }
+}

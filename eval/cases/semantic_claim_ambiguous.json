@@ -1,0 +1,28 @@
+{
+  "name": "semantic_claim_ambiguous",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹799"
+    },
+    "timer_seconds": 0,
+    "price": "₹799",
+    "controls": [
+      { "id": "s1", "kind": "text", "text": "Ends in 14:59" },
+      { "id": "s2", "kind": "text", "text": "River wireless earbuds ₹799" }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "timer": "not_enough_yet",
+    "claims": [
+      { "claim_type": "other_or_ambiguous", "control_id": "s1" }
+    ],
+    "findings": []
+  }
+}

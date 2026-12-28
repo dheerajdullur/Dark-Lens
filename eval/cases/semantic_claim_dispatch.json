@@ -1,0 +1,30 @@
+{
+  "name": "semantic_claim_dispatch",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹649",
+      "delivery_eta_days": 1
+    },
+    "timer_seconds": 0,
+    "price": "₹649",
+    "delivery_eta_days": 2,
+    "controls": [
+      { "id": "s1", "kind": "text", "text": "Get it delivered tomorrow — 14:59 left to place your order" },
+      { "id": "s2", "kind": "text", "text": "Oak reading lamp ₹649" }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "timer": "consistent",
+    "claims": [
+      { "claim_type": "same_day_dispatch", "control_id": "s1" }
+    ],
+    "findings": []
+  }
+}

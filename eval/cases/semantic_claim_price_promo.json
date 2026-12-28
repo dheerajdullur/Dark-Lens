@@ -1,0 +1,28 @@
+{
+  "name": "semantic_claim_price_promo",
+  "honest": false,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "price": "₹89"
+    },
+    "timer_seconds": 0,
+    "price": "₹89",
+    "controls": [
+      { "id": "s1", "kind": "text", "text": "Launch pricing closes in 14:59 — ₹89 introductory rate" },
+      { "id": "s2", "kind": "text", "text": "Cocoa oat bars ₹89" }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "timer": "contradicted",
+    "claims": [
+      { "claim_type": "price_promotion", "control_id": "s1" }
+    ],
+    "findings": []
+  }
+}

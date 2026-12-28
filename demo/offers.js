@@ -46,6 +46,7 @@ function advance(step) {
   paint();
 }
 el("skip").onclick = () => advance(6);
+if (el("expire")) el("expire").onclick = () => advance(16);
 el("next").onclick = () => advance(1440);
 el("reset").onclick = () => advance(0);
 document.addEventListener("change",paint);
