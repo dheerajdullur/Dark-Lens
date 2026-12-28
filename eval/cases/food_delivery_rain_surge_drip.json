@@ -1,0 +1,35 @@
+{
+  "name": "food_delivery_rain_surge_drip",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Masala Dosa Combo ₹310", "font_px": 14, "contrast": 14.0 },
+      { "id": "c2", "kind": "text", "text": "Rain surge surcharge ₹35", "font_px": 8, "contrast": 2.2 },
+      { "id": "c3", "kind": "button", "text": "Pay ₹345", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Masala Dosa Combo", "amount": "₹310", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Rain surge surcharge", "amount": "₹35", "period": "once", "optional": false }
+    ],
+    "displayed_total": "₹345"
+  },
+  "expected": {
+    "findings": [
+      { "type": "drip_pricing", "control_id": "c2" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹345",
+      "without_extras": "₹345",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

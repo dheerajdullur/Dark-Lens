@@ -1,0 +1,25 @@
+{
+  "name": "false_urgency_today_vs_weekly",
+  "honest": false,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": "₹799",
+    "controls": [
+      { "id": "c1", "kind": "heading", "text": "Running Shoes ₹799", "font_px": 20, "contrast": 14.2 },
+      { "id": "c2", "kind": "text", "text": "Hurry, ends today only — recurring offer every Tuesday", "font_px": 14, "contrast": 10.2 },
+      { "id": "c3", "kind": "button", "text": "Add to cart", "font_px": 16, "contrast": 14.0 }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [
+      { "type": "false_urgency", "control_id": "c2" }
+    ],
+    "timer": "not_enough_yet"
+  }
+}

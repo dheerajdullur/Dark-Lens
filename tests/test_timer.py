@@ -139,3 +139,57 @@ def test_scan_skip_reload_scan_then_skip_past_the_end(restarts, after_reload, af
     page.skip(900_000 + 20_000)
     request, _ = page.scan(previous)
     assert timer_verdict(request).verdict.value == after_the_end
+
+
+def test_non_timer_product_page_never_false_contradicts() -> None:
+    no_timer_prev = PreviousScan(time_ms=T0, timer_seconds=0, has_timer=False, price="₹499")
+    verdict, reason = _verdict(time_ms=T0 + 300_000, timer_seconds=0, has_timer=False, price="₹499", previous=no_timer_prev)
+    assert verdict == "not_enough_yet"
+    assert "No countdown timer was observed" in reason
+
+    none_timer_prev = PreviousScan(time_ms=T0, timer_seconds=None, price="₹499")
+    verdict2, reason2 = _verdict(time_ms=T0 + 300_000, timer_seconds=None, price="₹499", previous=none_timer_prev)
+    assert verdict2 == "not_enough_yet"
+    assert "No countdown timer was observed" in reason2
+
+    # Explicit has_timer=True with an already-expired 0 s countdown still compares cleanly.
+    expired_prev = PreviousScan(time_ms=T0, timer_seconds=0, has_timer=True, price="₹499")
+    assert _verdict(time_ms=T0 + 60_000, timer_seconds=0, has_timer=True, price="₹499", previous=expired_prev)[0] == "contradicted"
+
+
+@pytest.mark.parametrize("current_price", ["₹499.00", "Rs. 499", "INR 499", "₹499.0"])
+def test_same_price_treats_equivalent_rupee_formats_as_unchanged(current_price: str) -> None:
+    verdict, _ = _verdict(
+        time_ms=T0 + 15 * MINUTE + 20_000,
+        timer_seconds=0,
+        price=current_price,
+        previous=FIRST_SCAN,
+    )
+    assert verdict == "contradicted"
+
+
+def test_same_price_falls_back_to_normalised_strings_for_non_inr() -> None:
+    usd_prev = PreviousScan(time_ms=T0, timer_seconds=900, price="$10")
+    assert _verdict(time_ms=T0 + 15 * MINUTE + 20_000, timer_seconds=0, price="  $10 ", previous=usd_prev)[0] == "contradicted"
+    assert _verdict(time_ms=T0 + 15 * MINUTE + 20_000, timer_seconds=0, price="$15", previous=usd_prev)[0] == "consistent"
+
+
+def test_price_drop_after_deadline_is_suspicious_not_consistent() -> None:
+    verdict, reason = _verdict(
+        time_ms=T0 + 15 * MINUTE + 20_000,
+        timer_seconds=0,
+        price="₹399",
+        previous=FIRST_SCAN,
+    )
+    assert verdict == "suspicious"
+    assert reason == "The countdown ended and the price dropped from ₹499 to ₹399 instead of going up."
+
+    # Also applies inside the grace window when the price drops instead of rising.
+    grace_verdict, grace_reason = _verdict(
+        time_ms=T0 + 15 * MINUTE + 5_000,
+        timer_seconds=0,
+        price="₹399",
+        previous=FIRST_SCAN,
+    )
+    assert grace_verdict == "suspicious"
+    assert "price dropped from ₹499 to ₹399" in grace_reason

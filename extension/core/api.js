@@ -18,19 +18,39 @@
     }
   }
 
+  class TimeoutError extends UnreachableError {
+    constructor(timeoutMs) {
+      super("Timed out after " + timeoutMs + " ms.");
+      this.name = "TimeoutError";
+      this.timeoutMs = timeoutMs;
+    }
+  }
+
   /* backendUrl: e.g. "http://127.0.0.1:8000" (no trailing path). */
   /* signal: an AbortController from the caller, so a scan can be cancelled while it waits. */
-  async function analyze(backendUrl, request, { timeoutMs = 25000, fetchImpl = globalThis.fetch, signal } = {}) {
+  async function analyze(backendUrl, request, { timeoutMs = 25000, apiToken = "", fetchImpl = globalThis.fetch, signal } = {}) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     const onCancel = () => controller.abort();
     if (signal) {
-      signal.addEventListener("abort", onCancel);
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener("abort", onCancel);
+      }
+    }
+    const headers = { "Content-Type": "application/json" };
+    if (typeof apiToken === "string" && apiToken.trim()) {
+      headers["X-DarkLens-Token"] = apiToken.trim();
     }
     try {
       const response = await fetchImpl(backendUrl.replace(/\/+$/, "") + "/analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(request),
         signal: controller.signal
       });
@@ -42,6 +62,9 @@
       if (err instanceof RejectedError) {
         throw err;
       }
+      if (timedOut) {
+        throw new TimeoutError(timeoutMs);
+      }
       throw new UnreachableError(err && err.message);
     } finally {
       clearTimeout(timer);
@@ -51,7 +74,7 @@
     }
   }
 
-  const api = { analyze, RejectedError, UnreachableError };
+  const api = { analyze, RejectedError, UnreachableError, TimeoutError };
 
   if (typeof module === "object" && module.exports) {
     module.exports = api;

@@ -1,0 +1,25 @@
+{
+  "name": "false_urgency_final_hours_vs_month",
+  "honest": false,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": "₹2,199",
+    "controls": [
+      { "id": "c1", "kind": "heading", "text": "Digital Air Fryer ₹2,199", "font_px": 20, "contrast": 14.5 },
+      { "id": "c2", "kind": "text", "text": "Final 2 hours to claim discount (valid until 31 December)", "font_px": 14, "contrast": 11.5 },
+      { "id": "c3", "kind": "button", "text": "Order now", "font_px": 16, "contrast": 14.5 }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [
+      { "type": "false_urgency", "control_id": "c2" }
+    ],
+    "timer": "not_enough_yet"
+  }
+}

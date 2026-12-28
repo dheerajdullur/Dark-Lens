@@ -28,6 +28,14 @@ _TRAP_RE = re.compile(
     r"\b(?:auto-?renews?|renews?\s+at|free\s+trial|charged\s+automatically|unless\s+cancelled|cancel(?:led)?\s+by\s+phone)\b",
     re.I,
 )
+_SHORT_URGENCY_RE = re.compile(
+    r"\b(?:ends?\s+(?:tonight|today)|expires?\s+(?:tonight|today)|final\s+\d+\s+hours?|last\s+chance)\b",
+    re.I,
+)
+_LONGER_WINDOW_RE = re.compile(
+    r"\b(?:valid\s+(?:till|until)|every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month)|recurring)\b",
+    re.I,
+)
 
 
 def _hard_to_see(control: Control) -> bool:
@@ -64,4 +72,6 @@ def find_by_rules(request: AnalyzeRequest) -> list[Finding]:
             add(FindingType.INTERFACE_INTERFERENCE, control, "Decline option is small or faint.")
         if _TRAP_RE.search(text):
             add(FindingType.SUBSCRIPTION_TRAP, control, "Page mentions auto-renewal or a hard cancellation.")
+        if _SHORT_URGENCY_RE.search(text) and _LONGER_WINDOW_RE.search(text):
+            add(FindingType.FALSE_URGENCY, control, "Urgency claim contradicts a longer validity window.")
     return findings

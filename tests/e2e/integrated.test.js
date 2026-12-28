@@ -23,14 +23,21 @@ const { startStub } = require("./stub.js");
 const ROOT = path.resolve(__dirname, "..", "..");
 const SHOTS = path.join(__dirname, "shots");
 const CHROME = findChrome();
-const PYTHONS = [process.env.DARKLENS_PYTHON, path.join(ROOT, ".venv", "Scripts", "python.exe"), "python"].filter(Boolean);
+const PYTHONS = [
+  process.env.DARKLENS_PYTHON,
+  process.platform === "win32"
+    ? path.join(ROOT, ".venv", "Scripts", "python.exe")
+    : path.join(ROOT, ".venv", "bin", "python"),
+  "python3",
+  "python",
+].filter(Boolean);
 const MASK_RGB = [17, 24, 39]; // #111827
 
 // What the demo pages have typed into their fields. None of it may ever leave the browser.
 const TYPED = {
   "checkout.html": ["Ananya Rao", "ananya.rao@example.in", "98765 43210", "4532 1234 5678 9010", "09/29", "482"],
   "checkout-bundle.html": ["Ananya Rao", "ananya.rao@example.in", "98765 43210", "4532 1234 5678 9010"],
-  "checkout-honest.html": ["Rohit Sharma", "rohit.sharma@example.in", "91234 56789"]
+  "checkout-honest.html": ["Rohit Sharma", "rohit.sharma@example.in", "91234 56789"],
 };
 
 const REAL = Boolean(process.env.DARKLENS_BACKEND);
@@ -54,11 +61,13 @@ function skipReason() {
 
 async function startDemo() {
   for (const python of PYTHONS) {
-    if (python !== "python" && !fs.existsSync(python)) {
+    const isBareCommand = !python.includes(path.sep) && !python.includes("/");
+    if (!isBareCommand && !fs.existsSync(python)) {
       continue;
     }
     // --port 0: the system picks a free port, so nothing else on the laptop can be in the way.
     const proc = spawn(python, ["-m", "demo.server", "--port", "0"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    proc.on("error", () => {});
     proc.stderr.on("data", () => {});
     try {
       const firstLine = await waitFor(() => String(proc.stdout.read() || "").split(/\r?\n/)[0], { timeout: 8000, what: "the demo server's address" });
@@ -78,13 +87,22 @@ async function startDemo() {
  * person's toolbar click gives. */
 function prepareExtension(stubUrl) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "darklens-e2e-ext-"));
-  for (const name of ["manifest.json", "preview.html", "preview-boot.js", "ui", "services", "extension"]) {
-    fs.cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true });
+  for (const name of ["manifest.json", "preview.html", "preview-boot.js", "ui", "services", "extension", "assets"]) {
+    const src = path.join(ROOT, name);
+    if (fs.existsSync(src)) {
+      fs.cpSync(src, path.join(dir, name), { recursive: true });
+    }
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
   manifest.host_permissions = ["<all_urls>"];
   fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
-  fs.writeFileSync(path.join(dir, "extension", "core", "config.js"), "globalThis.DarkLensConfig = { backendUrl: " + JSON.stringify(stubUrl) + " };\n");
+
+  const configPath = path.join(dir, "extension", "core", "config.js");
+  const origConfig = fs.readFileSync(configPath, "utf8");
+  const patchedConfig = origConfig.includes("http://127.0.0.1:8000")
+    ? origConfig.replaceAll("http://127.0.0.1:8000", stubUrl)
+    : "globalThis.DarkLensConfig = { backendUrl: " + JSON.stringify(stubUrl) + " };\n";
+  fs.writeFileSync(configPath, patchedConfig);
   return { dir, name: manifest.name };
 }
 
@@ -220,6 +238,20 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     }
   }
 
+  /* Live extension mode must never show the preview-only Permission | Network | Unexpected error tabs. */
+  async function assertNoDevErrorTabs(label) {
+    const tabs = await panel.evaluate(`(() => {
+      const group = document.querySelector('#dl-panel-root [aria-label="Error scenario"]');
+      const buttons = [...document.querySelectorAll('#dl-panel-root button')].map((b) => b.textContent.trim());
+      return {
+        hasGroup: Boolean(group),
+        devButtons: buttons.filter((t) => ["Permission", "Network", "Unexpected"].includes(t)),
+      };
+    })()`);
+    assert.equal(tabs.hasGroup, false, label + ": live Errors screen must not render dev Error scenario tab group");
+    assert.deepEqual(tabs.devButtons, [], label + ": live Errors screen must not render Permission/Network/Unexpected dev tabs");
+  }
+
   const backToStart = async () => {
     if (!(await panelText()).includes(START)) {
       await panel.evaluate(`(() => {
@@ -320,7 +352,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
       [
         ["Annual membership", "₹999", "yearly", false],
         ["Processing fee", "₹49", "once", false],
-        ["KoraClub Protect+ cover", "₹399", "yearly", true]
+        ["KoraClub Protect+ cover", "₹399", "yearly", true],
       ]
     );
     const fee = log[0].body.lines[1];
@@ -394,6 +426,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await backToStart();
     await scanAndSend("checkout.html");
     await waitPanel("Could not reach the checking service");
+    await assertNoDevErrorTabs("unreachable");
     await assertReadable("unreachable");
     await shot("09-checkout-unreachable");
     await setMode("ok");
@@ -441,6 +474,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await goTo(demo.url + "/index.html");
     await scan();
     await waitPanel("Nothing to check on this page");
+    await assertNoDevErrorTabs("not-scannable");
     await shot("13-not-scannable");
 
     // ---- Phase 3: the two sales ----
@@ -463,6 +497,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     assert.equal(sale.page_type, "sale");
     assert.equal(sale.use_gemini, false);
     assert.equal(sale.screenshot, null, "sale pages need no screenshot");
+    assert.deepEqual(sale.controls, [], "sale A first scan sends zero page controls/text");
     assertFreshCountdown(sale);
     assert.equal(sale.price, "₹499");
     assert.equal(sale.previous, null);
@@ -479,14 +514,20 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await waitPanel("The end time did not move");
     log = await requests();
     sale = log.at(-1).body;
+    assert.deepEqual(sale.controls, [], "sale A consistent scan sends zero page controls/text");
     assert.ok(sale.timer_seconds > 480 && sale.timer_seconds <= 540, "six minutes less on the clock: " + sale.timer_seconds);
-    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false });
+    assert.equal(sale.previous.time_ms, log.at(-2).body.time_ms);
+    assert.equal(sale.previous.timer_seconds, log.at(-2).body.timer_seconds);
+    assert.equal(sale.previous.price, "₹499");
+    assert.equal(sale.previous.tab_hidden, false);
     await shot("15-sale-a-consistent");
 
     await page.clickSelector("#skip-end");
     await waitFor(() => page.evaluate("document.getElementById('price').textContent === '₹699' && document.getElementById('countdown').textContent === 'This offer has ended'"), { what: "sale A to end" });
     await scan();
     await waitPanel("₹699");
+    log = await requests();
+    assert.deepEqual(log.at(-1).body.controls, [], "sale A ended scan sends zero page controls/text");
     text = await panelText();
     assert.ok(text.includes("₹499"), "the panel says the price went from ₹499 to ₹699");
     await shot("16-sale-a-ended");
@@ -495,6 +536,8 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await goTo(demo.url + "/sale-b.html");
     await scan();
     await waitPanel(CLEAN);
+    log = await requests();
+    assert.deepEqual(log.at(-1).body.controls, [], "sale B first scan sends zero page controls/text");
     await panel.send("Page.reload");
     await sleep(1000);
     await waitPanel(START);
@@ -508,6 +551,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await waitPanel("The end of the sale moved");
     log = await requests();
     sale = log.at(-1).body;
+    assert.deepEqual(sale.controls, [], "sale B moved-later scan sends zero page controls/text");
     assertFreshCountdown(sale);
     assert.equal(sale.price, "₹499");
     assert.ok(sale.time_ms > sale.previous.time_ms, "the demo clock kept running across the reload");
@@ -522,13 +566,17 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await waitPanel("The countdown ended");
     log = await requests();
     sale = log.at(-1).body;
+    assert.deepEqual(sale.controls, [], "sale B contradicted scan sends zero page controls/text");
     assert.equal(sale.timer_seconds, 0);
     assert.equal(sale.price, "₹499");
     await shot("18-sale-b-contradicted");
 
     // The scan before this one was made after the panel reopened, and it is the one compared with here.
     sale = (await requests()).at(-1).body;
-    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false }, "compared with the scan made after the reopen");
+    assert.equal(sale.previous.time_ms, log.at(-2).body.time_ms, "compared with the scan made after the reopen");
+    assert.equal(sale.previous.timer_seconds, log.at(-2).body.timer_seconds);
+    assert.equal(sale.previous.price, "₹499");
+    assert.equal(sale.previous.tab_hidden, false);
     await shot("19-panel-reopened");
 
     assert.equal(panelWidth >= 320 && panelWidth <= 480, true, "the side panel has Chrome's default width (" + panelWidth + " px)");
@@ -537,7 +585,8 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
       console.error("targets:", (await browser.targets()).map((t) => t.type + " " + t.url).join(" | "));
     }
     if (page && panel) {
-      console.error("panel text:", (await panelText().catch(() => "?")).slice(0, 1500)); console.error("last error:", await panel.evaluate("String(window.__dlLastError && (window.__dlLastError.stack || window.__dlLastError)).slice(0, 600)").catch(() => "?"));
+      console.error("panel text:", (await panelText().catch(() => "?")).slice(0, 1500));
+      console.error("last error:", await panel.evaluate("String(window.__dlLastError && (window.__dlLastError.stack || window.__dlLastError)).slice(0, 600)").catch(() => "?"));
       console.error("technical:", await panel.evaluate("document.querySelector('.dl-details-body') ? document.querySelector('.dl-details-body').textContent : '(none)'").catch(() => "?"));
       await shot("failure").catch(() => {});
     }

@@ -35,6 +35,9 @@
   const DISCLOSURE =
     "Sent only when you press Send: this painted-over picture and visible page text. Typed fields and frames stay black; plain-text names or street addresses on a page may remain visible. Stay local to send nothing.";
 
+  const PERMANENT_CAPTURE_ERR_RE = /cannot access|permission|activeTab|not allowed|must be requested/i;
+  const MAX_CAPTURE_ATTEMPTS = 6;
+
   function create(session) {
     const { chrome } = session;
 
@@ -55,18 +58,29 @@
         Object.assign({}, region, { id: "r" + index, visible: region.kind === "text" && session.switches.get("r" + index) === true })
       );
       session.viewport = measured.viewport;
+      session.maskedDataUrl = null;
+      session.maskedCache = null;
       checkAborted(signal);
       // Chrome now and then refuses a picture of a window it is still painting ("cannot be captured"
-      // while the window changes); a second ask a moment later succeeds. A real refusal repeats.
+      // while the window changes); a second ask a moment later succeeds. Permanent permission refusals
+      // fail fast immediately without waiting through retries.
       let lastFailure = null;
-      for (let attempt = 0; attempt < 10; attempt++) {
+      for (let attempt = 0; attempt < MAX_CAPTURE_ATTEMPTS; attempt++) {
         checkAborted(signal);
         try {
           session.capture = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+          session.maskedDataUrl = null;
+          session.maskedCache = null;
           return session.capture;
         } catch (err) {
           lastFailure = err;
-          await new Promise((resolve) => setTimeout(resolve, 500)); // Chrome allows two pictures a second
+          const message = err && err.message ? String(err.message) : "";
+          if (PERMANENT_CAPTURE_ERR_RE.test(message)) {
+            break;
+          }
+          if (attempt + 1 < MAX_CAPTURE_ATTEMPTS) {
+            await new Promise((resolve) => setTimeout(resolve, 500)); // Chrome allows two pictures a second
+          }
         }
       }
       session.lastError = new DarkLensError("TAB_ACCESS_DENIED", "Chrome did not let DarkLens take the tab's picture. Click the DarkLens toolbar icon once to allow it." + (lastFailure && lastFailure.message ? " (" + lastFailure.message + ")" : ""));
@@ -77,7 +91,13 @@
       if (!session.capture) {
         await capture(signal);
       }
-      return session.maskImpl(session.capture, session.regions, session.viewport);
+      if (session.maskedDataUrl) {
+        return session.maskedDataUrl;
+      }
+      const masked = await session.maskImpl(session.capture, session.regions, session.viewport);
+      session.maskedDataUrl = masked;
+      session.maskedCache = masked;
+      return masked;
     }
 
     function fieldOf(region, viewport) {
@@ -130,8 +150,14 @@
     function applyOptionalMasks(fields, fieldId, enabled) {
       const field = (fields || []).find((own) => own.id === fieldId);
       if (field && field.optional) {
-        session.switches.set(fieldId, !enabled);
-        session.regions = session.regions.map((region) => (region.id === fieldId ? Object.assign({}, region, { visible: !enabled }) : region));
+        const nextVisible = !enabled;
+        const prevVisible = session.switches.get(fieldId) === true;
+        session.switches.set(fieldId, nextVisible);
+        session.regions = session.regions.map((region) => (region.id === fieldId ? Object.assign({}, region, { visible: nextVisible }) : region));
+        if (prevVisible !== nextVisible) {
+          session.maskedDataUrl = null;
+          session.maskedCache = null;
+        }
       }
       return (fields || []).map((own) => (own.id === fieldId && own.optional ? Object.assign({}, own, { enabled: Boolean(enabled) }) : own));
     }

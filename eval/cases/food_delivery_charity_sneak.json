@@ -1,0 +1,37 @@
+{
+  "name": "food_delivery_charity_sneak",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Paneer Tikka Bowl ₹420", "font_px": 14, "contrast": 13.8 },
+      { "id": "c2", "kind": "text", "text": "Delivery fee ₹35", "font_px": 14, "contrast": 12.1 },
+      { "id": "c3", "kind": "checkbox", "text": "Feeding India donation ₹5 (optional)", "checked": true, "font_px": 13, "contrast": 10.5 },
+      { "id": "c4", "kind": "button", "text": "Pay ₹460", "font_px": 16, "contrast": 15.5 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Paneer Tikka Bowl", "amount": "₹420", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Delivery fee", "amount": "₹35", "period": "once", "optional": false },
+      { "control_id": "c3", "label": "Feeding India donation", "amount": "₹5", "period": "once", "optional": true }
+    ],
+    "displayed_total": "₹460"
+  },
+  "expected": {
+    "findings": [
+      { "type": "basket_sneaking", "control_id": "c3" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹460",
+      "without_extras": "₹455",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

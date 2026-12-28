@@ -119,10 +119,28 @@
     return svg;
   }
 
+  function renderFlowBar(activeIndex) {
+    const labels = ["Scan", "Mask", "Findings", "Recheck"];
+    const nodes = [];
+    labels.forEach((label, idx) => {
+      if (idx > 0) nodes.push(el("span", { className: "dl-flow-sep", "aria-hidden": "true" }));
+      const isDone = idx < activeIndex;
+      const isActive = idx === activeIndex;
+      nodes.push(
+        el("span", {
+          className: `dl-flow-step${isDone ? " is-done" : isActive ? " is-active" : ""}`,
+          text: isDone ? `✓ ${label}` : `${idx + 1}. ${label}`,
+        }),
+      );
+    });
+    return el("nav", { className: "dl-flow-steps", "aria-label": "Review progress" }, nodes);
+  }
+
   global.DarkLensHelpers = Object.freeze({
     el,
     formatINR,
     assessmentBadge,
     createBrandIcon,
+    renderFlowBar,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

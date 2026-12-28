@@ -1,19 +1,15 @@
 """Benchmark: real Gemini against the keyword rules, on the cases in eval/cases.
 
-    python -m eval.run              # every case once
-    python -m eval.run --repeat 5   # every case five times (the "5 of 5" check)
+    python -m eval.run --offline                        # deterministic money/timer + rules baseline (no API key)
+    python -m eval.run --offline --markdown-out eval/RESULTS.md
+    python -m eval.run                                  # every case once (live Gemini)
+    python -m eval.run --repeat 5                       # every case five times (the "5 of 5" check)
     python -m eval.run --only checkout_dark checkout_honest
-    python -m eval.run --url https://darklens-xxxx.run.app --repeat 5   # against a real server
+    python -m eval.run --url https://darklens-xxxx.run.app --repeat 5
 
 Without --url the cases go through analyze() in this process, the same code
 the route calls. With --url they are posted to a running backend (the laptop
 or Cloud Run), which also exercises CORS, the body limit and the JSON.
-
-A case is a JSON file: the exact /analyze request, whether the page is honest,
-and what the answer should contain (copy an existing one to start). The runner
-prints, per finding type, what Gemini and the rules found; false alarms on
-honest pages; money and timer answers against the expected ones; latency.
-Every run with use_gemini true costs one real Gemini call.
 """
 
 from __future__ import annotations
@@ -26,6 +22,7 @@ import statistics
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -37,7 +34,7 @@ CASES_DIR = Path(__file__).parent / "cases"
 Key = tuple[str, str]  # (finding type, control id)
 
 
-def load_case(path: Path) -> dict:
+def load_case(path: Path) -> dict[str, Any]:
     case = json.loads(path.read_text(encoding="utf-8"))
     request = dict(case["request"])
     if case.get("screenshot"):
@@ -50,14 +47,14 @@ def load_case(path: Path) -> dict:
     }
 
 
-def _keys(findings) -> set[Key]:
+def _keys(findings: Any) -> set[Key]:
     return {(finding.type.value, finding.control_id) for finding in findings}
 
 
-def _other_problems(case: dict, response: AnalyzeResponse) -> list[str]:
+def _other_problems(case: dict[str, Any], response: AnalyzeResponse) -> list[str]:
     """Where money or timer differ from what the case expects."""
     expected = case["expected"]
-    problems = []
+    problems: list[str] = []
     if "timer" in expected:
         got = response.timer.verdict.value if response.timer else None
         if got != expected["timer"]:
@@ -69,20 +66,36 @@ def _other_problems(case: dict, response: AnalyzeResponse) -> list[str]:
     return problems
 
 
-async def _run_case(case: dict, repeat: int, http: httpx.AsyncClient | None) -> dict:
-    request = case["request"]
+async def _run_case(
+    case: dict[str, Any],
+    repeat: int,
+    http: httpx.AsyncClient | None,
+    *,
+    offline: bool = False,
+) -> dict[str, Any]:
+    request: AnalyzeRequest = case["request"]
+    asked_findings = bool(request.use_gemini)
+    run_request = request.model_copy(update={"use_gemini": False}) if offline else request
     expected = {(item["type"], item["control_id"]) for item in case["expected"].get("findings", [])}
     rules_started = time.perf_counter()
     rules = _keys(find_by_rules(request))
     rules_seconds = time.perf_counter() - rules_started
 
-    runs = []
+    runs: list[dict[str, Any]] = []
     for _ in range(repeat):
         started = time.perf_counter()
-        response, error = await _analyze_once(request, http)
+        response, error = await _analyze_once(run_request, http)
         seconds = time.perf_counter() - started
         if response is None:
-            runs.append({"gemini": GeminiStatus.FAILED, "seconds": seconds, "found": set(), "extra": set(), "problems": [error]})
+            runs.append(
+                {
+                    "gemini": GeminiStatus.FAILED,
+                    "seconds": seconds,
+                    "found": set(),
+                    "extra": set(),
+                    "problems": [error or "unknown error"],
+                }
+            )
             continue
         got = _keys(response.findings)
         runs.append(
@@ -94,7 +107,15 @@ async def _run_case(case: dict, repeat: int, http: httpx.AsyncClient | None) -> 
                 "problems": _other_problems(case, response),
             }
         )
-    return {"name": case["name"], "honest": case["honest"], "expected": expected, "rules": rules, "rules_seconds": rules_seconds, "runs": runs}
+    return {
+        "name": case["name"],
+        "honest": case["honest"],
+        "asked_findings": asked_findings,
+        "expected": expected,
+        "rules": rules,
+        "rules_seconds": rules_seconds,
+        "runs": runs,
+    }
 
 
 async def _analyze_once(
@@ -115,13 +136,140 @@ def _latency(seconds: list[float]) -> str:
     return f"min {ordered[0]:.2f} s, median {statistics.median(ordered):.2f} s, max {ordered[-1]:.2f} s"
 
 
-def _report(results: list[dict], repeat: int) -> None:
-    asked = [r for r in results if any(run["gemini"] is not GeminiStatus.NOT_ASKED for run in r["runs"])]
-    gemini_runs = [run for r in asked for run in r["runs"]]
-    failed = [run for run in gemini_runs if run["gemini"] is GeminiStatus.FAILED]
-    runs_word = f"{repeat} run{'s' if repeat > 1 else ''} each"
+def _prf(tp: int, fp: int, fn: int) -> dict[str, Any]:
+    precision = (tp / (tp + fp)) if (tp + fp) > 0 else None
+    recall = (tp / (tp + fn)) if (tp + fn) > 0 else None
+    denom = 2 * tp + fp + fn
+    f1 = (2 * tp / denom) if denom > 0 else None
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "precision": round(precision, 4) if precision is not None else None,
+        "recall": round(recall, 4) if recall is not None else None,
+        "f1": round(f1, 4) if f1 is not None else None,
+    }
 
-    print(f"\nCases ({len(results)}, {runs_word})")
+
+def _fmt_ratio(value: float | None) -> str:
+    return f"{value:.2f}" if value is not None else "-"
+
+
+def _is_finding_case(result: dict[str, Any]) -> bool:
+    if "asked_findings" in result:
+        return bool(result["asked_findings"])
+    return any(run["gemini"] is not GeminiStatus.NOT_ASKED for run in result["runs"])
+
+
+def _summarize(results: list[dict[str, Any]], repeat: int, *, offline: bool = False) -> dict[str, Any]:
+    finding_cases = [r for r in results if _is_finding_case(r)]
+    live_asked = [r for r in results if any(run["gemini"] is not GeminiStatus.NOT_ASKED for run in r["runs"])]
+    gemini_runs = [run for r in live_asked for run in r["runs"]]
+    failed_gemini = [run for run in gemini_runs if run["gemini"] is GeminiStatus.FAILED]
+
+    per_type: dict[str, Any] = {}
+    g_f1s: list[float] = []
+    r_f1s: list[float] = []
+    missing_types: list[str] = []
+
+    for kind in FindingType:
+        expected_keys = [key for r in finding_cases for key in r["expected"] if key[0] == kind.value]
+        exp_count = len(expected_keys)
+        if exp_count == 0:
+            missing_types.append(kind.value)
+
+        r_rules = [key for r in finding_cases for key in r["rules"] if key[0] == kind.value]
+        r_tp = sum(1 for r in finding_cases for key in r["expected"] if key[0] == kind.value and key in r["rules"])
+        r_fp = len(r_rules) - r_tp
+        r_fn = exp_count - r_tp
+        rules_metrics = _prf(r_tp, r_fp, r_fn)
+        if rules_metrics["f1"] is not None and exp_count > 0:
+            r_f1s.append(rules_metrics["f1"])
+
+        gemini_metrics: dict[str, Any] | None = None
+        if not offline and live_asked:
+            g_expected = [key for r in live_asked for key in r["expected"] if key[0] == kind.value]
+            g_tp = sum(1 for run in gemini_runs for key in run["found"] if key[0] == kind.value)
+            g_fp = sum(1 for run in gemini_runs for key in run["extra"] if key[0] == kind.value)
+            g_fn = len(g_expected) * max(repeat, 1) - g_tp
+            gemini_metrics = _prf(g_tp, g_fp, g_fn)
+            if gemini_metrics["f1"] is not None and len(g_expected) > 0:
+                g_f1s.append(gemini_metrics["f1"])
+
+        per_type[kind.value] = {
+            "expected": exp_count,
+            "gemini": gemini_metrics,
+            "rules": rules_metrics,
+        }
+
+    honest_cases = [r for r in results if r["honest"]]
+    honest_finding_cases = [r for r in finding_cases if r["honest"]]
+    honest_gemini_runs = [run for r in live_asked if r["honest"] for run in r["runs"]]
+    gemini_alarms = sum(1 for run in honest_gemini_runs if run["extra"])
+    rules_alarms = sum(1 for r in honest_cases if r["rules"])
+
+    all_runs = [run for r in results for run in r["runs"]]
+    passed_checks = sum(1 for run in all_runs if not run["problems"])
+    total_checks = len(all_runs)
+    rules_median_ms = statistics.median(r["rules_seconds"] for r in results) * 1000 if results else 0.0
+
+    case_rows = []
+    for r in results:
+        runs = r["runs"]
+        case_rows.append(
+            {
+                "name": r["name"],
+                "honest": r["honest"],
+                "asked_findings": _is_finding_case(r),
+                "expected_findings": len(r["expected"]),
+                "rules_tp": len(r["expected"] & r["rules"]),
+                "rules_fp": len(r["rules"] - r["expected"]),
+                "deterministic_ok": all(not run["problems"] for run in runs),
+                "problems": [p for run in runs for p in run["problems"]],
+            }
+        )
+
+    return {
+        "mode": "offline" if offline else "live",
+        "repeat": repeat,
+        "total_cases": len(results),
+        "finding_eval_cases": len(finding_cases),
+        "honest_cases": len(honest_cases),
+        "honest_finding_cases": len(honest_finding_cases),
+        "per_type": per_type,
+        "missing_finding_types": missing_types,
+        "macro_f1": {
+            "gemini": round(statistics.mean(g_f1s), 4) if g_f1s else None,
+            "rules": round(statistics.mean(r_f1s), 4) if r_f1s else None,
+        },
+        "false_alarms": {
+            "gemini": {"count": gemini_alarms, "total": len(honest_gemini_runs)},
+            "rules": {"count": rules_alarms, "total": len(honest_cases)},
+        },
+        "deterministic_checks": {
+            "passed": passed_checks,
+            "total": total_checks,
+            "pass_rate": round(passed_checks / total_checks, 4) if total_checks else 1.0,
+        },
+        "gemini_calls": {
+            "total": len(gemini_runs),
+            "failed": len(failed_gemini),
+        },
+        "latency": {
+            "gemini_summary": _latency([run["seconds"] for run in gemini_runs]),
+            "rules_median_ms": round(rules_median_ms, 3),
+        },
+        "cases": case_rows,
+    }
+
+
+def _report(results: list[dict[str, Any]], repeat: int, *, offline: bool = False) -> dict[str, Any]:
+    summary = _summarize(results, repeat, offline=offline)
+    live_asked = [r for r in results if any(run["gemini"] is not GeminiStatus.NOT_ASKED for run in r["runs"])]
+    runs_word = f"{repeat} run{'s' if repeat > 1 else ''} each"
+    mode_note = "offline (deterministic + rules baseline)" if offline else "live"
+
+    print(f"\nDarkLens Benchmark [{mode_note}] — Cases ({len(results)}, {runs_word})")
     for r in results:
         runs = r["runs"]
         n = len(runs)
@@ -129,65 +277,205 @@ def _report(results: list[dict], repeat: int) -> None:
         with_extra = sum(1 for run in runs if run["extra"])
         off = sum(1 for run in runs if run["problems"])
         statuses = "/".join(sorted({run["gemini"].value for run in runs}))
-        latency = _latency([run["seconds"] for run in runs]) if r in asked else "-"
+        latency = _latency([run["seconds"] for run in runs]) if r in live_asked else "-"
         print(
-            f"  {r['name']:<20}{'honest' if r['honest'] else 'dark':>7}  gemini {statuses:<13}"
-            f"all {len(r['expected'])} expected in {complete}/{n}  extra in {with_extra}/{n}  "
-            f"money/timer off in {off}/{n}  rules {len(r['expected'] & r['rules'])}/{len(r['expected'])} +{len(r['rules'] - r['expected'])}  {latency}"
+            f"  {r['name']:<32}{'honest' if r['honest'] else 'dark':>7}  gemini {statuses:<10}"
+            f"  exp {len(r['expected']):>2} ({complete}/{n})  extra {with_extra}/{n}"
+            f"  det_off {off}/{n}  rules {len(r['expected'] & r['rules'])}/{len(r['expected'])}"
+            f" +{len(r['rules'] - r['expected'])}  {latency}"
         )
 
-    print(f"\nPer finding type (the {len(asked)} cases that ask Gemini, {runs_word})")
-    print(f"  {'type':<22}{'exp':>5}{'g_tp':>6}{'g_fp':>6}{'g_f1':>7}{'r_tp':>6}{'r_fp':>6}{'r_f1':>7}")
-    g_f1s: list[float] = []
-    r_f1s: list[float] = []
+    if offline:
+        print(f"\nPer finding type ({summary['finding_eval_cases']} finding-eval cases, rules baseline — offline mode)")
+        print(f"  {'type':<24}{'exp':>5}{'r_tp':>6}{'r_fp':>6}{'r_fn':>6}{'r_p':>6}{'r_r':>6}{'r_f1':>7}")
+        for kind in FindingType:
+            row = summary["per_type"][kind.value]
+            rm = row["rules"]
+            print(
+                f"  {kind.value:<24}{row['expected']:>5}{rm['tp']:>6}{rm['fp']:>6}{rm['fn']:>6}"
+                f"{_fmt_ratio(rm['precision']):>6}{_fmt_ratio(rm['recall']):>6}{_fmt_ratio(rm['f1']):>7}"
+            )
+        if summary["macro_f1"]["rules"] is not None:
+            print(f"  {'macro F1':<24}{'':>35}{summary['macro_f1']['rules']:>7.2f}")
+    else:
+        print(f"\nPer finding type (the {len(live_asked)} cases that ask Gemini, {runs_word})")
+        print(
+            f"  {'type':<24}{'exp':>5}"
+            f"{'g_tp':>6}{'g_fp':>6}{'g_p':>6}{'g_r':>6}{'g_f1':>7}"
+            f"{'r_tp':>6}{'r_fp':>6}{'r_p':>6}{'r_r':>6}{'r_f1':>7}"
+        )
+        for kind in FindingType:
+            row = summary["per_type"][kind.value]
+            gm = row["gemini"] or {"tp": 0, "fp": 0, "precision": None, "recall": None, "f1": None}
+            rm = row["rules"]
+            print(
+                f"  {kind.value:<24}{row['expected']:>5}"
+                f"{gm['tp']:>6}{gm['fp']:>6}{_fmt_ratio(gm['precision']):>6}"
+                f"{_fmt_ratio(gm['recall']):>6}{_fmt_ratio(gm['f1']):>7}"
+                f"{rm['tp']:>6}{rm['fp']:>6}{_fmt_ratio(rm['precision']):>6}"
+                f"{_fmt_ratio(rm['recall']):>6}{_fmt_ratio(rm['f1']):>7}"
+            )
+        if summary["macro_f1"]["gemini"] is not None:
+            r_macro = summary["macro_f1"]["rules"] if summary["macro_f1"]["rules"] is not None else 0.0
+            print(
+                f"  {'macro F1':<24}{'':>5}{'':>24}{summary['macro_f1']['gemini']:>7.2f}"
+                f"{'':>24}{r_macro:>7.2f}"
+            )
 
-    def _f1(tp: int, fp: int, fn: int) -> float | None:
-        denom = 2 * tp + fp + fn
-        return (2 * tp / denom) if denom > 0 else None
+    if summary["missing_finding_types"]:
+        print(
+            "\nWARNING: FindingType(s) with 0 expected cases: "
+            + ", ".join(summary["missing_finding_types"])
+        )
 
-    for kind in FindingType:
-        expected_keys = [key for r in asked for key in r["expected"] if key[0] == kind.value]
-        # Control ids repeat between cases, so a run is only counted against its own case.
-        g_tp = sum(1 for run in gemini_runs for key in run["found"] if key[0] == kind.value)
-        g_fp = sum(1 for run in gemini_runs for key in run["extra"] if key[0] == kind.value)
-        g_fn = len(expected_keys) * max(repeat, 1) - g_tp
-        r_rules = [key for r in asked for key in r["rules"] if key[0] == kind.value]
-        r_tp = sum(1 for r in asked for key in r["expected"] if key[0] == kind.value and key in r["rules"])
-        r_fp = len(r_rules) - r_tp
-        r_fn = len(expected_keys) - r_tp
-        gf1 = _f1(g_tp, g_fp, g_fn)
-        rf1 = _f1(r_tp, r_fp, r_fn)
-        if gf1 is not None and len(expected_keys) > 0:
-            g_f1s.append(gf1)
-        if rf1 is not None and len(expected_keys) > 0:
-            r_f1s.append(rf1)
-        gf1_s = f"{gf1:.2f}" if gf1 is not None else "-"
-        rf1_s = f"{rf1:.2f}" if rf1 is not None else "-"
-        print(f"  {kind.value:<22}{len(expected_keys):>5}{g_tp:>6}{g_fp:>6}{gf1_s:>7}{r_tp:>6}{r_fp:>6}{rf1_s:>7}")
-    if g_f1s:
-        print(f"  {'macro F1':<22}{'':>5}{'':>6}{'':>6}{statistics.mean(g_f1s):>7.2f}{'':>6}{'':>6}{statistics.mean(r_f1s) if r_f1s else 0:>7.2f}")
-
-    honest_runs = [run for r in asked if r["honest"] for run in r["runs"]]
-    honest_cases = [r for r in results if r["honest"]]
-    gemini_alarms = sum(1 for run in honest_runs if run["extra"])
-    rules_alarms = sum(1 for r in honest_cases if r["rules"])
+    fa = summary["false_alarms"]
     print("\nFalse alarms on honest pages (with at least one finding)")
-    print(f"  gemini: {gemini_alarms} of {len(honest_runs)} runs")
-    print(f"  rules:  {rules_alarms} of {len(honest_cases)} cases")
+    if not offline:
+        print(f"  gemini: {fa['gemini']['count']} of {fa['gemini']['total']} runs")
+    print(f"  rules:  {fa['rules']['count']} of {fa['rules']['total']} cases")
 
-    all_runs = [run for r in results for run in r["runs"]]
-    print(f"\nMoney and timer answers as expected: {sum(1 for run in all_runs if not run['problems'])} of {len(all_runs)} checks")
-    print(f"Gemini calls made: {len(gemini_runs)} ({len(failed)} failed)")
-    print(f"Latency per run when Gemini is asked: {_latency([run['seconds'] for run in gemini_runs])}")
-    print(f"Latency of the keyword rules: median {statistics.median(r['rules_seconds'] for r in results) * 1000:.2f} ms")
+    det = summary["deterministic_checks"]
+    gc = summary["gemini_calls"]
+    print(f"\nMoney and timer answers as expected: {det['passed']} of {det['total']} checks ({det['pass_rate'] * 100:.1f}%)")
+    if offline:
+        print("Gemini calls made: 0 (offline mode — set GEMINI_API_KEY and run without --offline for live Gemini scores)")
+    else:
+        print(f"Gemini calls made: {gc['total']} ({gc['failed']} failed)")
+        print(f"Latency per run when Gemini is asked: {summary['latency']['gemini_summary']}")
+    print(f"Latency of the keyword rules: median {summary['latency']['rules_median_ms']:.2f} ms")
+    return summary
+
+
+def _render_markdown(summary: dict[str, Any]) -> str:
+    offline = summary["mode"] == "offline"
+    det = summary["deterministic_checks"]
+    fa = summary["false_alarms"]
+
+    lines: list[str] = [
+        "# DarkLens Evaluation Results",
+        "",
+        (
+            "> **Mode:** Offline deterministic + keyword-rules baseline (`python -m eval.run --offline`). "
+            "Live Gemini scores require `GEMINI_API_KEY` and running `python -m eval.run` without `--offline`."
+            if offline
+            else f"> **Mode:** Live Gemini vs keyword-rules baseline (`repeat={summary['repeat']}`)."
+        ),
+        "",
+        "## Corpus Coverage",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| Total cases | {summary['total_cases']} |",
+        f"| Finding-evaluation cases (`use_gemini=true`) | {summary['finding_eval_cases']} |",
+        f"| Honest control cases | {summary['honest_cases']} ({summary['honest_finding_cases']} finding-eval) |",
+        f"| `FindingType` coverage | {len(FindingType) - len(summary['missing_finding_types'])} / {len(FindingType)} |",
+        f"| Deterministic money & timer checks | {det['passed']} / {det['total']} ({det['pass_rate'] * 100:.1f}%) |",
+        f"| Keyword rules median latency | {summary['latency']['rules_median_ms']:.2f} ms |",
+        "",
+        "## Per-FindingType Metrics",
+        "",
+    ]
+
+    if offline:
+        lines.extend(
+            [
+                "| FindingType | Expected | Rules TP | Rules FP | Rules FN | Precision | Recall | F1 | Live Gemini |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for kind in FindingType:
+            row = summary["per_type"][kind.value]
+            rm = row["rules"]
+            lines.append(
+                f"| `{kind.value}` | {row['expected']} | {rm['tp']} | {rm['fp']} | {rm['fn']} | "
+                f"{_fmt_ratio(rm['precision'])} | {_fmt_ratio(rm['recall'])} | {_fmt_ratio(rm['f1'])} | "
+                "Requires `GEMINI_API_KEY` |"
+            )
+        lines.append(
+            f"| **Macro F1** | — | — | — | — | — | — | **{_fmt_ratio(summary['macro_f1']['rules'])}** | "
+            "Requires `GEMINI_API_KEY` |"
+        )
+    else:
+        lines.extend(
+            [
+                "| FindingType | Expected | Gemini TP | Gemini FP | Gemini P | Gemini R | Gemini F1 | Rules TP | Rules FP | Rules P | Rules R | Rules F1 |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for kind in FindingType:
+            row = summary["per_type"][kind.value]
+            gm = row["gemini"] or {"tp": 0, "fp": 0, "precision": None, "recall": None, "f1": None}
+            rm = row["rules"]
+            lines.append(
+                f"| `{kind.value}` | {row['expected']} | "
+                f"{gm['tp']} | {gm['fp']} | {_fmt_ratio(gm['precision'])} | {_fmt_ratio(gm['recall'])} | {_fmt_ratio(gm['f1'])} | "
+                f"{rm['tp']} | {rm['fp']} | {_fmt_ratio(rm['precision'])} | {_fmt_ratio(rm['recall'])} | {_fmt_ratio(rm['f1'])} |"
+            )
+        lines.append(
+            f"| **Macro F1** | — | — | — | — | — | **{_fmt_ratio(summary['macro_f1']['gemini'])}** | "
+            f"— | — | — | — | **{_fmt_ratio(summary['macro_f1']['rules'])}** |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## False Alarms on Honest Pages",
+            "",
+            f"- **Keyword rules:** {fa['rules']['count']} of {fa['rules']['total']} honest cases flagged",
+        ]
+    )
+    if offline:
+        lines.append("- **Live Gemini:** Not run in offline mode (requires `GEMINI_API_KEY`)")
+    else:
+        lines.append(f"- **Live Gemini:** {fa['gemini']['count']} of {fa['gemini']['total']} honest runs flagged")
+
+    if summary["missing_finding_types"]:
+        lines.extend(
+            [
+                "",
+                "## Warnings",
+                "",
+                f"- Missing expected cases for: {', '.join(summary['missing_finding_types'])}",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Reproduce",
+            "",
+            "```bash",
+            "# Offline deterministic money/timer + rules baseline (CI-safe, no API key):",
+            "python -m eval.run --offline --markdown-out eval/RESULTS.md",
+            "",
+            "# Live Gemini benchmark (requires GEMINI_API_KEY):",
+            "python -m eval.run --repeat 5 --markdown-out eval/RESULTS.md",
+            "```",
+            "",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="DarkLens benchmark: Gemini against keyword rules.")
-    parser.add_argument("--repeat", type=int, default=1, help="runs per case (each Gemini run is one real call)")
+    parser.add_argument("--repeat", type=int, default=1, help="runs per case (each live Gemini run is one real call)")
     parser.add_argument("--only", nargs="*", metavar="CASE", help="case names to run (default: all in eval/cases)")
-    parser.add_argument("--url", help="post to this backend (for example https://darklens-xxxx.run.app) instead of running in-process")
+    parser.add_argument(
+        "--url",
+        help="post to this backend (for example https://darklens-xxxx.run.app) instead of running in-process",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="run deterministic money/timer checks and backend/rules.py baseline with zero Gemini calls",
+    )
+    parser.add_argument("--json-out", type=Path, metavar="PATH", help="write structured JSON benchmark report to PATH")
+    parser.add_argument("--markdown-out", type=Path, metavar="PATH", help="write Markdown benchmark report to PATH")
     args = parser.parse_args(argv)
+
+    if args.offline and args.url is not None:
+        parser.error("--offline cannot be combined with --url")
 
     paths = sorted(CASES_DIR.glob("*.json"))
     if args.only is not None:
@@ -202,15 +490,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.url is not None:
         print(f"Backend: {args.url}")
 
-    async def run_all() -> list[dict]:
+    async def run_all() -> list[dict[str, Any]]:
         # One event loop for every case: the Gemini client keeps connections on the loop it first used.
         if args.url is None:
-            return [await _run_case(case, args.repeat, None) for case in cases]
+            return [await _run_case(case, args.repeat, None, offline=args.offline) for case in cases]
         async with httpx.AsyncClient(base_url=args.url, timeout=httpx.Timeout(30.0)) as http:
-            return [await _run_case(case, args.repeat, http) for case in cases]
+            return [await _run_case(case, args.repeat, http, offline=False) for case in cases]
 
     results = asyncio.run(run_all())
-    _report(results, args.repeat)
+    summary = _report(results, args.repeat, offline=args.offline)
+
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    if args.markdown_out is not None:
+        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        args.markdown_out.write_text(_render_markdown(summary), encoding="utf-8")
+
     all_runs = [run for r in results for run in r["runs"]]
     failed_checks = sum(1 for run in all_runs if run["problems"])
     failed_gemini = sum(1 for run in all_runs if run["gemini"] is GeminiStatus.FAILED)

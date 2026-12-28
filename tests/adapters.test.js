@@ -300,7 +300,7 @@ test("stay local only sends nothing and claims no money or deadline", async () =
   assert.match(result.findings[2].observed_quote, /Only 2 left/);
 });
 
-test("cancel rejects with AbortError; a stale revision is dropped; no backend is BACKEND_TIMEOUT_8S", async () => {
+test("cancel rejects with AbortError; a stale revision is dropped; unreachable backend is BACKEND_UNREACHABLE", async () => {
   const page = checkoutPage();
   let release;
   const hanging = (url, init) =>
@@ -331,16 +331,24 @@ test("cancel rejects with AbortError; a stale revision is dropped; no backend is
     throw new TypeError("Failed to fetch");
   });
   await offline.pageReader.readSnapshot({});
-  await assert.rejects(offline.analyzerClient.analyze({ mode: "cloud-deep-scan" }), (err) => err.code === "BACKEND_TIMEOUT_8S" && err.kind === "network");
+  await assert.rejects(offline.analyzerClient.analyze({ mode: "cloud-deep-scan" }), (err) => err.code === "BACKEND_UNREACHABLE" && err.kind === "network");
 });
 
-test("a backend that does not answer in time is BACKEND_TIMEOUT_8S", async () => {
+test("a backend that does not answer in time is BACKEND_TIMEOUT_8S; HTTP 401 is BACKEND_UNAUTHORIZED", async () => {
   const page = checkoutPage();
   const { bundle } = bundleFor(page, (url, init) => new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")))), { timeoutMs: 60 });
   await bundle.pageReader.readSnapshot({});
   const started = Date.now();
-  await assert.rejects(bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" }), (err) => err.code === "BACKEND_TIMEOUT_8S");
+  await assert.rejects(bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" }), (err) => err.code === "BACKEND_TIMEOUT_8S" && err.kind === "network");
   assert.ok(Date.now() - started < 2000);
+
+  const { bundle: unauth } = bundleFor(page, async () => ({ ok: false, status: 401, text: async () => "Unauthorized" }));
+  await unauth.pageReader.readSnapshot({});
+  await assert.rejects(unauth.analyzerClient.analyze({ mode: "cloud-deep-scan" }), (err) => err.code === "BACKEND_UNAUTHORIZED" && err.kind === "permission");
+  const unauthView = await unauth.analyzerClient.getErrorSample("permission");
+  assert.equal(unauthView.code, "BACKEND_UNAUTHORIZED");
+  assert.equal(unauthView.canUseLocalFallback, true);
+  assert.match(unauthView.message, /Extension Options/i);
 });
 
 test("errors and the empty state describe what really happened, never samples", async () => {
@@ -361,7 +369,9 @@ test("errors and the empty state describe what really happened, never samples", 
   await assert.rejects(bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" }));
   const asked = await bundle.analyzerClient.getErrorSample("permission");
   assert.equal(asked.kind, "network", "the error that really happened, even when the panel asks for another kind");
-  assert.equal(asked.code, "BACKEND_TIMEOUT_8S");
+  assert.equal(asked.code, "BACKEND_UNREACHABLE");
+  assert.equal(asked.title, "Could not reach the checking service");
+  assert.match(asked.message, /Could not connect to the checking service/);
   assert.equal(asked.meta.scan_id.length > 2, true);
   assert.equal(asked.canUseLocalFallback, true);
 });
@@ -467,4 +477,168 @@ test("redaction diff holds placeholders only, and the sale deadline table is app
     }
   }
   assert.equal(P.formatPaise(34800), "₹348");
+});
+
+test("dynamic model_label uses answer.model, apiToken is forwarded, and one-time purchases keep null renewals", async () => {
+  const page = checkoutPage();
+  const seenHeaders = [];
+  const seenBodies = [];
+  const oneTimeAnswer = {
+    findings: [],
+    timer: null,
+    money: { status: "verified", today: "₹1,447", without_extras: "₹1,048", next_year: null, next_year_without_extras: null, reason: "" },
+    gemini: "used",
+    model: "gemini-2.5-flash"
+  };
+  const { bundle } = bundleFor(
+    page,
+    async (url, init) => {
+      seenHeaders.push(init.headers);
+      seenBodies.push(JSON.parse(init.body));
+      return { ok: true, json: async () => oneTimeAnswer };
+    },
+    { apiToken: "dl-secret-token" }
+  );
+  await bundle.pageReader.readSnapshot({});
+  const result = await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(result.model_label, "Gemini (gemini-2.5-flash)");
+  assert.equal(seenHeaders[0]["X-DarkLens-Token"], "dl-secret-token");
+  assert.equal(result.money.renewal_with_extra, null);
+  assert.equal(result.money.renewal_without_extra, null);
+
+  // Recheck also forwards apiToken, sends minimal controls, and preserves null renewal_paise
+  const recheck = await bundle.comparisonProvider.getCheckoutRecheck("standard");
+  assert.equal(seenHeaders[1]["X-DarkLens-Token"], "dl-secret-token");
+  assert.deepEqual(seenBodies[1].controls.map((c) => c.id), ["c13", "c14", "c15"], "recheck drops unrelated controls c21/c22");
+  assert.equal(recheck.before.renewal_paise, null);
+  assert.equal(recheck.after.renewal_paise, null);
+
+  // Fallback when backend omits answer.model
+  const { bundle: fallbackBundle } = bundleFor(page, jsonFetch(planAnswer(true)));
+  await fallbackBundle.pageReader.readSnapshot({});
+  const fallbackResult = await fallbackBundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(fallbackResult.model_label, "Gemini (configured model)");
+});
+
+test("privacyMasker caches masked screenshot between preview and analyze, invalidates on toggle, and fails fast on permission error", async () => {
+  const page = checkoutPage();
+  let encodeCount = 0;
+  const countingMask = async (dataUrl, regions, viewport) => {
+    encodeCount++;
+    return maskImpl(dataUrl, regions, viewport);
+  };
+  const { bundle } = bundleFor(page, jsonFetch(planAnswer(true)), { maskImpl: countingMask });
+  await bundle.pageReader.readSnapshot({});
+  const preview = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(encodeCount, 1, "first preview encodes once");
+
+  // analyze() calls buildMaskedPreview() internally and reuses cached maskedDataUrl
+  await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(encodeCount, 1, "analyze does not re-encode cached masked screenshot");
+
+  // Attempting to toggle a non-optional input field does not invalidate cache
+  bundle.privacyMasker.applyOptionalMasks(preview.fields, "r0", false);
+  await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(encodeCount, 1, "non-optional input toggle keeps cache");
+
+  // Toggling an optional text region invalidates cache and re-encodes once
+  bundle.privacyMasker.applyOptionalMasks(preview.fields, "r2", false);
+  const updated = await bundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(encodeCount, 2, "optional mask toggle invalidates cache and re-encodes once");
+  assert.equal(updated.summary.imageDataUrl, "data:image/png;base64,MASKED2x1000");
+
+  // Permanent permission error from captureVisibleTab fails fast immediately (1 attempt, no 5s retry loop)
+  const deniedChrome = fakeChrome(page);
+  let captureAttempts = 0;
+  deniedChrome.tabs.captureVisibleTab = async () => {
+    captureAttempts++;
+    throw new Error("Either the '<all_urls>' or 'activeTab' permission is required.");
+  };
+  const deniedBundle = create({
+    chrome: deniedChrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: deniedChrome.storage,
+    fetchImpl: jsonFetch({}),
+    maskImpl: countingMask,
+    timerGapMs: 0
+  });
+  await deniedBundle.pageReader.readSnapshot({});
+  const started = Date.now();
+  await assert.rejects(
+    deniedBundle.privacyMasker.buildMaskedPreview({}),
+    (err) => err.code === "TAB_ACCESS_DENIED" && err.kind === "permission"
+  );
+  assert.equal(captureAttempts, 1, "permanent permission refusal stops after 1 attempt");
+  assert.ok(Date.now() - started < 300, "permanent permission refusal fails fast without 5s sleep");
+});
+
+test("pageReader promotes post-expiry sale page when timer element was deleted if a prior timer scan exists", async () => {
+  let clock = 1798436400000;
+  const page = {
+    page_type: "sale",
+    url: "http://127.0.0.1:8080/flash-deal.html",
+    title: "Flash Deal",
+    time_ms: clock,
+    has_timer: true,
+    has_price: true,
+    timer_seconds: 900,
+    timer_control: "c1",
+    price: "₹499",
+    displayed_total: null,
+    total_control: null,
+    controls: [{ id: "c1", text: "Ends in 15:00", kind: "text" }],
+    lines: [],
+    private_regions: [],
+    viewport: { width: 1000, height: 700 }
+  };
+  const sent = [];
+  const { bundle } = bundleFor(
+    page,
+    async (url, init) => {
+      const req = JSON.parse(init.body);
+      sent.push(req);
+      return {
+        ok: true,
+        json: async () => ({
+          findings: [],
+          timer: { verdict: req.previous ? "contradicted" : "not_enough_yet", reason: "r" },
+          money: null,
+          gemini: "not_asked"
+        })
+      };
+    },
+    { now: () => clock }
+  );
+
+  // First scan with timer visible -> remembers prior sale timer scan and sends zero controls
+  await bundle.pageReader.readSnapshot({});
+  await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(sent[0].has_timer, true);
+  assert.deepEqual(sent[0].controls, []);
+  assert.deepEqual(sent[0].lines, []);
+
+  // 20 minutes later: shop deletes the countdown DOM element completely -> extract returns page_type "none", has_price true
+  clock += 20 * 60 * 1000;
+  page.time_ms = clock;
+  page.page_type = "none";
+  page.has_timer = false;
+  page.timer_seconds = 0;
+  page.timer_control = null;
+
+  const snap = await bundle.pageReader.readSnapshot({});
+  assert.equal(snap.stage, "SALE", "promoted to sale because a valid prior timer scan exists");
+  const followUp = await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(followUp.deadline_assessment, "CONTRADICTED");
+  assert.equal(sent[1].has_timer, false);
+  assert.equal(sent[1].timer_seconds, null);
+  assert.equal(sent[1].previous.has_timer, true);
+  assert.equal(sent[1].previous.timer_seconds, 900);
+
+  // Without a prior sale timer scan, a price-only page with page_type "none" still throws NOTHING_TO_CHECK
+  const freshNoTimer = Object.assign({}, page, { url: "http://127.0.0.1:8080/plain-product.html" });
+  const { bundle: freshBundle } = bundleFor(freshNoTimer, jsonFetch({}), { now: () => clock });
+  await assert.rejects(
+    freshBundle.pageReader.readSnapshot({}),
+    (err) => err.code === "NOTHING_TO_CHECK"
+  );
 });

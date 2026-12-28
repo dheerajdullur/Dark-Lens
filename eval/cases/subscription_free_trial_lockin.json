@@ -1,0 +1,41 @@
+{
+  "name": "subscription_free_trial_lockin",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Start free trial today; renews at ₹149/month automatically with no online cancellation", "font_px": 12, "contrast": 5.8 },
+      { "id": "c2", "kind": "button", "text": "Activate free trial", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Music Stream",
+        "amount": "₹149",
+        "period": "monthly",
+        "optional": false,
+        "intro_amount": "₹0",
+        "intro_months": 1
+      }
+    ],
+    "displayed_total": "₹0"
+  },
+  "expected": {
+    "findings": [
+      { "type": "subscription_trap", "control_id": "c1" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹0",
+      "without_extras": "₹0",
+      "next_year": "₹1,639",
+      "next_year_without_extras": "₹1,639"
+    }
+  }
+}

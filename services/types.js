@@ -131,4 +131,4 @@
     LOCALES,
     SCHEMA_VERSION,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

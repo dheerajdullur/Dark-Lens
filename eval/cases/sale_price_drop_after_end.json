@@ -1,0 +1,27 @@
+{
+  "name": "sale_price_drop_after_end",
+  "honest": false,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": false,
+    "time_ms": 1798436720000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 900,
+      "has_timer": true,
+      "price": "₹499"
+    },
+    "timer_seconds": 0,
+    "has_timer": true,
+    "price": "₹399",
+    "controls": [
+      { "id": "s1", "kind": "text", "text": "Deal price ₹399" },
+      { "id": "s2", "kind": "text", "text": "Sale ends in 0:00" }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [],
+    "timer": "suspicious"
+  }
+}

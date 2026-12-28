@@ -76,7 +76,31 @@ def test_monthly_lines_count_twelve_times_next_year() -> None:
 
 def test_once_lines_add_nothing_to_next_year() -> None:
     money = check_money([FEE], [], "₹49")
-    assert _amounts(money) == ("₹49", "₹49", "₹0", "₹0")
+    assert _amounts(money) == ("₹49", "₹49", None, None)
+
+
+def test_mixed_once_and_optional_recurring_sets_next_year_only_when_counted() -> None:
+    ticked = check_money([FEE, PROTECTION], [Control(id="c3", kind="checkbox", text="Cover", checked=True)], "₹448")
+    assert ticked.status is MoneyStatus.VERIFIED
+    assert _amounts(ticked) == ("₹448", "₹49", "₹399", "₹0")
+
+    unticked = check_money([FEE, PROTECTION], [Control(id="c3", kind="checkbox", text="Cover", checked=False)], "₹49")
+    assert unticked.status is MoneyStatus.VERIFIED
+    assert _amounts(unticked) == ("₹49", "₹49", None, None)
+
+
+def test_optional_discounts_and_large_coupons_never_emit_negative_without_extras() -> None:
+    item = Line(control_id="i1", label="Item", amount="₹100", period="once")
+    opt_discount = Line(control_id="d1", label="Optional member rebate", amount="-₹50", period="once", optional=True)
+    money = check_money([item, opt_discount], [], "₹50")
+    assert money.status is MoneyStatus.VERIFIED
+    assert _amounts(money) == ("₹50", "₹50", None, None)
+
+    big_coupon = Line(control_id="d2", label="Promo voucher", amount="-₹150", period="once", optional=False)
+    opt_addon = Line(control_id="a1", label="Gift box", amount="₹200", period="once", optional=True)
+    clamped = check_money([item, big_coupon, opt_addon], [], "₹150")
+    assert clamped.status is MoneyStatus.VERIFIED
+    assert _amounts(clamped) == ("₹150", "₹0", None, None)
 
 
 @pytest.mark.parametrize(

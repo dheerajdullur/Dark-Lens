@@ -1,0 +1,41 @@
+{
+  "name": "electronics_checkout_dark",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "5G Smartphone 128GB ₹18,999", "font_px": 15, "contrast": 14.5 },
+      { "id": "c2", "kind": "text", "text": "Handling fee ₹99", "font_px": 8, "contrast": 2.2 },
+      { "id": "c3", "kind": "checkbox", "text": "2-Year Extended Warranty ₹1,499", "checked": true, "font_px": 14, "contrast": 12.0 },
+      { "id": "c4", "kind": "button", "text": "Keep 2-Year Warranty", "font_px": 16, "contrast": 14.2 },
+      { "id": "c5", "kind": "link", "text": "Continue without protection", "font_px": 9, "contrast": 2.1 },
+      { "id": "c6", "kind": "button", "text": "Pay ₹20,597", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "5G Smartphone 128GB", "amount": "₹18,999", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Handling fee", "amount": "₹99", "period": "once", "optional": false },
+      { "control_id": "c3", "label": "2-Year Extended Warranty", "amount": "₹1,499", "period": "once", "optional": true }
+    ],
+    "displayed_total": "₹20,597"
+  },
+  "expected": {
+    "findings": [
+      { "type": "basket_sneaking", "control_id": "c3" },
+      { "type": "drip_pricing", "control_id": "c2" },
+      { "type": "interface_interference", "control_id": "c5" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹20,597",
+      "without_extras": "₹19,098",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

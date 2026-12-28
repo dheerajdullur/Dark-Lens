@@ -432,4 +432,4 @@
     NOTHING_FOUND_SAMPLE,
     ERROR_SAMPLES,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

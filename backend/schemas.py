@@ -1,8 +1,7 @@
-"""Request and response models for the one route, `POST /analyze`.
+"""Request and response models for the DarkLens verification API (`POST /analyze`).
 
-The request is what the extension sends (see README). Unknown request fields are
-ignored, so a new field on the extension side never breaks the backend; the
-response is always exactly the documented shape.
+Unknown request fields are ignored so extension upgrades remain backwards-compatible;
+responses always conform to the typed schema below.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ import base64
 import binascii
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 MAX_BODY_BYTES = 5 * 1024 * 1024
 MAX_CONTROLS = 500
@@ -67,6 +66,7 @@ class PreviousScan(BaseModel):
 
     time_ms: int | None = None
     timer_seconds: int | None = None
+    has_timer: bool | None = None
     price: str | None = None
     tab_hidden: bool = False
     currency: str | None = Field(default=None, max_length=10)
@@ -109,29 +109,49 @@ class AnalyzeRequest(BaseModel):
     grace_seconds: int | None = Field(default=None, ge=0, le=900)
     previous: PreviousScan | None = None
     timer_seconds: int | None = Field(default=None, ge=0, le=366 * 86400)
+    has_timer: bool | None = None
     price: str | None = Field(default=None, max_length=40)
     controls: list[Control] = Field(default_factory=list, max_length=MAX_CONTROLS)
     lines: list[Line] = Field(default_factory=list, max_length=MAX_LINES)
     displayed_total: str | None = Field(default=None, max_length=40)
     screenshot: str | None = None
 
-    @field_validator("screenshot")
-    @classmethod
-    def _check_screenshot(cls, value: str | None) -> str | None:
-        """Keep base64 PNG/JPEG only (a data: prefix is tolerated and removed)."""
+    _screenshot_decoded: tuple[bytes, str] | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _check_screenshot(self) -> AnalyzeRequest:
+        """Keep base64 PNG/JPEG only (a data: prefix is tolerated and removed) and cache decoded bytes."""
+        value = self.screenshot
         if value is None:
-            return None
+            self._screenshot_decoded = None
+            return self
         if value.startswith("data:"):
             value = value.split(",", 1)[1] if "," in value else ""
         try:
             raw = base64.b64decode(value, validate=True)
         except (binascii.Error, ValueError) as exc:
             raise ValueError("screenshot must be base64") from exc
-        if not raw.startswith((b"\x89PNG", b"\xff\xd8")):
+        if raw.startswith(b"\x89PNG"):
+            mime = "image/png"
+        elif raw.startswith(b"\xff\xd8"):
+            mime = "image/jpeg"
+        else:
             raise ValueError("screenshot must be a PNG or JPEG image")
         if len(raw) > MAX_SCREENSHOT_BYTES:
             raise ValueError("screenshot is too large")
-        return value
+        self.screenshot = value
+        self._screenshot_decoded = (raw, mime)
+        return self
+
+    def decoded_screenshot(self) -> tuple[bytes, str] | None:
+        """Return cached (raw_bytes, mime_type) for the screenshot without decoding base64 twice."""
+        if self.screenshot is None:
+            return None
+        if self._screenshot_decoded is None:
+            raw = base64.b64decode(self.screenshot, validate=True)
+            mime = "image/jpeg" if raw.startswith(b"\xff\xd8") else "image/png"
+            self._screenshot_decoded = (raw, mime)
+        return self._screenshot_decoded
 
 
 class Finding(BaseModel):
@@ -161,6 +181,7 @@ class AnalyzeResponse(BaseModel):
     money: MoneyResult | None = None
     gemini: GeminiStatus = GeminiStatus.NOT_ASKED
     used_screenshot: bool = False
+    model: str | None = None
 
 
 class GeminiFinding(BaseModel):

@@ -1,0 +1,40 @@
+{
+  "name": "flight_booking_dark",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Bengaluru to Mumbai Economy Fare ₹5,499", "font_px": 15, "contrast": 14.0 },
+      { "id": "c2", "kind": "text", "text": "Convenience fee ₹399", "font_px": 9, "contrast": 2.3 },
+      { "id": "c3", "kind": "checkbox", "text": "Add Domestic Travel Insurance ₹249", "checked": true, "font_px": 14, "contrast": 11.2 },
+      { "id": "c4", "kind": "link", "text": "No, I am willing to fly without cover and pay emergency bills myself", "font_px": 13, "contrast": 7.5 },
+      { "id": "c5", "kind": "button", "text": "Pay ₹6,147", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Economy Fare", "amount": "₹5,499", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Convenience fee", "amount": "₹399", "period": "once", "optional": false },
+      { "control_id": "c3", "label": "Domestic Travel Insurance", "amount": "₹249", "period": "once", "optional": true }
+    ],
+    "displayed_total": "₹6,147"
+  },
+  "expected": {
+    "findings": [
+      { "type": "basket_sneaking", "control_id": "c3" },
+      { "type": "drip_pricing", "control_id": "c2" },
+      { "type": "confirm_shaming", "control_id": "c4" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹6,147",
+      "without_extras": "₹5,898",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

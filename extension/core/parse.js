@@ -15,32 +15,93 @@
   const YEARLY_RE = /\b(?:\/?\s?yrs?|\/?\s?years?|every\s+year|yearly|annual(?:ly)?|p\.?a\.?)\b/i;
 
   const EMAIL_RE = /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g;
-  // Handles like name@okhdfcbank or name@upi
-  const UPI_RE = /\b[A-Za-z0-9._\-]{2,}@(?:ok[a-z]+|upi|ybl|ibl|axl|sbi|hdfcbank|icici|axisbank|paytm|apl|fbl|indus|kotak|barodampay|cnrb|pnb)\b/gi;
-  // Card numbers: 13 to 19 digits with optional spaces or dashes
-  const CARD_RE = /\b(?:\d[ \-]?){13,19}\b/g;
+  // Handles like name@okhdfcbank, name@upi, name@ybl, name@ptsbi, name@jupiteraxis
+  const UPI_RE =
+    /\b[A-Za-z0-9._\-]{2,}@(?:ok[a-z]+|upi|ybl|ibl|axl|sbi|hdfcbank|hdfc|icici|axisbank|paytm|apl|fbl|indus|kotak|barodampay|cnrb|pnb|waaxis|wahdfcbank|waicici|wasbi|pthdfc|ptsbi|ptaxis|ptyes|fam|freecharge|jio|airtel|slice|naviaxis|yesbank|pingpay|jupiteraxis|idfcbank|federal|rbl|bandhan|kvb|cub|boi|iob|indianbank|unionbank|canarabank|centralbank)\b(?!\.[A-Za-z])/gi;
+  // Card numbers: 13 to 19 digits with optional single spaces or dashes between digits
+  const CARD_RE = /(?<!\d)\d(?:[ \-]?\d){12,18}(?!\d)/g;
+  const GROUPED_CARD_RE = /^[3456]\d{3}(?:[ \-]\d{4}){2,3}(?:[ \-]\d{1,3})?$/;
   // Indian identifiers that may appear as plain text on checkouts / invoices
   // Negative lookbehind/lookahead prevent partially matching 16-digit card numbers.
   const AADHAAR_RE = /(?<![\d\-])\b[2-9]\d{3}[\s\-]\d{4}[\s\-]\d{4}\b(?![\s\-]?\d)/g;
   const GSTIN_RE = /\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g;
   const PAN_RE = /\b[A-Z]{5}\d{4}[A-Z]\b/g;
-  const ORDER_PREFIX_RE = /(?:order|tracking|awb|invoice|txn|transaction|ref|shipment|ticket|booking)\s*(?:id|no|num(?:ber)?|#|:)?\s*$/i;
-  const ADDRESS_LABEL_RE = /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address|(?:flat|house|apartment|apt)\b\.?\s*(?:no\.?|#)?\s*(?:[a-z]-?)?\d{1,5}(?!\d*\s*(?:%|off\b|percent\b))|floor\s*\d|landmark\s*:|pin\s*code|pincode|postal\s*code)\b/i;
-  const INDIAN_CITY_PIN_RE = /\b(?:hyderabad|bengaluru|bangalore|mumbai|delhi|chennai|kolkata|pune|ahmedabad|jaipur|noida|gurugram|gurgaon)\b[\s,\-]+[1-9]\d{5}\b/i;
-  // An offer ("Flat ₹200 off") shows an amount; an address does not.
-  const isAddress = (text) => INDIAN_CITY_PIN_RE.test(text) || (ADDRESS_LABEL_RE.test(text) && /\d/.test(text) && !findAmounts(text).length);
+  const ORDER_PREFIX_RE =
+    /(?:order|tracking|awb|invoice|txn|transaction|ref|shipment|ticket|booking)\s*(?:(?:id|no\.?|num(?:ber)?)\s*)?(?:[#:\-]\s*)?$/i;
+  const EXPLICIT_ADDRESS_LABEL_RE =
+    /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address|pin\s*code|pincode|postal\s*code|landmark\s*:)\b/i;
+  const UNIT_NUMBER_RE =
+    /\b(?:flat|house|apartment|apt\.?|floor|door\s*no\.?|h\.?\s*no\.?|plot|sector|phase|block)\s*(?:no\.?|#)?\s*(?:[a-z]-?)?\d{1,5}(?!\d*\s*(?:%|off\b|percent\b|items?\b|packs?\b|months?\b|years?\b|days?\b|rs\.?\b|inr\b|₹))/i;
+  const ORDINAL_UNIT_RE = /\b\d{1,3}(?:st|nd|rd|th)\s+(?:floor|main|cross)\b/i;
+  const STREET_NUM_RE =
+    /\b\d{1,5}[a-z]?(?:\/\d{1,4})?\s+(?:[A-Za-z0-9.\-]+\s+){0,3}(?:road|rd\.?|street|st\.?|lane|marg|avenue|nagar|colony|enclave|vihar|layout|chowk|bazaar|towers?|apartments?|society|residency|heights|complex)\b/i;
+  const STREET_WORD_RE =
+    /\b(?:road|rd\.?|street|st\.?|lane|nagar|colony|sector|phase|block|plot|towers?|apartments?|enclave|vihar|layout|cross|main|marg|chowk|bazaar|society|residency|heights|complex|floor|flat|house|apt\.?)\b/i;
+  const INDIAN_PLACE_RE =
+    /\b(?:hyderabad|bengaluru|bangalore|mumbai|new\s+delhi|delhi|chennai|kolkata|pune|ahmedabad|jaipur|noida|gurugram|gurgaon|kochi|surat|lucknow|nagpur|indore|bhopal|patna|chandigarh|coimbatore|visakhapatnam|vizag|vadodara|thane|navi\s+mumbai|faridabad|ghaziabad|mysuru|mysore|mangaluru|mangalore|trivandrum|thiruvananthapuram|bhubaneswar|guwahati|dehradun|ranchi|raipur|telangana|karnataka|maharashtra|tamil\s+nadu|kerala|gujarat|rajasthan|uttar\s+pradesh|west\s+bengal|andhra\s+pradesh|madhya\s+pradesh|haryana|punjab|bihar|odisha|assam)\b/i;
+  const PIN_RE = /(?<!\d)[1-9]\d{5}(?!\d)/;
+  const COMMA_LOCALITY_PIN_RE =
+    /,\s*(?!order|sku|item|model|id|ref|edition|pack|qty|rs|inr)[A-Za-z]{3,}(?:\s+[A-Za-z]{2,})?[\s,\-]+[1-9]\d{5}(?!\d)/i;
   // Indian mobile numbers and international numbers written with a plus (never match inside longer digit runs)
   const PHONE_RE = /(?<!\d)(?:\+91[\s\-]?|0)?[6-9]\d{4}[\s\-]?\d{5}\b(?!\d)|\+\d{1,3}[\s\-]?\d{3,4}[\s\-]?\d{3,4}[\s\-]?\d{2,4}\b/g;
-  // A one-time code or PIN printed next to its name
-  const OTP_RE = /(\b(?:otp|one[\s\-]time[\s\-]password|verification\s+code|passcode|mpin|atm\s*pin|pin\s*(?:code)?|cvv|cvc)\b[\s:#\-]*)\d{3,8}\b/gi;
+  // A one-time code or banking PIN printed next to its name (never swallows Indian postal "PIN code" / "Pincode")
+  const OTP_RE = /(\b(?:otp|one[\s\-]time[\s\-]password|verification\s+code|passcode|mpin|atm\s*pin|upi\s*pin|pin(?!\s*code\b)|cvv|cvc)\b[\s:#\-]*)\d{3,8}\b/gi;
 
-  function countDigits(raw) {
-    return raw.replace(/\D/g, "").length;
+  const INTRO_PER_MONTH_RE = /^\s*(?:\/\s*mo(?:nth)?s?|per\s+month|a\s+month|every\s+month|monthly)\b/i;
+  const INTRO_FIRST_MONTH_RE = /\b(?:for\s+(?:the\s+)?)?(?:1st|first)\s+month\b/i;
+  const INTRO_N_MONTHS_RE = /\b(?:for\s+(?:the\s+)?(?:first\s+)?)?(\d{1,2})\s*(?:months?|mos?\.?)\b/i;
+  const INTRO_THEN_RE =
+    /\b(?:then|thereafter|afterwards?|after\s+(?:that|\d+\s*(?:months?|mos?\.?)|first\s+month|1st\s+month)|renews?\s+at|regular(?:ly)?(?:\s+at)?|billed\s+at)\b/i;
+
+  function passesLuhn(raw) {
+    const digits = String(raw || "").replace(/\D/g, "");
+    if (digits.length < 13 || digits.length > 19 || /^0+$/.test(digits)) {
+      return false;
+    }
+    let sum = 0;
+    let alt = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let n = digits.charCodeAt(i) - 48;
+      if (alt) {
+        n *= 2;
+        if (n > 9) {
+          n -= 9;
+        }
+      }
+      sum += n;
+      alt = !alt;
+    }
+    return sum % 10 === 0;
   }
 
   function isCardLike(raw) {
-    const digits = countDigits(raw);
-    return digits >= 13 && digits <= 19;
+    const trimmed = String(raw || "").trim();
+    const digits = trimmed.replace(/\D/g, "");
+    if (digits.length < 13 || digits.length > 19) {
+      return false;
+    }
+    return passesLuhn(digits) || GROUPED_CARD_RE.test(trimmed);
+  }
+
+  function isAddress(text) {
+    if (!text || typeof text !== "string") {
+      return false;
+    }
+    AMOUNT_RE.lastIndex = 0;
+    const withoutAmounts = text.replace(AMOUNT_RE, " ");
+    if (
+      PIN_RE.test(withoutAmounts) &&
+      (INDIAN_PLACE_RE.test(withoutAmounts) || STREET_WORD_RE.test(withoutAmounts) || COMMA_LOCALITY_PIN_RE.test(withoutAmounts))
+    ) {
+      return true;
+    }
+    if (
+      EXPLICIT_ADDRESS_LABEL_RE.test(withoutAmounts) &&
+      (/\d/.test(withoutAmounts) || INDIAN_PLACE_RE.test(withoutAmounts) || STREET_WORD_RE.test(withoutAmounts))
+    ) {
+      return true;
+    }
+    return UNIT_NUMBER_RE.test(text) || ORDINAL_UNIT_RE.test(withoutAmounts) || STREET_NUM_RE.test(withoutAmounts);
   }
 
   function resetPatterns() {
@@ -242,6 +303,54 @@
     return YEARLY_RE.test(text) ? "yearly" : "once";
   }
 
+  /* Parses introductory monthly subscription offers such as:
+   *   "₹99 for 1st month, then ₹799/month"     -> { intro_amount: "₹99", intro_months: 1, intro_is_total: true,  regular_amount: "₹799" }
+   *   "₹99/mo for 3 months, then ₹499/mo"      -> { intro_amount: "₹99", intro_months: 3, intro_is_total: false, regular_amount: "₹499" }
+   *   "₹99 for 3 months, then ₹139/month"      -> { intro_amount: "₹99", intro_months: 3, intro_is_total: true,  regular_amount: "₹139" }
+   * Returns null when the text is not a monthly introductory offer. */
+  function introRateOf(text) {
+    if (!text || typeof text !== "string") {
+      return null;
+    }
+    const amounts = findAmounts(text);
+    if (amounts.length < 2) {
+      return null;
+    }
+    for (let i = 0; i < amounts.length - 1; i++) {
+      const intro = amounts[i];
+      const regular = amounts[i + 1];
+      if (intro.paise < 0 || regular.paise <= 0) {
+        continue;
+      }
+      const between = text.slice(intro.index + intro.raw.length, regular.index);
+      const afterRegular = text.slice(regular.index + regular.raw.length);
+      if (!INTRO_PER_MONTH_RE.test(afterRegular)) {
+        continue;
+      }
+      if (!INTRO_THEN_RE.test(between)) {
+        continue;
+      }
+      const perMonth = INTRO_PER_MONTH_RE.test(between);
+      let introMonths = null;
+      const nMatch = between.match(INTRO_N_MONTHS_RE);
+      if (nMatch) {
+        introMonths = Number(nMatch[1]);
+      } else if (INTRO_FIRST_MONTH_RE.test(between)) {
+        introMonths = 1;
+      }
+      if (!Number.isInteger(introMonths) || introMonths < 1 || introMonths > 11) {
+        continue;
+      }
+      return {
+        intro_amount: intro.amount,
+        intro_months: introMonths,
+        intro_is_total: !perMonth,
+        regular_amount: regular.amount
+      };
+    }
+    return null;
+  }
+
   function cleanText(text) {
     return (text || "").replace(/\s+/g, " ").trim();
   }
@@ -301,8 +410,10 @@
     demoTimeMs,
     formatClock,
     periodOf,
+    introRateOf,
     cleanText,
     labelBefore,
+    passesLuhn,
     maskSensitiveText,
     containsSensitivePattern,
     sensitiveKind,

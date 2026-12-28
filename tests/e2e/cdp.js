@@ -1,5 +1,5 @@
 "use strict";
-/* Small Chrome DevTools Protocol driver for the end-to-end test.
+/* Small Chrome DevTools Protocol driver for the end-to-end tests.
  * Node's built-in WebSocket and fetch only: no npm packages.
  * Every browser it starts gets its own temporary profile and is stopped by its own PID. */
 
@@ -8,18 +8,93 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-// `npx @puppeteer/browsers install chrome@stable` puts Chrome for Testing in ./chrome.
-const CHROME_CANDIDATES = [process.env.DARKLENS_CHROME].filter(Boolean);
-for (const root of [path.resolve(__dirname, "..", "..", "chrome"), path.join(os.homedir(), ".omp", "puppeteer", "chrome")]) {
-  if (fs.existsSync(root)) {
-    CHROME_CANDIDATES.push(...fs.readdirSync(root).map((version) => path.join(root, version, "chrome-win64", "chrome.exe")));
+function cftExecutablesForVersion(root, version) {
+  if (process.platform === "win32") {
+    return [
+      path.join(root, version, "chrome-win64", "chrome.exe"),
+      path.join(root, version, "chrome-win32", "chrome.exe"),
+    ];
   }
+  if (process.platform === "darwin") {
+    return [
+      path.join(root, version, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+      path.join(root, version, "chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+    ];
+  }
+  return [
+    path.join(root, version, "chrome-linux64", "chrome"),
+  ];
 }
+
+function findOnPath(names) {
+  const pathEnv = process.env.PATH || "";
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const found = [];
+  for (const name of names) {
+    for (const dir of dirs) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full)) {
+        found.push(full);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+function buildChromeCandidates() {
+  const candidates = [];
+  const pushUnique = (candidate) => {
+    if (candidate && !candidates.includes(candidate)) {
+      candidates.push(candidate);
+    }
+  };
+
+  pushUnique(process.env.DARKLENS_CHROME);
+
+  // `npx @puppeteer/browsers install chrome@stable` puts Chrome for Testing in ./chrome.
+  const cftRoots = [
+    path.resolve(__dirname, "..", "..", "chrome"),
+    path.join(os.homedir(), ".omp", "puppeteer", "chrome"),
+    path.join(os.homedir(), ".cache", "puppeteer", "chrome"),
+  ];
+  for (const root of cftRoots) {
+    if (!fs.existsSync(root)) {
+      continue;
+    }
+    const versions = fs.readdirSync(root).sort().reverse();
+    for (const version of versions) {
+      for (const exe of cftExecutablesForVersion(root, version)) {
+        pushUnique(exe);
+      }
+    }
+  }
+
+  // Platform fallbacks when Chrome for Testing is not installed locally.
+  if (process.platform === "darwin") {
+    pushUnique("/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
+    pushUnique("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    pushUnique("/Applications/Chromium.app/Contents/MacOS/Chromium");
+  } else if (process.platform === "linux") {
+    for (const exe of findOnPath(["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"])) {
+      pushUnique(exe);
+    }
+    pushUnique("/usr/bin/chromium");
+    pushUnique("/usr/bin/chromium-browser");
+    pushUnique("/usr/bin/google-chrome");
+    pushUnique("/usr/bin/google-chrome-stable");
+    pushUnique("/snap/bin/chromium");
+  }
+
+  return candidates;
+}
+
+const CHROME_CANDIDATES = buildChromeCandidates();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function findChrome() {
-  for (const candidate of CHROME_CANDIDATES) {
+  for (const candidate of buildChromeCandidates()) {
     if (fs.existsSync(candidate)) {
       return candidate;
     }
@@ -225,7 +300,13 @@ class Session {
 }
 
 class Browser {
-  static async launch({ chromePath, extensionDir, width = 1380, height = 880 }) {
+  static async launch({
+    chromePath,
+    extensionDir,
+    width = 1380,
+    height = 880,
+    headless = process.env.DARKLENS_HEADLESS === "1",
+  }) {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "darklens-e2e-"));
     const port = 9300 + Math.floor(Math.random() * 600);
     const args = [
@@ -244,6 +325,12 @@ class Browser {
       "--window-size=" + width + "," + height,
       "--window-position=40,40",
     ];
+    if (headless) {
+      args.push("--headless=new", "--disable-gpu");
+    }
+    if (process.platform === "linux" && (process.env.CI || (typeof process.getuid === "function" && process.getuid() === 0))) {
+      args.push("--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage");
+    }
     if (extensionDir) {
       args.push("--load-extension=" + extensionDir);
     }
@@ -260,6 +347,9 @@ class Browser {
       conn = await Connection.connect(version.webSocketDebuggerUrl);
     } catch (err) {
       proc.kill();
+      try {
+        fs.rmSync(userDataDir, { recursive: true, force: true });
+      } catch (_) {}
       throw err;
     }
     return new Browser({ proc, conn, userDataDir });
@@ -346,4 +436,4 @@ class Browser {
   }
 }
 
-module.exports = { Browser, findChrome, waitFor, sleep };
+module.exports = { Browser, CHROME_CANDIDATES, findChrome, waitFor, sleep };

@@ -142,4 +142,4 @@
   global.DarkLensMockAdapters = Object.freeze({
     createMockAdapters,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

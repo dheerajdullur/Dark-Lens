@@ -88,4 +88,4 @@
     assertAdapterContract,
     createStubAdapters,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

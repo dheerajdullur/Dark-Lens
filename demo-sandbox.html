@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DarkLens — Interactive Split-Pane Demo Sandbox</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/icons/icon.svg" />
+    <link rel="stylesheet" href="./ui/styles/tokens.css" />
+    <link rel="stylesheet" href="./ui/styles/panel.css" />
+    <style>
+      body.dl-sandbox-body {
+        background: #0b1120;
+        color: #f8fafc;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        overflow-x: hidden;
+      }
+
+      .sb-topbar {
+        background: #020617;
+        border-bottom: 1px solid #1e293b;
+        padding: 12px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .sb-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .sb-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .sb-logo {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: #1d4ed8;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .sb-title-wrap {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .sb-title-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .sb-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: #ffffff;
+        letter-spacing: -0.02em;
+      }
+
+      .sb-pill {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(29, 78, 216, 0.25);
+        border: 1px solid rgba(96, 165, 250, 0.45);
+        color: #bfdbfe;
+      }
+
+      .sb-subtitle {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-top: 1px;
+      }
+
+      .sb-widths {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+
+      .sb-label {
+        font-size: 11px;
+        color: #94a3b8;
+        margin-right: 4px;
+        font-weight: 600;
+      }
+
+      .sb-controls-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .sb-shop-tabs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .sb-btn {
+        appearance: none;
+        border: 1px solid #334155;
+        background: #0f172a;
+        color: #cbd5e1;
+        font-family: var(--dl-font);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 6px 11px;
+        min-height: 30px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+
+      .sb-btn:hover {
+        background: #1e293b;
+        color: #ffffff;
+      }
+
+      .sb-btn[aria-pressed="true"] {
+        background: #1d4ed8;
+        border-color: #3b82f6;
+        color: #ffffff;
+      }
+
+      .sb-workspace {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: stretch;
+        gap: 16px;
+        padding: 16px 18px 22px;
+        min-height: 0;
+        min-width: 0;
+      }
+
+      .sb-shop-pane {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: #ffffff;
+        border: 1px solid #1e293b;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 14px 36px rgba(2, 6, 23, 0.45);
+      }
+
+      .sb-browser-bar {
+        background: #f1f5f9;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 8px 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        color: #334155;
+      }
+
+      .sb-dots {
+        display: inline-flex;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
+      .sb-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #cbd5e1;
+      }
+
+      .sb-url-pill {
+        font-family: var(--dl-mono);
+        font-size: 11.5px;
+        color: #0f172a;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-weight: 600;
+      }
+
+      .sb-hint {
+        font-size: 12px;
+        color: #475569;
+        flex: 1 1 200px;
+        min-width: 0;
+      }
+
+      .sb-reload-btn {
+        appearance: none;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #0f172a;
+        font-family: var(--dl-font);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 5px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .sb-reload-btn:hover {
+        background: #e2e8f0;
+      }
+
+      .sb-alert {
+        background: #fffbeb;
+        border-bottom: 1px solid #fde68a;
+        color: #92400e;
+        font-size: 12.5px;
+        padding: 10px 14px;
+        display: none;
+      }
+
+      .sb-alert.is-visible {
+        display: block;
+      }
+
+      .sb-iframe {
+        width: 100%;
+        flex: 1 1 auto;
+        min-height: 680px;
+        border: 0;
+        background: #ffffff;
+      }
+
+      .sb-panel-pane {
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .sb-panel-frame {
+        width: 380px;
+        max-width: 100%;
+        min-height: 680px;
+        background: var(--dl-bg);
+        border: 1px solid #334155;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 14px 36px rgba(2, 6, 23, 0.45);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .sb-panel-frame .dl-panel {
+        min-height: 680px;
+      }
+
+      @media (max-width: 900px) {
+        .sb-workspace {
+          flex-direction: column;
+          padding: 12px;
+        }
+
+        .sb-iframe {
+          min-height: 520px;
+        }
+
+        .sb-panel-frame {
+          width: 100% !important;
+          min-height: 560px;
+        }
+      }
+    </style>
+  </head>
+  <body class="dl-sandbox-body">
+    <header class="sb-topbar">
+      <div class="sb-header-row">
+        <div class="sb-brand">
+          <div class="sb-logo" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <circle cx="11" cy="11" r="6.5" stroke="#BFDBFE" stroke-width="2.2" />
+              <path d="M16 16L21 21" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" />
+              <circle cx="11" cy="11" r="2" fill="#FFFFFF" />
+            </svg>
+          </div>
+          <div class="sb-title-wrap">
+            <div class="sb-title-line">
+              <span class="sb-title">DarkLens Interactive Sandbox</span>
+              <span class="sb-pill">Zero install · No backend</span>
+            </div>
+            <div class="sb-subtitle">
+              Live client-side DOM extractor &amp; PII masker + deterministic paise/timer checks + recorded Gemini findings replay
+            </div>
+          </div>
+        </div>
+        <div class="sb-widths" id="dl-sandbox-widths" role="group" aria-label="Side panel width"></div>
+      </div>
+
+      <div class="sb-controls-row">
+        <div class="sb-shop-tabs" id="dl-sandbox-shops" role="group" aria-label="Demo stores"></div>
+      </div>
+    </header>
+
+    <div class="sb-workspace">
+      <section class="sb-shop-pane" aria-label="Interactive demo store">
+        <div class="sb-browser-bar">
+          <span class="sb-dots" aria-hidden="true">
+            <span class="sb-dot"></span>
+            <span class="sb-dot"></span>
+            <span class="sb-dot"></span>
+          </span>
+          <span class="sb-url-pill" id="dl-sandbox-url">demo/checkout.html</span>
+          <span class="sb-hint" id="dl-sandbox-hint"></span>
+          <button type="button" class="sb-reload-btn" id="dl-sandbox-reload">↻ Reload shop</button>
+        </div>
+        <div class="sb-alert" id="dl-sandbox-alert" role="alert"></div>
+        <iframe
+          id="dl-demo-frame"
+          class="sb-iframe"
+          title="Interactive demo store"
+          src="./demo/checkout.html"
+        ></iframe>
+      </section>
+
+      <aside class="sb-panel-pane" aria-label="DarkLens Side Panel">
+        <div class="sb-panel-frame" id="dl-sandbox-frame">
+          <div id="dl-panel-root"></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Shared contracts & pure core parsing/payload helpers -->
+    <script src="./services/types.js"></script>
+    <script src="./services/interfaces.js"></script>
+    <script src="./extension/core/parse.js"></script>
+    <script src="./extension/core/payload.js"></script>
+
+    <!-- Real DarkLens Side Panel UI layer -->
+    <script src="./ui/i18n.js"></script>
+    <script src="./ui/components/helpers.js"></script>
+    <script src="./ui/components/exportReport.js"></script>
+    <script src="./ui/components/header.js"></script>
+    <script src="./ui/screens/start.js"></script>
+    <script src="./ui/screens/loading.js"></script>
+    <script src="./ui/screens/maskedPreview.js"></script>
+    <script src="./ui/screens/results.js"></script>
+    <script src="./ui/screens/beforeAfter.js"></script>
+    <script src="./ui/screens/nothingFound.js"></script>
+    <script src="./ui/screens/errors.js"></script>
+    <script src="./ui/components/screens.js"></script>
+    <script src="./ui/app.js"></script>
+
+    <!-- Live iframe sandbox adapter + boot -->
+    <script src="./demo-sandbox-boot.js"></script>
+  </body>
+</html>

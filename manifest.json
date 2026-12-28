@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
   "name": "DarkLens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Checks a shop page for sneaky design before you pay, and never clicks anything for you.",
+  "icons": {
+    "16": "assets/icons/icon16.png",
+    "32": "assets/icons/icon32.png",
+    "48": "assets/icons/icon48.png",
+    "128": "assets/icons/icon128.png"
+  },
   "permissions": [
     "activeTab",
     "scripting",
@@ -13,12 +19,27 @@
     "service_worker": "extension/background.js"
   },
   "action": {
-    "default_title": "Open DarkLens Side Panel"
+    "default_title": "Open DarkLens Side Panel",
+    "default_icon": {
+      "16": "assets/icons/icon16.png",
+      "32": "assets/icons/icon32.png",
+      "48": "assets/icons/icon48.png",
+      "128": "assets/icons/icon128.png"
+    }
   },
   "side_panel": {
     "default_path": "extension/sidepanel.html"
   },
+  "options_ui": {
+    "page": "extension/options.html",
+    "open_in_tab": false
+  },
   "host_permissions": [
     "http://127.0.0.1:8000/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
   ]
 }

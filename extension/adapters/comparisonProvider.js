@@ -57,7 +57,7 @@
       label,
       total_paise: money && money.due_now_paise !== null ? money.due_now_paise : 0,
       lines: lines.map((line) => Object.assign({ label: line.label, amount_paise: line.amount_paise, state: line.state }, line.note ? { note: line.note } : {})),
-      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : 0
+      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null
     };
   }
 
@@ -128,11 +128,22 @@
       const request = Payload.build(fresh, { previous: null, useGemini: false, screenshot: null });
       let answer;
       try {
-        answer = await Api.analyze(session.backendUrl, request, { timeoutMs: session.timeoutMs, fetchImpl: session.fetchImpl });
+        answer = await Api.analyze(session.backendUrl, request, {
+          timeoutMs: session.timeoutMs,
+          apiToken: session.apiToken,
+          fetchImpl: session.fetchImpl
+        });
       } catch (err) {
-        const error = err.status
-          ? new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, session.scan)
-          : new DarkLensError("BACKEND_TIMEOUT_8S", "no answer within 8 s, or no connection", session.scan);
+        let error;
+        if (err && err.status === 401) {
+          error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", session.scan);
+        } else if (err && err.status) {
+          error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, session.scan);
+        } else if (err instanceof Api.TimeoutError) {
+          error = new DarkLensError("BACKEND_TIMEOUT_8S", "no answer within 8 s", session.scan);
+        } else {
+          error = new DarkLensError("BACKEND_UNREACHABLE", (err && err.detail) || "could not connect to the backend", session.scan);
+        }
         session.lastError = error;
         throw error;
       }

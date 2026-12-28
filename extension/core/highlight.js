@@ -15,6 +15,21 @@
   let host = null;
   let frames = [];
   let expiry = null;
+  let rafId = null;
+  let resizeObserver = null;
+  let listening = false;
+
+  function schedulePosition() {
+    if (!host || rafId !== null) {
+      return;
+    }
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (host) {
+        position();
+      }
+    });
+  }
 
   /* items: [{ el, focus }] */
   function show(items) {
@@ -35,7 +50,20 @@
     }
     document.documentElement.appendChild(host);
     position();
-    requestAnimationFrame(follow);
+    window.addEventListener("scroll", schedulePosition, { capture: true, passive: true });
+    document.addEventListener("scroll", schedulePosition, { capture: true, passive: true });
+    window.addEventListener("resize", schedulePosition, { passive: true });
+    listening = true;
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(schedulePosition);
+      for (const frame of frames) {
+        try {
+          resizeObserver.observe(frame.el);
+        } catch (_) {
+          // Ignore non-observable nodes
+        }
+      }
+    }
     expiry = setTimeout(clear, HOLD_MS);
     if (items.length === 1 && items[0].focus) {
       items[0].el.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -51,17 +79,23 @@
     }
   }
 
-  function follow() {
-    if (!host) {
-      return;
-    }
-    position();
-    requestAnimationFrame(follow);
-  }
-
   function clear() {
     clearTimeout(expiry);
     expiry = null;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (listening) {
+      window.removeEventListener("scroll", schedulePosition, { capture: true });
+      document.removeEventListener("scroll", schedulePosition, { capture: true });
+      window.removeEventListener("resize", schedulePosition);
+      listening = false;
+    }
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
     if (host) {
       host.remove();
     }

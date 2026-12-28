@@ -3,12 +3,17 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 
+const config = require("../extension/core/config.js");
 const parse = require("../extension/core/parse.js");
 const payload = require("../extension/core/payload.js");
 const mask = require("../extension/core/mask.js");
 const storeModule = require("../extension/core/store.js");
 const api = require("../extension/core/api.js");
+const optionsModule = require("../extension/options.js");
 require("../extension/core/tabReader.js");
 
 const salePage = {
@@ -111,35 +116,73 @@ test("contrast of faint and normal text", () => {
   assert.equal(parse.contrastRatio("inherit", "#ffffff"), null);
 });
 
-test("request: sale sends the timer and price, checkout sends the lines and total, never input values", () => {
+test("request: sale sends minimal timer payload, checkout recheck sends minimal controls, never input values", () => {
   const sale = payload.build(salePage, { previous: null, useGemini: false, screenshot: null });
-  assert.deepEqual(Object.keys(sale).sort(), ["controls", "displayed_total", "lines", "page_type", "previous", "price", "screenshot", "tab_hidden", "time_ms", "timer_seconds", "use_gemini"].sort());
+  assert.deepEqual(
+    Object.keys(sale).sort(),
+    ["controls", "displayed_total", "has_timer", "lines", "page_type", "previous", "price", "screenshot", "tab_hidden", "time_ms", "timer_seconds", "use_gemini"].sort()
+  );
   assert.equal(sale.page_type, "sale");
+  assert.equal(sale.has_timer, true);
   assert.equal(sale.timer_seconds, 900);
   assert.equal(sale.price, "₹499");
   assert.equal(sale.displayed_total, null);
   assert.equal(sale.previous, null);
   assert.equal(sale.screenshot, null);
+  assert.deepEqual(sale.controls, [], "sale check sends zero page controls when Gemini is not used");
+  assert.deepEqual(sale.lines, [], "sale check sends zero lines when Gemini is not used");
 
-  const checkout = payload.build(checkoutPage, { previous: { time_ms: 1, timer_seconds: 0, price: null }, useGemini: true, screenshot: "data:image/png;base64,AAAA" });
+  const deletedTimerSale = payload.build(
+    Object.assign({}, salePage, { has_timer: false, timer_control: null, timer_seconds: 0 }),
+    { previous: null, useGemini: false, screenshot: null }
+  );
+  assert.equal(deletedTimerSale.has_timer, false);
+  assert.equal(deletedTimerSale.timer_seconds, null);
+
+  const richCheckout = Object.assign({}, checkoutPage, {
+    total_control: "c3",
+    controls: checkoutPage.controls.concat([
+      { id: "c3", text: "Total ₹1,447", kind: "text", font_px: 16, contrast: 14 },
+      { id: "c99", text: "Unrelated marketing copy", kind: "text", font_px: 13, contrast: 7 }
+    ])
+  });
+  const recheck = payload.build(richCheckout, { previous: null, useGemini: false, screenshot: null });
+  assert.equal(recheck.has_timer, false);
+  assert.deepEqual(recheck.controls.map((c) => c.id), ["c1", "c2", "c3"], "recheck omits unrelated controls");
+
+  const checkout = payload.build(richCheckout, {
+    previous: { time_ms: 1, timer_seconds: 0, has_timer: false, price: null },
+    useGemini: true,
+    screenshot: "data:image/png;base64,AAAA"
+  });
+  assert.equal(checkout.has_timer, false);
   assert.equal(checkout.timer_seconds, 0);
   assert.equal(checkout.price, null);
   assert.equal(checkout.displayed_total, "₹1,447");
   assert.equal(checkout.screenshot, "AAAA");
-  assert.deepEqual(checkout.previous, { time_ms: 1, timer_seconds: 0, price: null });
+  assert.equal(checkout.controls.length, 4, "Gemini checkout check keeps all controls");
+  assert.deepEqual(checkout.previous, { time_ms: 1, timer_seconds: 0, has_timer: false, price: null });
   assert.deepEqual(checkout.controls[0], { id: "c1", text: "KoraClub Protect+ cover, ₹399 a year", kind: "checkbox", checked: true, font_px: 14, contrast: 13 });
   assert.equal("value" in checkout.controls[0], false);
 });
 
-test("previous scan: first scan, same run, skipped forward, and a demo reset", () => {
+test("previous scan: first scan, same run, skipped forward, demo reset, and legacy records", () => {
   const savedAt = 1000000;
-  const record = payload.recordOf({ page_type: "sale", time_ms: 5000, timer_seconds: 900, price: "₹499", displayed_total: null }, {}, savedAt);
+  const record = payload.recordOf({ page_type: "sale", time_ms: 5000, has_timer: true, timer_seconds: 900, price: "₹499", displayed_total: null }, {}, savedAt);
   assert.equal(payload.previousScan(null, { timeMs: 9000, realNow: 1004000 }), null);
-  assert.deepEqual(payload.previousScan(record, { timeMs: 9000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, price: "₹499", tab_hidden: false });
-  assert.deepEqual(payload.previousScan(record, { timeMs: 365000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, price: "₹499", tab_hidden: false }, "skip buttons move the page clock ahead");
+  assert.deepEqual(payload.previousScan(record, { timeMs: 9000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false });
+  assert.deepEqual(payload.previousScan(record, { timeMs: 365000, realNow: 1004000 }), { time_ms: 5000, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false }, "skip buttons move the page clock ahead");
   assert.equal(payload.previousScan(record, { timeMs: 4000, realNow: 1004000 }), null, "clock went backwards");
   assert.equal(payload.previousScan(record, { timeMs: 6000, realNow: 1090000 }), null, "page clock ran slower than the real clock: a reset");
   assert.equal(payload.pageKey("http://a/b.html#x"), "http://a/b.html");
+
+  // Legacy stored record without has_timer field defaults cleanly
+  const legacySale = { saved_at: savedAt, request: { page_type: "sale", time_ms: 5000, timer_seconds: 600, price: "₹499", tab_hidden: false } };
+  assert.equal(payload.previousScan(legacySale, { timeMs: 9000, realNow: 1004000 }).has_timer, true);
+
+  const noTimerSale = payload.recordOf({ page_type: "sale", time_ms: 5000, has_timer: false, timer_seconds: null, price: "₹499", displayed_total: null }, {}, savedAt);
+  assert.equal(payload.previousScan(noTimerSale, { timeMs: 9000, realNow: 1004000 }).has_timer, false);
+  assert.equal(payload.previousScan(noTimerSale, { timeMs: 9000, realNow: 1004000 }).timer_seconds, null);
 });
 
 test("masking: boxes are padded, clipped to the viewport and painted in device pixels", () => {
@@ -204,5 +247,590 @@ test("backend call: an answer, a refusal and a connection that fails", async () 
   assert.equal(seen.url, "http://127.0.0.1:8000/analyze");
   assert.equal(seen.init.method, "POST");
 
-  await assert.rejects(api.analyze("http://127.0.0.1:8000", request, { fetchImpl: async () => { throw new TypeError("Failed to fetch"); } }), api.UnreachableError);
+  await assert.rejects(
+    api.analyze("http://127.0.0.1:8000", request, { fetchImpl: async () => { throw new TypeError("Failed to fetch"); } }),
+    (err) => err instanceof api.UnreachableError && !(err instanceof api.TimeoutError)
+  );
+
+  // Timeout throws TimeoutError (which is also an UnreachableError)
+  await assert.rejects(
+    api.analyze("http://127.0.0.1:8000", request, {
+      timeoutMs: 30,
+      fetchImpl: (url, init) => new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))))
+    }),
+    (err) => err instanceof api.TimeoutError && err instanceof api.UnreachableError
+  );
+
+  // Optional X-DarkLens-Token header is sent only when apiToken is non-empty
+  let headersWithToken;
+  await api.analyze("http://127.0.0.1:8000", request, {
+    apiToken: "  secret-token-123  ",
+    fetchImpl: async (url, init) => {
+      headersWithToken = init.headers;
+      return { ok: true, json: async () => ({ findings: [] }) };
+    }
+  });
+  assert.equal(headersWithToken["X-DarkLens-Token"], "secret-token-123");
+
+  let headersWithoutToken;
+  await api.analyze("http://127.0.0.1:8000", request, {
+    apiToken: "",
+    fetchImpl: async (url, init) => {
+      headersWithoutToken = init.headers;
+      return { ok: true, json: async () => ({ findings: [] }) };
+    }
+  });
+  assert.equal("X-DarkLens-Token" in headersWithoutToken, false);
+});
+
+test("Indian UPI PSP handles, Luhn & grouped cards, and order ID exclusions", () => {
+  for (const handle of [
+    "ananya@ptsbi",
+    "rohit@ybl",
+    "shop@jupiteraxis",
+    "pay@waicici",
+    "user@wahdfcbank",
+    "name@hdfc",
+    "me@slice",
+    "bill@naviaxis",
+    "acc@federal",
+    "user@centralbank",
+    "kid@fam",
+    "wallet@freecharge",
+    "num@jio",
+    "tel@airtel",
+    "id@pingpay",
+    "bank@idfcbank"
+  ]) {
+    assert.equal(parse.sensitiveKind(handle), "upi", handle + " is detected as UPI");
+    assert.equal(parse.maskSensitiveText("Pay via " + handle), "Pay via [hidden upi id]");
+  }
+  assert.equal(parse.sensitiveKind("support@paytm.com"), "email", "email domains stay email, not UPI");
+  assert.equal(parse.maskSensitiveText("Email support@paytm.com"), "Email [hidden email]");
+
+  // Luhn validation & card rules
+  assert.equal(parse.passesLuhn("4532015112830366"), true);
+  assert.equal(parse.passesLuhn("4111 1111 1111 1111"), true);
+  assert.equal(parse.passesLuhn("4532 1234 5678 9010"), false);
+  assert.equal(parse.passesLuhn("0000000000000000"), false);
+  assert.equal(parse.passesLuhn("12345"), false);
+
+  assert.equal(parse.maskSensitiveText("Card 4532 1234 5678 9010"), "Card [hidden card]");
+  assert.equal(parse.maskSensitiveText("Card 5123-4567-8901-2345"), "Card [hidden card]");
+  assert.equal(parse.maskSensitiveText("Card 4532015112830366"), "Card [hidden card]");
+  assert.equal(parse.maskSensitiveText("Barcode 8901234567890123"), "Barcode 8901234567890123", "ungrouped non-Luhn IDs are not masked");
+  assert.equal(parse.maskSensitiveText("Order ID: 4111111111111111"), "Order ID: 4111111111111111", "order prefixed IDs are not masked");
+  assert.equal(parse.maskSensitiveText("Tracking #4532 1234 5678 9010"), "Tracking #4532 1234 5678 9010", "tracking prefixed numbers are not masked");
+});
+
+test("Indian addresses across cities/states with ₹ delivery fees stay masked while promos stay untouched", () => {
+  for (const addr of [
+    "42 MG Road, Kochi 682001",
+    "Ananya Rao, 42 MG Road, Vizag 530001",
+    "Plot 9, Indiranagar, Karnataka 560038",
+    "Sector 18, Bhubaneswar, Odisha 751001",
+    "123 Main St, Warangal, Telangana 506001",
+    "Deliver to: Flat 12, Rose Towers",
+    "Pincode: 641001"
+  ]) {
+    assert.equal(parse.sensitiveKind(addr), "address", addr + " is an address");
+  }
+
+  // Delivery fee in the same string must NOT disable address masking, and the fee itself stays visible.
+  assert.equal(
+    parse.maskSensitiveText("Deliver to: Flat 12, Rose Towers · Delivery ₹40"),
+    "[hidden address] ₹40"
+  );
+  assert.equal(
+    parse.maskSensitiveText("Ananya Rao, 42 MG Road, Vizag 530001 — Shipping ₹40"),
+    "[hidden address] ₹40"
+  );
+  assert.equal(
+    parse.maskSensitiveText("Plot 7, Sector 18, Noida 201301 (Express ₹99)"),
+    "[hidden address] ₹99"
+  );
+
+  // Offers and bare form headings must NEVER be misclassified as addresses.
+  for (const safe of [
+    "Flat 50% off today",
+    "Flat ₹200 off on 2 items",
+    "House of Candles, pack of 3",
+    "Shipping address",
+    "Delivery to your door ₹40",
+    "Total ₹1,447"
+  ]) {
+    assert.equal(parse.sensitiveKind(safe), null, safe + " must not be flagged as sensitive");
+  }
+});
+
+test("introRateOf parses monthly introductory subscription offers cleanly", () => {
+  assert.deepEqual(parse.introRateOf("₹99 for 1st month, then ₹799/month"), {
+    intro_amount: "₹99",
+    intro_months: 1,
+    intro_is_total: true,
+    regular_amount: "₹799"
+  });
+  assert.deepEqual(parse.introRateOf("₹99/mo for 3 months, then ₹499/mo"), {
+    intro_amount: "₹99",
+    intro_months: 3,
+    intro_is_total: false,
+    regular_amount: "₹499"
+  });
+  assert.deepEqual(parse.introRateOf("₹99 for 3 months, then ₹139/month"), {
+    intro_amount: "₹99",
+    intro_months: 3,
+    intro_is_total: true,
+    regular_amount: "₹139"
+  });
+  assert.deepEqual(parse.introRateOf("Pro Plan: Rs. 99/mo for first 6 months, renews at Rs. 599/month"), {
+    intro_amount: "₹99",
+    intro_months: 6,
+    intro_is_total: false,
+    regular_amount: "₹599"
+  });
+
+  // Non-intro strings return null
+  assert.equal(parse.introRateOf("Streaming ₹199 per month"), null);
+  assert.equal(parse.introRateOf("MRP ₹1,299 ₹999/month"), null);
+  assert.equal(parse.introRateOf("₹99 for 12 months, then ₹799/month"), null);
+  assert.equal(parse.introRateOf("₹99 for 1st year, then ₹799/year"), null);
+  assert.equal(parse.introRateOf("Protect+ ₹399 (save ₹100) / month"), null);
+});
+
+test("store strips expanded e-commerce tracking parameters from page keys", async () => {
+  const data = new Map();
+  const storage = {
+    get: async (key) => (key === null ? Object.fromEntries(data) : { [key]: data.get(key) }),
+    set: async (object) => Object.entries(object).forEach(([k, v]) => data.set(k, v)),
+    remove: async (keys) => [].concat(keys).forEach((k) => data.delete(k))
+  };
+  const store = storeModule.createStore(storage);
+  await store.put("https://shop.in/p/buds?pid=123", { saved_at: 10, request: { price: "₹499" } });
+  const noisy =
+    "https://shop.in/p/buds?pid=123&qid=11&sr=8-1&lid=LST1&ssid=abc&srsltid=xyz&marketplace=FLIPKART&cmpid=c1&_gl=1&spm=a2g0&tag=aff-21&mc_cid=1&mc_eid=2&igshid=abc&yclid=9&pf_rd_p=111&pd_rd_r=222&utm_campaign=sale";
+  assert.deepEqual(await store.get(noisy), { saved_at: 10, request: { price: "₹499" } });
+  assert.equal(await store.get("https://shop.in/p/buds?pid=456&qid=11"), null);
+});
+
+test("config.load reads and validates backendUrl and apiToken from sync storage", async () => {
+  const saved = { backendUrl: "https://darklens.a.run.app///", apiToken: "  tok_abc  " };
+  const loaded = await config.load({ get: async () => saved });
+  assert.deepEqual(loaded, { backendUrl: "https://darklens.a.run.app", apiToken: "tok_abc" });
+  assert.equal(config.backendUrl, "https://darklens.a.run.app");
+  assert.equal(config.apiToken, "tok_abc");
+
+  // Rejects invalid schemes and falls back cleanly
+  config.backendUrl = config.DEFAULT_BACKEND_URL;
+  config.apiToken = "";
+  const rejected = await config.load({ get: async () => ({ backendUrl: "javascript:alert(1)", apiToken: "" }) });
+  assert.equal(rejected.backendUrl, "http://127.0.0.1:8000");
+
+  // Options helper checks localhost vs Cloud Run host permission origin
+  assert.equal(optionsModule.isLocalhostUrl("http://127.0.0.1:8000"), true);
+  assert.equal(optionsModule.isLocalhostUrl("http://localhost:8000"), true);
+  assert.equal(optionsModule.isLocalhostUrl("https://darklens.a.run.app"), false);
+  assert.equal(optionsModule.originPatternFor("https://darklens.a.run.app/api"), "https://darklens.a.run.app/*");
+});
+
+test("extract.js: NON_TOTAL_RE, multi-amount lines, intro rates, offer ended, aria-labelledby trim, and saved-address radio/multi-node masking", () => {
+  function runExtract(buildDom) {
+    const Node = { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_POSITION_PRECEDING: 2 };
+    let seq = 0;
+
+    class MockText {
+      constructor(data) {
+        this.nodeType = Node.TEXT_NODE;
+        this.data = data;
+        this.childNodes = [];
+        this.parentNode = null;
+        this.parentElement = null;
+        this._rect = { left: 10, top: 10 + ++seq * 18, width: 120, height: 16, right: 130, bottom: 26 + seq * 18 };
+      }
+      getRootNode() {
+        return doc;
+      }
+    }
+
+    class MockEl {
+      constructor(tag, attrs = {}, children = []) {
+        this.nodeType = Node.ELEMENT_NODE;
+        this.tagName = tag.toUpperCase();
+        this.attrs = Object.assign({}, attrs);
+        this.id = attrs.id || "";
+        this.type = attrs.type || "";
+        this.checked = typeof attrs.checked === "boolean" ? attrs.checked : undefined;
+        this.childNodes = [];
+        this.parentNode = null;
+        this.parentElement = null;
+        this.isConnected = true;
+        this._style = Object.assign(
+          { display: "block", visibility: "visible", opacity: "1", fontSize: "14px", color: "rgb(31, 41, 55)", backgroundColor: "rgb(255, 255, 255)", textDecorationLine: "none" },
+          attrs._style || {}
+        );
+        this._rect = attrs._rect || { left: 10, top: 10 + ++seq * 20, width: 220, height: 24, right: 230, bottom: 34 + seq * 20 };
+        for (const child of children) {
+          this.append(child);
+        }
+      }
+      append(child) {
+        const node = typeof child === "string" ? new MockText(child) : child;
+        node.parentNode = this;
+        node.parentElement = this;
+        this.childNodes.push(node);
+        return this;
+      }
+      getAttribute(name) {
+        return Object.prototype.hasOwnProperty.call(this.attrs, name) ? String(this.attrs[name]) : null;
+      }
+      getBoundingClientRect() {
+        return this._rect;
+      }
+      getRootNode() {
+        return doc;
+      }
+      matches(selector) {
+        return selector.split(",").map((s) => s.trim()).some((part) => {
+          if (part === "a, button") return this.tagName === "A" || this.tagName === "BUTTON";
+          if (part === "a[href]") return this.tagName === "A" && Boolean(this.attrs.href);
+          if (part === "[role=link]") return this.attrs.role === "link";
+          if (part === "[role=button]") return this.attrs.role === "button";
+          if (part === "[role=checkbox]") return this.attrs.role === "checkbox";
+          if (part === "[role=radio]") return this.attrs.role === "radio";
+          if (part === "[role=switch]") return this.attrs.role === "switch";
+          if (part === "[role=textbox]") return this.attrs.role === "textbox";
+          if (part === "input[type=checkbox]") return this.tagName === "INPUT" && this.type === "checkbox";
+          if (part === "input[type=radio]") return this.tagName === "INPUT" && this.type === "radio";
+          if (part.startsWith("input:not(")) {
+            return this.tagName === "INPUT" && !["checkbox", "radio", "hidden", "submit", "button", "reset"].includes(this.type);
+          }
+          if (part.startsWith("[contenteditable]")) return false;
+          return this.tagName === part.toUpperCase();
+        });
+      }
+      closest(selector) {
+        for (let node = this; node; node = node.parentElement) {
+          if (node.matches(selector)) return node;
+        }
+        return null;
+      }
+      compareDocumentPosition(other) {
+        const order = [];
+        const visit = (n) => {
+          order.push(n);
+          if (n.childNodes) n.childNodes.forEach(visit);
+        };
+        visit(doc.body);
+        return order.indexOf(other) < order.indexOf(this) ? Node.DOCUMENT_POSITION_PRECEDING : 0;
+      }
+    }
+
+    const doc = {
+      title: "Mock Shop",
+      hidden: false,
+      body: new MockEl("body"),
+      getElementById(id) {
+        let found = null;
+        const visit = (n) => {
+          if (found || !n) return;
+          if (n.nodeType === Node.ELEMENT_NODE && n.id === id) {
+            found = n;
+            return;
+          }
+          if (n.childNodes) n.childNodes.forEach(visit);
+        };
+        visit(doc.body);
+        return found;
+      },
+      createRange() {
+        let target = null;
+        return {
+          selectNodeContents(node) {
+            target = node;
+          },
+          getClientRects() {
+            return target ? [target._rect] : [];
+          }
+        };
+      }
+    };
+
+    const h = (tag, attrs, children) => new MockEl(tag, attrs, children);
+    buildDom(doc.body, h);
+
+    const sandbox = {
+      Node,
+      HTMLElement: MockEl,
+      document: doc,
+      window: { innerWidth: 1200, innerHeight: 800 },
+      location: { href: "https://shop.in/checkout" },
+      getComputedStyle: (el) => el._style,
+      DarkLensParse: parse
+    };
+    sandbox.globalThis = sandbox;
+    const extractSrc = fs.readFileSync(path.join(__dirname, "../extension/core/extract.js"), "utf8");
+    vm.runInNewContext(extractSrc, sandbox);
+    return JSON.parse(JSON.stringify(sandbox.darklens.describe()));
+  }
+
+  // 1. Checkout with "Total savings", multi-amount rows, intro rate, trimmed aria-labelledby, saved-address radio card, and multi-node address card
+  const checkout = runExtract((body, h) => {
+    body.append(
+      h("div", {}, [
+        h("p", {}, ["Lamp MRP ₹1,299 ₹999"]),
+        h("p", {}, ["Pro Plan ₹99 for 1st month, then ₹799/month"]),
+        h("div", {}, [
+          h("input", { type: "checkbox", checked: true, "aria-labelledby": "   addon-lbl   " }),
+          h("span", { id: "addon-lbl" }, ["Protect+ ₹399 (save ₹100)"])
+        ]),
+        h("p", {}, ["Total savings ₹500"]),
+        h("p", {}, ["Total due today ₹1,497"])
+      ])
+    );
+    body.append(
+      h("label", {}, [
+        h("input", { type: "radio", checked: true }),
+        h("strong", {}, ["Ananya Rao"]),
+        h("span", {}, ["42 MG Road, Vizag 530001"])
+      ])
+    );
+    body.append(
+      h("div", {}, [
+        h("div", {}, ["Deliver to:"]),
+        h("div", {}, ["Vikram Mehta"]),
+        h("div", {}, ["14 Park Street, Kochi 682001"])
+      ])
+    );
+  });
+
+  assert.equal(checkout.page_type, "checkout");
+  assert.equal(checkout.displayed_total, "₹1,497", "Total savings ₹500 is never picked as displayed_total");
+  const lamp = checkout.lines.find((l) => l.label.includes("Lamp"));
+  assert.equal(lamp.amount, "₹999", "MRP amount ignored in favour of sale amount");
+  assert.equal("intro_amount" in lamp, false, "non-intro line omits intro keys");
+
+  const pro = checkout.lines.find((l) => l.label.includes("Pro Plan"));
+  assert.equal(pro.amount, "₹799");
+  assert.equal(pro.intro_amount, "₹99");
+  assert.equal(pro.intro_months, 1);
+  assert.equal(pro.intro_is_total, true);
+
+  const addon = checkout.lines.find((l) => l.label.includes("Protect+"));
+  assert.ok(addon, "aria-labelledby with leading whitespace resolved cleanly");
+  assert.equal(addon.amount, "₹399", "save ₹100 ignored in favour of ₹399");
+  assert.equal(addon.optional, true);
+
+  const serializedControls = JSON.stringify(checkout.controls);
+  assert.equal(serializedControls.includes("Ananya"), false, "saved-address radio card name masked");
+  assert.equal(serializedControls.includes("Vikram"), false, "multi-node address card name masked");
+  assert.equal(serializedControls.includes("530001"), false);
+  assert.equal(serializedControls.includes("682001"), false);
+  assert.deepEqual(
+    checkout.private_regions.map((r) => r.pattern),
+    ["address", "address"],
+    "saved-address radio card and multi-node address card each produce one deduplicated region"
+  );
+
+  // 2. Plain product page with price and NO timer -> page_type "none", has_timer false, has_price true, price populated
+  const plainProduct = runExtract((body, h) => {
+    body.append(h("h1", {}, ["Aurel Buds Pro"]));
+    body.append(h("p", { _style: { fontSize: "24px" } }, ["₹499"]));
+  });
+  assert.equal(plainProduct.page_type, "none");
+  assert.equal(plainProduct.has_timer, false);
+  assert.equal(plainProduct.has_price, true);
+  assert.equal(plainProduct.price, "₹499");
+
+  // 3. Expired sale showing "This offer has ended" -> page_type "sale", has_timer true
+  const endedSale = runExtract((body, h) => {
+    body.append(h("p", {}, ["This offer has ended"]));
+    body.append(h("p", { _style: { fontSize: "24px" } }, ["₹699"]));
+  });
+  assert.equal(endedSale.page_type, "sale");
+  assert.equal(endedSale.has_timer, true);
+  assert.equal(endedSale.has_price, true);
+  assert.equal(endedSale.price, "₹699");
+});
+
+test("highlight.js uses event-driven scroll/resize/ResizeObserver with single rAF coalescing and full cleanup", () => {
+  const listeners = { win: [], doc: [] };
+  const rafQueue = [];
+  let nextRaf = 1;
+  let canceledRaf = [];
+  let observed = [];
+  let disconnected = false;
+  let hostRemoved = false;
+
+  const makeEl = () => ({
+    className: "",
+    style: {},
+    textContent: "",
+    children: [],
+    appendChild(c) { this.children.push(c); },
+    attachShadow() { return makeEl(); },
+    remove() { hostRemoved = true; },
+    getBoundingClientRect() { return { left: 10, top: 20, width: 100, height: 30 }; },
+    scrollIntoView() {}
+  });
+
+  const sandbox = {
+    window: {
+      addEventListener(type, fn, opts) { listeners.win.push({ type, fn, opts }); },
+      removeEventListener(type, fn) { listeners.win = listeners.win.filter((l) => !(l.type === type && l.fn === fn)); }
+    },
+    document: {
+      documentElement: { appendChild() {} },
+      createElement: () => makeEl(),
+      addEventListener(type, fn, opts) { listeners.doc.push({ type, fn, opts }); },
+      removeEventListener(type, fn) { listeners.doc = listeners.doc.filter((l) => !(l.type === type && l.fn === fn)); }
+    },
+    ResizeObserver: class {
+      constructor(cb) { this.cb = cb; }
+      observe(el) { observed.push(el); }
+      disconnect() { disconnected = true; }
+    },
+    requestAnimationFrame(fn) {
+      const id = nextRaf++;
+      rafQueue.push({ id, fn });
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      canceledRaf.push(id);
+    },
+    setTimeout,
+    clearTimeout
+  };
+  sandbox.globalThis = sandbox;
+  const src = fs.readFileSync(path.join(__dirname, "../extension/core/highlight.js"), "utf8");
+  vm.runInNewContext(src, sandbox);
+
+  const target = makeEl();
+  sandbox.DarkLensHighlight.show([{ el: target, focus: false }]);
+  assert.equal(rafQueue.length, 0, "no idle infinite rAF loop started on show()");
+  assert.equal(observed.length, 1, "ResizeObserver observes highlighted element");
+  assert.equal(listeners.win.some((l) => l.type === "scroll" && l.opts && l.opts.passive && l.opts.capture), true);
+  assert.equal(listeners.win.some((l) => l.type === "resize" && l.opts && l.opts.passive), true);
+
+  // Multiple rapid scroll events coalesce into a single rAF callback
+  const scrollFn = listeners.win.find((l) => l.type === "scroll").fn;
+  scrollFn();
+  scrollFn();
+  scrollFn();
+  assert.equal(rafQueue.length, 1, "burst scroll events schedule at most one rAF");
+
+  sandbox.DarkLensHighlight.clear();
+  assert.equal(canceledRaf.length, 1, "pending rAF canceled on clear()");
+  assert.equal(listeners.win.length, 0, "window listeners removed on clear()");
+  assert.equal(listeners.doc.length, 0, "document listeners removed on clear()");
+  assert.equal(disconnected, true, "ResizeObserver disconnected on clear()");
+  assert.equal(hostRemoved, true, "overlay host removed on clear()");
+});
+
+test("sidepanel-boot.js: boots without DarkLensHarness, loads config, wires onOpenOptions, ignores other windows and SPA hash/query updates", async () => {
+  const bootSrc = fs.readFileSync(path.join(__dirname, "../extension/sidepanel-boot.js"), "utf8");
+  const goToCalls = [];
+  let createdAdapterOpts = null;
+  let createdControllerOpts = null;
+  let openOptionsCalls = 0;
+  let onActivatedFn = null;
+  let onUpdatedFn = null;
+  let configLoaded = false;
+
+  const sandbox = {
+    URL,
+    URLSearchParams,
+    Promise,
+    window: {
+      location: { protocol: "chrome-extension:", search: "?lang=hi-IN" },
+      DarkLensConfig: {
+        backendUrl: "http://127.0.0.1:8000",
+        apiToken: "",
+        async load() {
+          configLoaded = true;
+          this.backendUrl = "https://darklens.a.run.app";
+          this.apiToken = "tok-99";
+          return { backendUrl: this.backendUrl, apiToken: this.apiToken };
+        }
+      },
+      DarkLensAdapters: {
+        create(opts) {
+          createdAdapterOpts = opts;
+          return { isMock: false };
+        }
+      },
+      DarkLensApp: {
+        createController(opts) {
+          createdControllerOpts = opts;
+          return {
+            init() {},
+            actions: {
+              goToScreen(screen) {
+                goToCalls.push(screen);
+              }
+            }
+          };
+        }
+      }
+    },
+    document: {
+      body: { classList: { add() {} } },
+      getElementById() {
+        return {};
+      }
+    },
+    chrome: {
+      runtime: {
+        id: "ext-id",
+        openOptionsPage() {
+          openOptionsCalls++;
+        }
+      },
+      windows: {
+        getCurrent: async () => ({ id: 10 })
+      },
+      tabs: {
+        query: async () => [{ id: 77, windowId: 10, url: "https://shop.in/checkout?step=1" }],
+        get: async (id) => ({ id, windowId: 10, url: "https://shop.in/other" }),
+        onActivated: { addListener: (fn) => { onActivatedFn = fn; } },
+        onUpdated: { addListener: (fn) => { onUpdatedFn = fn; } }
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bootSrc, sandbox);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(configLoaded, true, "DarkLensConfig.load() awaited before adapter creation");
+  assert.deepEqual(
+    { backendUrl: createdAdapterOpts.backendUrl, apiToken: createdAdapterOpts.apiToken },
+    { backendUrl: "https://darklens.a.run.app", apiToken: "tok-99" }
+  );
+  assert.equal(createdControllerOpts.initialLocale, "hi-IN");
+  assert.equal(typeof createdControllerOpts.onOpenOptions, "function");
+  createdControllerOpts.onOpenOptions();
+  assert.equal(openOptionsCalls, 1);
+
+  // Other window tab activation is ignored
+  onActivatedFn({ tabId: 88, windowId: 99 });
+  assert.equal(goToCalls.length, 0, "tab activation in another window does not wipe panel");
+
+  // Background tab update in same window is ignored
+  onUpdatedFn(88, { status: "complete" }, { id: 88, windowId: 10, url: "https://shop.in/bg" });
+  assert.equal(goToCalls.length, 0, "background tab update does not wipe panel");
+
+  // SPA hash or query update on the active tab (same origin + pathname) is ignored
+  onUpdatedFn(77, { url: "https://shop.in/checkout?step=2#payment" }, { id: 77, windowId: 10, url: "https://shop.in/checkout?step=2#payment" });
+  assert.equal(goToCalls.length, 0, "SPA hash/query change on same path does not wipe Results");
+
+  // Real SPA pathname change resets to start
+  onUpdatedFn(77, { url: "https://shop.in/order-confirmed" }, { id: 77, windowId: 10, url: "https://shop.in/order-confirmed" });
+  assert.equal(goToCalls.length, 1);
+  assert.equal(goToCalls[0], "start");
+
+  // Real reload (status complete) resets to start
+  onUpdatedFn(77, { status: "complete" }, { id: 77, windowId: 10, url: "https://shop.in/order-confirmed" });
+  assert.equal(goToCalls.length, 2);
+
+  // Switching active tab in own window resets to start
+  onActivatedFn({ tabId: 78, windowId: 10 });
+  assert.equal(goToCalls.length, 3);
 });

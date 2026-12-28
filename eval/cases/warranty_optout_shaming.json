@@ -1,0 +1,35 @@
+{
+  "name": "warranty_optout_shaming",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Ultrabook Laptop 16GB ₹54,990", "font_px": 15, "contrast": 14.5 },
+      { "id": "c2", "kind": "button", "text": "Protect my laptop", "font_px": 16, "contrast": 14.0 },
+      { "id": "c3", "kind": "link", "text": "Skip cover, I accept risk of accidental damage", "font_px": 14, "contrast": 9.2 },
+      { "id": "c4", "kind": "button", "text": "Pay ₹54,990", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Ultrabook Laptop 16GB", "amount": "₹54,990", "period": "once", "optional": false }
+    ],
+    "displayed_total": "₹54,990"
+  },
+  "expected": {
+    "findings": [
+      { "type": "confirm_shaming", "control_id": "c3" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹54,990",
+      "without_extras": "₹54,990",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

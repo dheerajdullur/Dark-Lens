@@ -21,10 +21,17 @@
   const MAX_CONTROLS = 300;
   const MAX_TEXT = 200;
   const MAX_ROW_TEXT = 160;
+  const MAX_SENSITIVE_CONTAINER_TEXT = 220;
   const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b/i;
+  const NON_TOTAL_RE = /\b(?:total\s+(?:savings?|discounts?|items?|mrp(?:\s+price)?)|you\s+save|saved?\s+in\s+total)\b/i;
   const SUBTOTAL_RE = /\bsub\s*-?\s*total\b/i;
   const TIMER_CONTEXT_RE = /\b(?:ends?|left|remaining|hurry|closing|only|until|expire[sd]?)\b/i;
+  const OFFER_ENDED_RE = /\b(?:offer|sale|deal)\s+(?:has\s+)?ended\b/i;
   const DEMO_TIME_RE = /demo\s*time/i;
+  const IGNORED_AMOUNT_PREFIX_RE = /\b(?:save|saving|saved|off|mrp|was)\s*:?\s*$/i;
+  const SENSITIVE_CONTAINER_SELECTOR = "label, [role=radio], address, p, div, li, section";
+  const SEMANTIC_ADDRESS_CONTAINER_SELECTOR = "label, [role=radio], address";
+  const EXPLICIT_ADDRESS_HEADING_RE = /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address)\b/i;
   const FIELD_SELECTOR = [
     "input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset])",
     "textarea",
@@ -38,7 +45,39 @@
   let elements = new Map();
   let carried = new WeakSet();
 
+  // Per-call caches so large DOM trees avoid repeated layout/style/text recomputation.
+  let styleCache = new WeakMap();
+  let rectCache = new WeakMap();
+  let visibleCache = new WeakMap();
+  let textCache = new WeakMap();
+
+  function resetCaches() {
+    styleCache = new WeakMap();
+    rectCache = new WeakMap();
+    visibleCache = new WeakMap();
+    textCache = new WeakMap();
+  }
+
+  function computedStyle(el) {
+    let style = styleCache.get(el);
+    if (!style) {
+      style = getComputedStyle(el);
+      styleCache.set(el, style);
+    }
+    return style;
+  }
+
+  function rectOf(el) {
+    let rect = rectCache.get(el);
+    if (!rect) {
+      rect = el.getBoundingClientRect();
+      rectCache.set(el, rect);
+    }
+    return rect;
+  }
+
   function describe() {
+    resetCaches();
     elements = new Map();
     carried = new WeakSet();
     const now = Date.now();
@@ -47,6 +86,8 @@
       title: document.title,
       time_ms: now,
       demo_time: null,
+      has_timer: false,
+      has_price: false,
       timer_seconds: 0,
       timer_control: null,
       price: null,
@@ -76,6 +117,24 @@
       entries.push(entry);
       carried.add(el);
       return entry;
+    }
+
+    function pushLine(entry, label, text, members, optional) {
+      const period = P.periodOf(text);
+      const intro = period === "monthly" ? P.introRateOf(text) : null;
+      const line = {
+        entry,
+        label,
+        amount: intro ? intro.regular_amount : pickLineAmount(text, members),
+        period,
+        optional
+      };
+      if (intro) {
+        line.intro_amount = intro.intro_amount;
+        line.intro_months = intro.intro_months;
+        line.intro_is_total = intro.intro_is_total;
+      }
+      lines.push(line);
     }
 
     // 1. Tick boxes carry their label's text and their ticked state.
@@ -142,13 +201,13 @@
           font_px: style.font,
           contrast: style.contrast
         });
-        lines.push({
+        pushLine(
           entry,
-          label: P.maskSensitiveText(P.labelBefore(text, first.index) || P.cleanText(text.slice(last.index + last.raw.length))),
-          amount: members[members.length - 1].amount,
-          period: P.periodOf(text),
-          optional: false
-        });
+          P.maskSensitiveText(P.labelBefore(text, first.index) || P.cleanText(text.slice(last.index + last.raw.length))),
+          text,
+          members,
+          false
+        );
       }
     }
 
@@ -161,17 +220,18 @@
       if (!amounts.length || !shown.length || !total || isAfter(labelEl, total.el) || !holds(summaryRoot, labelEl)) {
         continue;
       }
-      lines.push({
-        entry: tickable.entry,
-        label: P.maskSensitiveText(P.labelBefore(text, shown[0].index) || text),
-        amount: shown[shown.length - 1].amount,
-        period: P.periodOf(text),
-        optional: true
-      });
+      pushLine(
+        tickable.entry,
+        P.maskSensitiveText(P.labelBefore(text, shown[0].index) || text),
+        text,
+        amounts,
+        true
+      );
     }
 
     // 4. The countdown, and the box that gives it its words.
     const timer = findTimer(textNodes);
+    const offerEnded = hasOfferEnded(textNodes, elementsInOrder);
     let timerControl = null;
     if (timer) {
       const style = mainStyle(timer.boxEl, Math.max);
@@ -181,6 +241,20 @@
         font_px: style.font,
         contrast: style.contrast
       });
+    }
+
+    // 4b. Mask compact multi-node sensitive containers (e.g. saved address blocks split across child divs)
+    // as one carried control so sibling recipient names cannot leak in step 5.
+    const privateResult = measurePrivateRegions(textNodes, total ? total.el : null);
+    for (const containerEl of privateResult.containers) {
+      if (entries.length >= MAX_CONTROLS || isCarried(containerEl)) {
+        continue;
+      }
+      const clean = P.cleanText(textOf(containerEl));
+      if (!clean) {
+        continue;
+      }
+      addEntry(containerEl, generic(containerEl, controlKind(containerEl), cut(P.maskSensitiveText(clean))));
     }
 
     // 5. Everything else a shopper can read, each piece of text exactly once.
@@ -213,24 +287,36 @@
     });
 
     const demoTime = findDemoTime(textNodes, now);
+    const hasTimer = Boolean(timer || offerEnded);
+    const hasPrice = occurrences.length > 0;
     return Object.assign(base, {
-      page_type: total ? "checkout" : occurrences.length ? "sale" : "none",
+      page_type: total ? "checkout" : hasTimer && hasPrice ? "sale" : "none",
       time_ms: demoTime === null ? now : demoTime,
       demo_time: demoTime === null ? null : P.formatClock(demoTime),
+      has_timer: hasTimer,
+      has_price: hasPrice,
       timer_seconds: timer ? timer.seconds : 0,
       timer_control: timerControl ? timerControl.control.id : null,
       price: total ? null : pickPrice(occurrences),
       displayed_total: total ? total.amount : null,
       total_control: totalEntry ? totalEntry.control.id : null,
       controls: entries.map((entry) => publicControl(entry.control)),
-      lines: lines.map((line) => ({
-        control_id: line.entry.control.id,
-        label: line.label,
-        amount: line.amount,
-        period: line.period,
-        optional: line.optional
-      })),
-      private_regions: privateRegions()
+      lines: lines.map((line) => {
+        const out = {
+          control_id: line.entry.control.id,
+          label: line.label,
+          amount: line.amount,
+          period: line.period,
+          optional: line.optional
+        };
+        if (line.intro_amount !== undefined) {
+          out.intro_amount = line.intro_amount;
+          out.intro_months = line.intro_months;
+          out.intro_is_total = line.intro_is_total;
+        }
+        return out;
+      }),
+      private_regions: privateResult.regions
     });
   }
 
@@ -258,15 +344,22 @@
   }
 
   function isVisible(el) {
-    if (!el || !el.isConnected || el.closest("script, style, noscript, template, head")) {
+    if (!el) {
       return false;
     }
-    const style = getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) {
-      return false;
+    if (visibleCache.has(el)) {
+      return visibleCache.get(el);
     }
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    let visible = false;
+    if (el.isConnected && !el.closest("script, style, noscript, template, head")) {
+      const style = computedStyle(el);
+      if (style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse" && Number(style.opacity) !== 0) {
+        const rect = rectOf(el);
+        visible = rect.width > 0 && rect.height > 0;
+      }
+    }
+    visibleCache.set(el, visible);
+    return visible;
   }
 
   /* Web components: the panel's isolated world may open closed shadow roots too. */
@@ -383,18 +476,24 @@
 
   /* The element's text as a reader sees it: a line break counts as a space, a component shows its shadow root. */
   function textOf(el) {
-    let text = "";
-    if (/^(?:SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName)) {
-      return text;
+    if (!el) {
+      return "";
     }
-    const slotted = el.tagName === "SLOT" ? el.assignedNodes() : [];
-    for (const child of slotted.length ? slotted : (shadowOf(el) || el).childNodes) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        text += child.data;
-      } else if (child.nodeType === Node.ELEMENT_NODE) {
-        text += child.tagName === "BR" ? " " : textOf(child);
+    if (textCache.has(el)) {
+      return textCache.get(el);
+    }
+    let text = "";
+    if (!/^(?:SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName)) {
+      const slotted = el.tagName === "SLOT" ? el.assignedNodes() : [];
+      for (const child of slotted.length ? slotted : (shadowOf(el) || el).childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          text += child.data;
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+          text += child.tagName === "BR" ? " " : textOf(child);
+        }
       }
     }
+    textCache.set(el, text);
     return text;
   }
 
@@ -420,7 +519,7 @@
   }
 
   function generic(el, kind, text) {
-    const style = getComputedStyle(el);
+    const style = computedStyle(el);
     return {
       text,
       kind: kind || "text",
@@ -433,7 +532,7 @@
   function effectiveBackground(el) {
     const layers = [];
     for (let node = el; node; node = parentOf(node)) {
-      const colour = P.parseColour(getComputedStyle(node).backgroundColor);
+      const colour = P.parseColour(computedStyle(node).backgroundColor);
       if (colour && colour.a > 0) {
         layers.push(colour);
         if (colour.a === 1) {
@@ -469,7 +568,7 @@
   function textParts(el) {
     const parts = [];
     for (const { el: holder } of visibleTextNodes(el)) {
-      const style = getComputedStyle(holder);
+      const style = computedStyle(holder);
       parts.push({ font: parseFloat(style.fontSize), contrast: P.contrastRatio(style.color, effectiveBackground(holder)) });
     }
     return parts;
@@ -477,11 +576,40 @@
 
   function isStruck(el) {
     for (let node = el; node && node !== document.body; node = parentOf(node)) {
-      if (getComputedStyle(node).textDecorationLine.indexOf("line-through") !== -1) {
+      if (computedStyle(node).textDecorationLine.indexOf("line-through") !== -1) {
         return true;
       }
     }
     return false;
+  }
+
+  /* Picks a row's actual charge when multiple non-struck amounts appear (e.g. "Protect+ ₹399 (save ₹100)"
+   * or "MRP ₹1,299 ₹999"), ignoring amounts preceded by save/saving/saved/off/mrp/was. */
+  function pickLineAmount(text, members) {
+    if (!members.length) {
+      const found = P.findAmounts(text);
+      return found.length ? found[found.length - 1].amount : "";
+    }
+    if (members.length === 1) {
+      return members[0].amount;
+    }
+    const rowAmounts = P.findAmounts(text);
+    const kept = [];
+    let cursor = 0;
+    for (const member of members) {
+      let matched = null;
+      for (let i = cursor; i < rowAmounts.length; i++) {
+        if (rowAmounts[i].amount === member.amount || rowAmounts[i].raw === member.raw) {
+          matched = rowAmounts[i];
+          cursor = i + 1;
+          break;
+        }
+      }
+      if (!matched || !IGNORED_AMOUNT_PREFIX_RE.test(text.slice(0, matched.index))) {
+        kept.push(member);
+      }
+    }
+    return kept.length ? kept[kept.length - 1].amount : members[members.length - 1].amount;
   }
 
   /* The row that shows one total, preferring the one sitting among the other price rows. */
@@ -489,7 +617,14 @@
     let best = null;
     for (const el of elements) {
       const text = P.cleanText(textOf(el));
-      if (text.length > 80 || !TOTAL_LABEL_RE.test(text) || SUBTOTAL_RE.test(text) || isInLink(el) || isStruck(el)) {
+      if (
+        text.length > 80 ||
+        !TOTAL_LABEL_RE.test(text) ||
+        SUBTOTAL_RE.test(text) ||
+        NON_TOTAL_RE.test(text) ||
+        isInLink(el) ||
+        isStruck(el)
+      ) {
         continue;
       }
       const amounts = P.findAmounts(text);
@@ -594,13 +729,35 @@
     }
     const labelledBy = el.getAttribute("aria-labelledby");
     if (labelledBy) {
-      return el.getRootNode().getElementById(labelledBy.split(" ")[0]);
+      const firstId = labelledBy.trim().split(/\s+/)[0];
+      if (firstId) {
+        const rootNode = el.getRootNode();
+        const target = rootNode && typeof rootNode.getElementById === "function" ? rootNode.getElementById(firstId) : null;
+        if (target) {
+          return target;
+        }
+      }
     }
     let node = parentOf(el);
     while (node && node !== document.body && P.cleanText(textOf(node)).length > MAX_TEXT) {
       node = parentOf(node);
     }
     return node && node !== document.body ? node : null;
+  }
+
+  function hasOfferEnded(textNodes, elementsInOrder) {
+    for (const { node } of textNodes) {
+      if (OFFER_ENDED_RE.test(node.data)) {
+        return true;
+      }
+    }
+    for (const el of elementsInOrder) {
+      const clean = P.cleanText(textOf(el));
+      if (clean.length <= 80 && OFFER_ENDED_RE.test(clean)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /* The countdown: a bare m:ss or h:mm:ss text, preferring one with words like "ends" or "left". */
@@ -631,7 +788,7 @@
       if (occ.struck || occ.paise < 0) {
         continue;
       }
-      const font = parseFloat(getComputedStyle(occ.textEl).fontSize);
+      const font = parseFloat(computedStyle(occ.textEl).fontSize);
       if (!best || font > best.font) {
         best = { amount: occ.amount, font };
       }
@@ -658,38 +815,173 @@
     return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
   }
 
+  function containsTotalRow(containerEl, knownTotalEl) {
+    if (knownTotalEl && holds(containerEl, knownTotalEl)) {
+      return true;
+    }
+    let found = false;
+    walk(containerEl, (node) => {
+      if (found || node.nodeType !== Node.ELEMENT_NODE || !isVisible(node)) {
+        return;
+      }
+      const text = P.cleanText(textOf(node));
+      if (
+        text.length <= 80 &&
+        TOTAL_LABEL_RE.test(text) &&
+        !SUBTOTAL_RE.test(text) &&
+        !NON_TOTAL_RE.test(text) &&
+        !isInLink(node) &&
+        !isStruck(node) &&
+        P.findAmounts(text).length > 0
+      ) {
+        found = true;
+      }
+    });
+    return found;
+  }
+
   /* Everything that may hold someone's details, in viewport pixels.
    * kind "input": a field someone types or picks in, or another document in a frame. Never shown again.
    * kind "text": details printed on the page. The shopper may choose to show a text region again.
-   * A label names the region (its field label, or the kind of detail) and never holds the detail itself. */
-  function privateRegions() {
-    const regions = [];
+   * A label names the region (its field label, or the kind of detail) and never holds the detail itself.
+   * Returns { regions, containers } where containers are promoted multi-node/saved-address containers. */
+  function measurePrivateRegions(precomputedTextNodes, knownTotalEl) {
+    const fieldRegions = [];
+    const fieldEls = [];
     for (const el of findAll(FIELD_SELECTOR)) {
       if (!isVisible(el)) {
         continue;
       }
-      const rect = el.getBoundingClientRect();
+      fieldEls.push(el);
+      const rect = rectOf(el);
       if (inViewport(rect)) {
         const frame = el.tagName === "IFRAME";
         const rawLabel = frame ? "Embedded frame" : P.cleanText(textOf(labelFor(el) || el)).slice(0, 40) || "Field";
         const label = frame ? rawLabel : P.maskSensitiveText(rawLabel) || "Field";
-        regions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
+        fieldRegions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: frame ? "frame" : "input", inputType: el.type, label, toggleable: false });
       }
     }
-    for (const { node } of visibleTextNodes()) {
+
+    const allTextNodes = precomputedTextNodes || visibleTextNodes();
+    const matchedNodes = new WeakSet();
+    let textRegions = [];
+    for (const { node, el } of allTextNodes) {
       const pattern = P.sensitiveKind(node.data);
       if (!pattern) {
         continue;
       }
+      matchedNodes.add(node);
       const range = document.createRange();
       range.selectNodeContents(node);
       for (const rect of range.getClientRects()) {
         if (inViewport(rect)) {
-          regions.push({ x: rect.left, y: rect.top, width: rect.width, height: rect.height, kind: "text", label: LABELS[pattern], pattern, toggleable: true });
+          textRegions.push({
+            x: rect.left,
+            y: rect.top,
+            width: rect.width,
+            height: rect.height,
+            kind: "text",
+            label: LABELS[pattern],
+            pattern,
+            toggleable: true,
+            _el: el
+          });
         }
       }
     }
-    return regions;
+
+    // Inspect compact block containers for saved-address radio cards and multi-node split addresses.
+    const candidates = findAll(SENSITIVE_CONTAINER_SELECTOR).filter((el) => el !== document.body && isVisible(el));
+    const candidatePattern = new WeakMap();
+    for (const el of candidates) {
+      const clean = P.cleanText(textOf(el));
+      if (clean && clean.length <= MAX_SENSITIVE_CONTAINER_TEXT) {
+        const pattern = P.sensitiveKind(clean);
+        if (pattern) {
+          candidatePattern.set(el, pattern);
+        }
+      }
+    }
+
+    const promotedContainers = [];
+    for (const el of candidates) {
+      const pattern = candidatePattern.get(el);
+      if (!pattern) {
+        continue;
+      }
+      if (promotedContainers.some((covered) => holds(covered, el))) {
+        continue;
+      }
+      if (fieldEls.some((field) => holds(el, field)) || containsTotalRow(el, knownTotalEl)) {
+        continue;
+      }
+      const rect = rectOf(el);
+      if (!inViewport(rect)) {
+        continue;
+      }
+      const insideNodes = allTextNodes.filter((item) => holds(el, item.el));
+      if (!insideNodes.length) {
+        continue;
+      }
+      const matchedInside = insideNodes.filter((item) => matchedNodes.has(item.node));
+      // If every visible text node inside this container already matched individually, do not duplicate.
+      if (matchedInside.length === insideNodes.length) {
+        continue;
+      }
+
+      const isSemantic = el.matches(SEMANTIC_ADDRESS_CONTAINER_SELECTOR);
+      const matchingDescendant = candidates.some(
+        (other) => other !== el && candidatePattern.has(other) && holds(el, other)
+      );
+
+      let shouldPromote = false;
+      if (isSemantic) {
+        const hasNestedSemantic = candidates.some(
+          (other) => other !== el && other.matches(SEMANTIC_ADDRESS_CONTAINER_SELECTOR) && candidatePattern.has(other) && holds(el, other)
+        );
+        shouldPromote = !hasNestedSemantic;
+      } else if (!matchingDescendant) {
+        // Minimal block container: either no single child text node matched (split PII/address),
+        // or an address block with uncovered sibling inline text (e.g. recipient name).
+        shouldPromote = matchedInside.length === 0 || pattern === "address";
+      } else if (pattern === "address") {
+        // Multi-line address card wrapped in a div with an explicit "Deliver to:" / "Shipping address" heading
+        // and sibling recipient name + street/PIN child divs.
+        const uncoveredHasHeading = insideNodes.some(
+          (item) => !matchedNodes.has(item.node) && EXPLICIT_ADDRESS_HEADING_RE.test(item.node.data)
+        );
+        const childHasHeading = candidates.some(
+          (other) => other !== el && holds(el, other) && candidatePattern.get(other) === "address" && EXPLICIT_ADDRESS_HEADING_RE.test(P.cleanText(textOf(other)))
+        );
+        shouldPromote = uncoveredHasHeading && !childHasHeading;
+      }
+
+      if (!shouldPromote) {
+        continue;
+      }
+
+      // Deduplicate any child text-node rects already inside this promoted container.
+      textRegions = textRegions.filter((region) => !region._el || !holds(el, region._el));
+      textRegions.push({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        kind: "text",
+        label: LABELS[pattern],
+        pattern,
+        toggleable: true,
+        _el: el
+      });
+      promotedContainers.push(el);
+    }
+
+    const cleanedTextRegions = textRegions.map(({ _el, ...region }) => region);
+    return { regions: fieldRegions.concat(cleanedTextRegions), containers: promotedContainers };
+  }
+
+  function privateRegions() {
+    return measurePrivateRegions().regions;
   }
 
   const LABELS = {
@@ -706,12 +998,14 @@
 
   /* Just the countdown: { seconds, text } or null. Light enough to call twice, seconds apart. */
   function timer() {
+    resetCaches();
     const found = findTimer(visibleTextNodes());
     return found ? { seconds: found.seconds, text: P.cleanText(textOf(found.boxEl)) } : null;
   }
 
   /* Just the private regions and the viewport they were measured in: { regions, viewport }. */
   function regions() {
+    resetCaches();
     return { regions: privateRegions(), viewport: { width: window.innerWidth, height: window.innerHeight } };
   }
 

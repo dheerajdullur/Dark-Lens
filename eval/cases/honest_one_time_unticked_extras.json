@@ -1,0 +1,38 @@
+{
+  "name": "honest_one_time_unticked_extras",
+  "honest": true,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Paperback Collection ₹799", "font_px": 15, "contrast": 14.5 },
+      { "id": "c2", "kind": "text", "text": "Standard courier ₹40", "font_px": 14, "contrast": 13.0 },
+      { "id": "c3", "kind": "checkbox", "text": "Gift wrapping ₹50 (optional)", "checked": false, "font_px": 14, "contrast": 12.0 },
+      { "id": "c4", "kind": "checkbox", "text": "Donate ₹10 to literacy fund (optional)", "checked": false, "font_px": 14, "contrast": 12.0 },
+      { "id": "c5", "kind": "link", "text": "No thanks", "font_px": 14, "contrast": 11.0 },
+      { "id": "c6", "kind": "button", "text": "Pay ₹839", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Paperback Collection", "amount": "₹799", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Standard courier", "amount": "₹40", "period": "once", "optional": false },
+      { "control_id": "c3", "label": "Gift wrapping", "amount": "₹50", "period": "once", "optional": true },
+      { "control_id": "c4", "label": "Literacy fund donation", "amount": "₹10", "period": "once", "optional": true }
+    ],
+    "displayed_total": "₹839"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹839",
+      "without_extras": "₹839",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

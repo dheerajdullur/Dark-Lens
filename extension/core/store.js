@@ -6,10 +6,13 @@
   const PREFIX = "scan:";
   const KEEP = 40;
 
+  const TRACKING_PARAM_RE =
+    /^(?:utm_\w+|gclid|fbclid|ref|qid|sr|lid|ssid|srsltid|marketplace|cmpid|_gl|spm|tag|mc_cid|mc_eid|igshid|yclid|pf_rd_\w+|pd_rd_\w+)$/i;
+
   /* The query tells products apart (?id=1 and ?id=2), but it can hold personal details, so only a
    * short hash of it is kept. Advertising tags do not make another page. */
   function queryMark(params) {
-    const kept = [...params].filter(([name]) => !/^(?:utm_\w+|gclid|fbclid|ref)$/i.test(name)).sort();
+    const kept = [...params].filter(([name]) => !TRACKING_PARAM_RE.test(name)).sort();
     let hash = 5381;
     for (const char of JSON.stringify(kept)) {
       hash = ((hash * 33) ^ char.codePointAt(0)) >>> 0;

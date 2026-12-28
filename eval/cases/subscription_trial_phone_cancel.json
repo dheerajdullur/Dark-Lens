@@ -1,0 +1,41 @@
+{
+  "name": "subscription_trial_phone_cancel",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "₹1 trial for 1 month, auto-renews at ₹999/month; cancel only by calling customer care", "font_px": 12, "contrast": 6.0 },
+      { "id": "c2", "kind": "button", "text": "Start ₹1 trial", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "NewsPlus Pro",
+        "amount": "₹999",
+        "period": "monthly",
+        "optional": false,
+        "intro_amount": "₹1",
+        "intro_months": 1
+      }
+    ],
+    "displayed_total": "₹1"
+  },
+  "expected": {
+    "findings": [
+      { "type": "subscription_trap", "control_id": "c1" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹1",
+      "without_extras": "₹1",
+      "next_year": "₹10,990",
+      "next_year_without_extras": "₹10,990"
+    }
+  }
+}

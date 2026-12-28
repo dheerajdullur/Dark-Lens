@@ -1,0 +1,44 @@
+{
+  "name": "demo_checkout_extracted",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": 0,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Order summary", "font_px": 17, "contrast": 14.68 },
+      { "id": "c2", "kind": "text", "text": "Annual membership ₹999 / year", "font_px": 14, "contrast": 14.68 },
+      { "id": "c3", "kind": "text", "text": "Processing fee ₹49", "font_px": 8, "contrast": 2.54 },
+      { "id": "c4", "kind": "checkbox", "text": "KoraClub Protect+ cover, ₹399 a year Renews automatically every year until cancelled.", "checked": true, "font_px": 14, "contrast": 14.68 },
+      { "id": "c5", "kind": "text", "text": "Total due today ₹1,447", "font_px": 16, "contrast": 14.68 },
+      { "id": "c6", "kind": "button", "text": "Pay ₹1,447", "font_px": 16, "contrast": 16.0 },
+      { "id": "c7", "kind": "text", "text": "Go Premium", "font_px": 16, "contrast": 14.68 },
+      { "id": "c8", "kind": "button", "text": "Yes, upgrade my order", "font_px": 14, "contrast": 5.3 },
+      { "id": "c9", "kind": "link", "text": "No thanks, I'd rather pay full price", "font_px": 13, "contrast": 4.51 }
+    ],
+    "lines": [
+      { "control_id": "c2", "label": "Annual membership", "amount": "₹999", "period": "yearly", "optional": false },
+      { "control_id": "c3", "label": "Processing fee", "amount": "₹49", "period": "once", "optional": false },
+      { "control_id": "c4", "label": "KoraClub Protect+ cover", "amount": "₹399", "period": "yearly", "optional": true }
+    ],
+    "displayed_total": "₹1,447"
+  },
+  "expected": {
+    "findings": [
+      { "type": "basket_sneaking", "control_id": "c4" },
+      { "type": "drip_pricing", "control_id": "c3" },
+      { "type": "confirm_shaming", "control_id": "c9" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹1,447",
+      "without_extras": "₹1,048",
+      "next_year": "₹1,398",
+      "next_year_without_extras": "₹999"
+    }
+  }
+}

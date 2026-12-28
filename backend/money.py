@@ -109,9 +109,10 @@ def check_money(
         )
 
     today = sum(due for _, due, _ in counted)
-    extras = sum(due for line, due, _ in counted if line.optional)
+    extras = sum(due for line, due, _ in counted if line.optional and due > 0)
+    has_recurring = any(line.period in (Period.MONTHLY, Period.YEARLY) for line, _, _ in counted)
     next_year = sum(yr for _, _, yr in counted)
-    next_year_extras = sum(yr for line, _, yr in counted if line.optional)
+    next_year_extras = sum(yr for line, _, yr in counted if line.optional and yr > 0)
     if today != total:
         return MoneyResult(
             status=MoneyStatus.UNCERTAIN,
@@ -120,10 +121,11 @@ def check_money(
                 f"but the page shows {format_paise(total)}."
             ),
         )
+    without_extras = max(0, today - extras)
     return MoneyResult(
         status=MoneyStatus.VERIFIED,
         today=format_paise(today),
-        without_extras=format_paise(today - extras),
-        next_year=format_paise(next_year),
-        next_year_without_extras=format_paise(next_year - next_year_extras),
+        without_extras=format_paise(without_extras),
+        next_year=format_paise(next_year) if has_recurring else None,
+        next_year_without_extras=format_paise(max(0, next_year - next_year_extras)) if has_recurring else None,
     )

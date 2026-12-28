@@ -15,6 +15,7 @@
 
   function renderHeader(state, actions) {
     const t = getStrings(state.locale);
+    const showSettings = !state.isMock && typeof actions.openOptions === "function";
 
     return el("header", { className: "dl-header" }, [
       el("div", { className: "dl-brand" }, [
@@ -24,7 +25,6 @@
           el("div", { className: "dl-brand-sub", text: t.appSub }),
         ]),
       ]),
-      // Language toggle is shown only in mock/preview mode until live finding sentences are translated.
       state.isMock
         ? el(
             "div",
@@ -44,7 +44,16 @@
               }),
             ),
           )
-        : null,
+        : showSettings
+          ? el("button", {
+              type: "button",
+              className: "dl-icon-btn",
+              "aria-label": "Backend settings",
+              title: "Backend settings",
+              text: "⚙",
+              onclick: () => actions.openOptions(),
+            })
+          : null,
     ]);
   }
 
@@ -78,4 +87,4 @@
     renderMockStrip,
     renderFooter,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

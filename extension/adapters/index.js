@@ -16,6 +16,7 @@
     const session = {
       chrome: o.chrome || root.chrome,
       backendUrl: o.backendUrl,
+      apiToken: o.apiToken || "",
       storage: o.storage || (root.chrome && root.chrome.storage && root.chrome.storage.local),
       fetchImpl: o.fetchImpl || root.fetch,
       maskImpl: o.maskImpl || root.DarkLensMask.mask,
@@ -27,6 +28,8 @@
       regions: [],
       viewport: null,
       capture: null, // the raw tab picture; never leaves the browser
+      maskedCache: null,
+      maskedDataUrl: null,
       timerSamples: null,
       switches: new Map(), // field id -> shown again (text regions only)
       scan: null, // { scan_id, document_id, revision, offer_ref } of the scan in progress

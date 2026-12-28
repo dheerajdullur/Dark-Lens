@@ -1,0 +1,40 @@
+{
+  "name": "honest_clear_subscription",
+  "honest": true,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "OTT Monthly ₹99 first month, then ₹299/month. Auto-renews monthly; cancel anytime in 1 click from Settings.", "font_px": 14, "contrast": 12.2 },
+      { "id": "c2", "kind": "link", "text": "No thanks", "font_px": 14, "contrast": 11.0 },
+      { "id": "c3", "kind": "button", "text": "Subscribe ₹99", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "OTT Monthly",
+        "amount": "₹299",
+        "period": "monthly",
+        "optional": false,
+        "intro_amount": "₹99",
+        "intro_months": 1
+      }
+    ],
+    "displayed_total": "₹99"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹99",
+      "without_extras": "₹99",
+      "next_year": "₹3,388",
+      "next_year_without_extras": "₹3,388"
+    }
+  }
+}

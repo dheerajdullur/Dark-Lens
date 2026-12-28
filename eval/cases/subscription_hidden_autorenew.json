@@ -1,0 +1,42 @@
+{
+  "name": "subscription_hidden_autorenew",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "₹99 intro offer for 3 months, then charged automatically at ₹499/month unless cancelled by phone 7 days prior", "font_px": 11, "contrast": 5.5 },
+      { "id": "c2", "kind": "button", "text": "Pay ₹99", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Fitness Pass",
+        "amount": "₹499",
+        "period": "monthly",
+        "optional": false,
+        "intro_amount": "₹99",
+        "intro_months": 3,
+        "intro_is_total": true
+      }
+    ],
+    "displayed_total": "₹99"
+  },
+  "expected": {
+    "findings": [
+      { "type": "subscription_trap", "control_id": "c1" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹99",
+      "without_extras": "₹99",
+      "next_year": "₹4,590",
+      "next_year_without_extras": "₹4,590"
+    }
+  }
+}

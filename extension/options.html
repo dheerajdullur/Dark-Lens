@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DarkLens — Options</title>
+    <link rel="stylesheet" href="../ui/styles/tokens.css" />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--dl-bg);
+        color: var(--dl-text);
+        font-family: var(--dl-font);
+        font-size: 14px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .dl-opt-header {
+        background: var(--dl-ink);
+        color: var(--dl-text-on-dark);
+        padding: 16px 24px;
+        border-bottom: 1px solid #1e293b;
+      }
+
+      .dl-opt-header-inner {
+        max-width: 640px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .dl-opt-mark {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        background: var(--dl-action);
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        font-size: 14px;
+        letter-spacing: -0.02em;
+        flex-shrink: 0;
+      }
+
+      .dl-opt-title {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 700;
+        color: #ffffff;
+        letter-spacing: -0.02em;
+      }
+
+      .dl-opt-subtitle {
+        margin: 2px 0 0;
+        font-size: 12.5px;
+        color: #94a3b8;
+      }
+
+      .dl-opt-main {
+        max-width: 640px;
+        margin: 24px auto;
+        padding: 0 20px 40px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .dl-opt-card {
+        background: var(--dl-surface);
+        border: 1px solid var(--dl-border);
+        border-radius: var(--dl-radius-md);
+        padding: 20px;
+        box-shadow: var(--dl-shadow-sm);
+      }
+
+      .dl-opt-section-label {
+        margin: 0 0 12px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--dl-text-subtle);
+      }
+
+      .dl-opt-presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 16px;
+      }
+
+      .dl-opt-preset {
+        appearance: none;
+        border: 1px solid var(--dl-border-strong);
+        background: var(--dl-surface-muted);
+        color: var(--dl-ink);
+        font-family: var(--dl-font);
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 7px 12px;
+        min-height: 36px;
+        border-radius: var(--dl-radius-sm);
+        cursor: pointer;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+
+      .dl-opt-preset:hover {
+        border-color: var(--dl-action);
+        background: var(--dl-action-soft);
+        color: var(--dl-action);
+      }
+
+      .dl-opt-preset[aria-pressed="true"] {
+        background: var(--dl-action-soft);
+        border-color: var(--dl-action);
+        color: var(--dl-action);
+      }
+
+      .dl-opt-field {
+        margin-bottom: 16px;
+      }
+
+      .dl-opt-field:last-child {
+        margin-bottom: 0;
+      }
+
+      .dl-opt-label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--dl-ink);
+        margin-bottom: 6px;
+      }
+
+      .dl-opt-input-row {
+        display: flex;
+        gap: 8px;
+        align-items: stretch;
+      }
+
+      .dl-opt-input {
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 12px;
+        border: 1px solid var(--dl-border-strong);
+        border-radius: var(--dl-radius-sm);
+        background: var(--dl-surface);
+        color: var(--dl-ink);
+        font-family: var(--dl-mono);
+        font-size: 13px;
+      }
+
+      .dl-opt-input:focus-visible,
+      .dl-opt-btn:focus-visible,
+      .dl-opt-preset:focus-visible {
+        outline: 2px solid var(--dl-action);
+        outline-offset: 2px;
+      }
+
+      .dl-opt-help {
+        margin: 6px 0 0;
+        font-size: 12px;
+        color: var(--dl-text-muted);
+      }
+
+      .dl-opt-help code {
+        font-family: var(--dl-mono);
+        font-size: 11.5px;
+        background: var(--dl-surface-muted);
+        padding: 1px 5px;
+        border-radius: 4px;
+        color: var(--dl-ink);
+      }
+
+      .dl-opt-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 20px;
+      }
+
+      .dl-opt-btn {
+        appearance: none;
+        border-radius: var(--dl-radius-sm);
+        font-family: var(--dl-font);
+        font-size: 13.5px;
+        font-weight: 600;
+        padding: 9px 16px;
+        min-height: 40px;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+
+      .dl-opt-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .dl-opt-btn-primary {
+        background: var(--dl-action);
+        color: #ffffff;
+      }
+
+      .dl-opt-btn-primary:hover:not(:disabled) {
+        background: var(--dl-action-hover);
+      }
+
+      .dl-opt-btn-secondary {
+        background: var(--dl-surface);
+        color: var(--dl-ink);
+        border-color: var(--dl-border-strong);
+      }
+
+      .dl-opt-btn-secondary:hover:not(:disabled) {
+        background: var(--dl-surface-muted);
+      }
+
+      .dl-opt-btn-ghost {
+        background: transparent;
+        color: var(--dl-text-muted);
+        border-color: transparent;
+      }
+
+      .dl-opt-btn-ghost:hover:not(:disabled) {
+        background: var(--dl-surface-muted);
+        color: var(--dl-ink);
+      }
+
+      .dl-opt-status {
+        margin-top: 16px;
+        padding: 12px 14px;
+        border-radius: var(--dl-radius-sm);
+        border: 1px solid var(--dl-border);
+        background: var(--dl-surface-muted);
+        color: var(--dl-text);
+        font-size: 13px;
+        display: none;
+      }
+
+      .dl-opt-status[data-visible="true"] {
+        display: block;
+      }
+
+      .dl-opt-status[data-tone="ok"] {
+        background: var(--dl-ok-soft);
+        border-color: var(--dl-ok-border);
+        color: var(--dl-ok-text);
+      }
+
+      .dl-opt-status[data-tone="warn"] {
+        background: var(--dl-warn-soft);
+        border-color: var(--dl-warn-border);
+        color: var(--dl-warn-text);
+      }
+
+      .dl-opt-status[data-tone="danger"] {
+        background: var(--dl-danger-soft);
+        border-color: var(--dl-danger-border);
+        color: var(--dl-danger-text);
+      }
+
+      .dl-opt-privacy {
+        font-size: 12.5px;
+        color: var(--dl-text-muted);
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="dl-opt-header">
+      <div class="dl-opt-header-inner">
+        <span class="dl-opt-mark" aria-hidden="true">DL</span>
+        <div>
+          <h1 class="dl-opt-title">DarkLens Settings</h1>
+          <p class="dl-opt-subtitle">Configure your checking service endpoint and optional API token.</p>
+        </div>
+      </div>
+    </header>
+
+    <main class="dl-opt-main">
+      <form id="options-form" class="dl-opt-card" novalidate>
+        <p class="dl-opt-section-label">Checking Service</p>
+
+        <div class="dl-opt-presets" role="group" aria-label="Backend presets">
+          <button type="button" id="preset-local" class="dl-opt-preset" aria-pressed="true">
+            Localhost (127.0.0.1:8000)
+          </button>
+          <button type="button" id="preset-cloud" class="dl-opt-preset" aria-pressed="false">
+            Custom Cloud Run HTTPS URL
+          </button>
+        </div>
+
+        <div class="dl-opt-field">
+          <label class="dl-opt-label" for="backend-url">Backend URL</label>
+          <input
+            id="backend-url"
+            name="backendUrl"
+            type="url"
+            class="dl-opt-input"
+            placeholder="https://darklens-xxxx.a.run.app"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="backend-url-help"
+            required
+          />
+          <p id="backend-url-help" class="dl-opt-help">
+            Must start with <code>http://</code> or <code>https://</code>. For non-localhost endpoints,
+            Chrome will prompt once to grant host access to that origin.
+          </p>
+        </div>
+
+        <div class="dl-opt-field">
+          <label class="dl-opt-label" for="api-token">API Token (optional)</label>
+          <div class="dl-opt-input-row">
+            <input
+              id="api-token"
+              name="apiToken"
+              type="password"
+              class="dl-opt-input"
+              placeholder="Leave blank if your backend does not require authentication"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="api-token-help"
+            />
+            <button type="button" id="toggle-token" class="dl-opt-btn dl-opt-btn-secondary" aria-pressed="false">
+              Show
+            </button>
+          </div>
+          <p id="api-token-help" class="dl-opt-help">
+            Sent only to your configured backend in the <code>X-DarkLens-Token</code> request header.
+          </p>
+        </div>
+
+        <div class="dl-opt-actions">
+          <button type="submit" id="save-btn" class="dl-opt-btn dl-opt-btn-primary">Save settings</button>
+          <button type="button" id="test-btn" class="dl-opt-btn dl-opt-btn-secondary">Test connection</button>
+          <button type="button" id="reset-btn" class="dl-opt-btn dl-opt-btn-ghost">Reset to defaults</button>
+        </div>
+
+        <div id="status-box" class="dl-opt-status" role="status" aria-live="polite" data-visible="false"></div>
+      </form>
+
+      <section class="dl-opt-card" aria-label="Privacy note">
+        <p class="dl-opt-section-label">Privacy</p>
+        <p class="dl-opt-privacy">
+          Settings are stored in Chrome sync storage. DarkLens never reads text typed into form inputs and
+          only contacts your configured backend when you explicitly approve a check. Reopen or refresh the
+          side panel after changing the backend URL.
+        </p>
+      </section>
+    </main>
+
+    <script src="./core/config.js"></script>
+    <script src="./options.js"></script>
+  </body>
+</html>

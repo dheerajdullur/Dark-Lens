@@ -11,11 +11,13 @@ The API key comes from the environment only and never appears in logs.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
+import re
+import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from backend.schemas import AnalyzeRequest, Control, Finding, FindingType, GeminiAnswer, GeminiFinding
@@ -51,12 +53,37 @@ Rules:
 4. One finding per control and type. The explanation is one short sentence of at most 20 words."""
 
 
+_MIN_QUOTE_LEN = 4
+_TICKABLE_KINDS = frozenset({"checkbox", "radio", "switch"})
+_CLOSE_TAG_RE = re.compile(r"</(?=page_data)", re.IGNORECASE)
+
+
 class GeminiError(RuntimeError):
     """Gemini could not be reached, did not answer in time, or answered off the schema."""
 
 
+@dataclass(frozen=True, slots=True)
+class GeminiCallResult:
+    """Result and telemetry metadata from one Gemini verification call."""
+
+    answer: GeminiAnswer
+    used_screenshot: bool
+    hedged: bool
+    model: str
+    retried_without_thinking: bool = False
+
+
 def get_model() -> str:
     return os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
+
+
+def _disable_thinking() -> bool:
+    raw = os.environ.get("GEMINI_DISABLE_THINKING", "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _is_thinking_error(exc: BaseException) -> bool:
+    return not isinstance(exc, (TimeoutError, asyncio.CancelledError)) and "thinking" in str(exc).lower()
 
 
 def page_data(request: AnalyzeRequest) -> str:
@@ -69,7 +96,8 @@ def page_data(request: AnalyzeRequest) -> str:
     body = json.dumps(
         {"page_type": request.page_type.value, "controls": controls, "lines": lines}, ensure_ascii=False
     )
-    return f'<page_data>\n{body}\n</page_data>'
+    safe_body = _CLOSE_TAG_RE.sub(lambda _: r"<\/", body)
+    return f"<page_data>\n{safe_body}\n</page_data>"
 
 
 def _normalise(text: str) -> str:
@@ -79,8 +107,9 @@ def _normalise(text: str) -> str:
 def ground_findings(proposed: Sequence[GeminiFinding], controls: Sequence[Control]) -> list[Finding]:
     """Keep a finding only if it points at a control that exists and quotes that control's text.
 
-    The quote is compared after whitespace and case normalisation. A ticked
-    add-on finding on a box the shopper has unticked is dropped as well.
+    The quote is compared after whitespace and case normalisation. Trivially short
+    quotes (under 4 chars unless matching the full control text) and basket-sneaking
+    findings on unticked or unchecked tickable controls are dropped as well.
     """
     by_id = {control.id: control for control in controls}
     kept: list[Finding] = []
@@ -88,10 +117,18 @@ def ground_findings(proposed: Sequence[GeminiFinding], controls: Sequence[Contro
     for item in proposed:
         control = by_id.get(item.control_id)
         quote = _normalise(item.quote)
-        if control is None or not quote or quote not in _normalise(control.text):
+        if control is None or not quote:
             continue
-        if item.type is FindingType.BASKET_SNEAKING and control.checked is False:
+        control_text = _normalise(control.text)
+        if quote not in control_text:
             continue
+        if len(quote) < _MIN_QUOTE_LEN and quote != control_text:
+            continue
+        if item.type is FindingType.BASKET_SNEAKING:
+            if control.checked is False:
+                continue
+            if control.kind.casefold() in _TICKABLE_KINDS and control.checked is not True:
+                continue
         if (item.type, item.control_id) in seen:
             continue
         seen.add((item.type, item.control_id))
@@ -106,19 +143,34 @@ def ground_findings(proposed: Sequence[GeminiFinding], controls: Sequence[Contro
     return kept
 
 
-_client: Any = None
+_clients: dict[str, Any] = {}
 
 
 def _get_client(api_key: str) -> Any:
-    global _client
-    if _client is None:
+    client = _clients.get(api_key)
+    if client is None:
         from google import genai
         from google.genai import types
 
-        _client = genai.Client(
+        client = genai.Client(
             api_key=api_key, http_options=types.HttpOptions(timeout=HTTP_TIMEOUT_SECONDS * 1000)
         )
-    return _client
+        _clients[api_key] = client
+    return client
+
+
+async def close() -> None:
+    """Close all cached async Gemini clients and clear the client cache."""
+    clients = list(_clients.values())
+    _clients.clear()
+    for client in clients:
+        aio = getattr(client, "aio", None)
+        aclose = getattr(aio, "aclose", None)
+        if callable(aclose):
+            try:
+                await aclose()
+            except Exception:  # noqa: BLE001 - best-effort cleanup during shutdown
+                _log.debug("Failed to close Gemini client cleanly", exc_info=True)
 
 
 def load() -> None:
@@ -139,40 +191,51 @@ async def _generate(api_key: str, model: str, contents: list[Any], config: Any) 
     return GeminiAnswer.model_validate_json(response.text or "")
 
 
-async def _first_answer(api_key: str, model: str, contents: list[Any], config: Any) -> tuple[GeminiAnswer, bool]:
-    """Return (answer, used_screenshot), racing a text-only fallback if the picture takes long."""
+async def _first_answer(api_key: str, model: str, contents: list[Any], config: Any) -> tuple[GeminiAnswer, bool, bool]:
+    """Return (answer, used_screenshot, hedged), racing a text-only fallback if the picture takes long."""
     has_image = len(contents) > 1
     image_task = asyncio.create_task(_generate(api_key, model, contents, config))
     task_flag: dict[asyncio.Task[GeminiAnswer], bool] = {image_task: has_image}
     pending: set[asyncio.Task[GeminiAnswer]] = {image_task}
+    hedged = False
     try:
         if has_image:
             done, pending = await asyncio.wait(pending, timeout=TEXT_ONLY_AFTER_SECONDS)
             if image_task in done:
                 exc = image_task.exception()
                 if exc is None:
-                    return image_task.result(), True
+                    return image_task.result(), True, False
                 last_error: BaseException | None = exc
             else:
                 last_error = None
             text_task = asyncio.create_task(_generate(api_key, model, contents[-1:], config))
             task_flag[text_task] = False
             pending.add(text_task)
+            hedged = True
         else:
             last_error = None
 
         while pending:
             done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            winner: tuple[GeminiAnswer, bool] | None = None
             for task in done:
                 exc = task.exception()
-                if exc is None:
-                    return task.result(), task_flag[task]
-                last_error = exc
+                if exc is None and winner is None:
+                    winner = (task.result(), task_flag[task])
+                elif exc is not None:
+                    last_error = exc
+            if winner is not None:
+                return winner[0], winner[1], hedged
         raise last_error or GeminiError("no answer")
     finally:
-        for task in list(task_flag):
-            if not task.done():
-                task.cancel()
+        to_cancel = [task for task in task_flag if not task.done()]
+        for task in to_cancel:
+            task.cancel()
+        if to_cancel:
+            await asyncio.gather(*to_cancel, return_exceptions=True)
+        for task in task_flag:
+            if task.done() and not task.cancelled():
+                task.exception()
 
 
 def _describe(exc: BaseException, secret: str) -> str:
@@ -184,32 +247,65 @@ def _describe(exc: BaseException, secret: str) -> str:
     return f"{type(exc).__name__}: {text[:300]}"
 
 
-async def ask_gemini(request: AnalyzeRequest) -> tuple[GeminiAnswer, bool]:
-    """Ask Gemini about one page. Returns (answer, used_screenshot) or raises GeminiError."""
+async def ask_gemini_detailed(request: AnalyzeRequest) -> GeminiCallResult:
+    """Ask Gemini about one page, returning findings plus call telemetry metadata."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise GeminiError("GEMINI_API_KEY is not set on the server")
 
     from google.genai import types
 
+    model = get_model()
     contents: list[Any] = [page_data(request)]
-    if request.screenshot:
-        raw_image = base64.b64decode(request.screenshot)
-        mime_type = "image/jpeg" if raw_image.startswith(b"\xff\xd8") else "image/png"
+    decoded = request.decoded_screenshot()
+    if decoded is not None:
+        raw_image, mime_type = decoded
         contents.insert(0, types.Part.from_bytes(data=raw_image, mime_type=mime_type))
+
     config_kwargs: dict[str, Any] = {
         "system_instruction": SYSTEM_INSTRUCTION,
         "temperature": 0.0,
         "response_mime_type": "application/json",
         "response_schema": GeminiAnswer,
-        # Thinking off: same findings, about 2.4 s instead of 6.5 s per call.
-        # Models without thinking support reject this line; remove it if GEMINI_MODEL names one.
-        "thinking_config": types.ThinkingConfig(thinking_budget=0),
     }
+    if _disable_thinking():
+        # Thinking off: same findings, about 2.4 s instead of 6.5 s per call.
+        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
     if "store" in getattr(types.GenerateContentConfig, "model_fields", {}):
         config_kwargs["store"] = False
+
     config = types.GenerateContentConfig(**config_kwargs)
+    started = time.monotonic()
+    retried_without_thinking = False
     try:
-        return await asyncio.wait_for(_first_answer(api_key, get_model(), contents, config), TIMEOUT_SECONDS)
+        try:
+            answer, used_screenshot, hedged = await asyncio.wait_for(
+                _first_answer(api_key, model, contents, config), TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 - retry once if model rejects thinking_config
+            if "thinking_config" in config_kwargs and _is_thinking_error(exc):
+                _log.warning("Model %s rejected thinking_config; retrying without it", model)
+                fallback_kwargs = {k: v for k, v in config_kwargs.items() if k != "thinking_config"}
+                fallback_config = types.GenerateContentConfig(**fallback_kwargs)
+                remaining = max(0.5, TIMEOUT_SECONDS - (time.monotonic() - started))
+                retried_without_thinking = True
+                answer, used_screenshot, hedged = await asyncio.wait_for(
+                    _first_answer(api_key, model, contents, fallback_config), remaining
+                )
+            else:
+                raise
+        return GeminiCallResult(
+            answer=answer,
+            used_screenshot=used_screenshot,
+            hedged=hedged,
+            model=model,
+            retried_without_thinking=retried_without_thinking,
+        )
     except Exception as exc:  # noqa: BLE001 - every failure becomes one typed error, key never logged
         raise GeminiError(_describe(exc, api_key)) from exc
+
+
+async def ask_gemini(request: AnalyzeRequest) -> tuple[GeminiAnswer, bool]:
+    """Ask Gemini about one page. Returns (answer, used_screenshot) or raises GeminiError."""
+    result = await ask_gemini_detailed(request)
+    return result.answer, result.used_screenshot

@@ -136,4 +136,4 @@
     STRINGS,
     getStrings,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

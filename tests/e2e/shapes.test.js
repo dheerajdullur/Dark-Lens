@@ -1,3 +1,4 @@
+"use strict";
 /* The page reader on page shapes real shops use: split prices, coupons, web components, addresses.
  * Runs extension/core in Chrome for Testing, without the panel or a backend. DARKLENS_SKIP_E2E=1 skips. */
 const test = require("node:test");
@@ -11,7 +12,16 @@ const { Browser, findChrome } = require("./cdp.js");
 const CORE = path.resolve(__dirname, "../../extension/core");
 const SCRIPTS = ["parse.js", "extract.js"].map((name) => fs.readFileSync(path.join(CORE, name), "utf8"));
 const CHROME = findChrome();
-const skip = process.env.DARKLENS_SKIP_E2E === "1" || !CHROME;
+
+function skipReason() {
+  if (process.env.DARKLENS_SKIP_E2E) {
+    return "DARKLENS_SKIP_E2E is set";
+  }
+  if (!CHROME) {
+    return "Chrome for Testing not found (set DARKLENS_CHROME)";
+  }
+  return false;
+}
 
 /* Moves the content of every <x-box> into a shadow root, as a shop's own components do. */
 const BOXES = `<script>
@@ -42,19 +52,19 @@ const PAGES = {
   address: `<div><p>Lamp ₹900</p><p>Total ₹900</p></div>
     <p>Deliver to: Flat 12, Rose Towers</p><p>Kondapur, Hyderabad 500084</p>
     <p>Flat 50% off today</p><p>Flat ₹200 off on 2 items</p><p>House of Candles, pack of 3</p>`,
-  label: `<div><p>Delivery to 98765 43210 ₹40</p><p>Lamp ₹900</p><p>Total ₹940</p></div>`
+  label: `<div><p>Delivery to 98765 43210 ₹40</p><p>Lamp ₹900</p><p>Total ₹940</p></div>`,
 };
 
-test("page shapes real shops use", { skip, timeout: 90000 }, async (t) => {
+test("page shapes real shops use", { skip: skipReason(), timeout: 90000 }, async (t) => {
   const server = http.createServer((req, res) => {
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.end(`<!doctype html><body style="font:16px sans-serif">${PAGES[req.url.slice(1)] || ""}</body>`);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
   const browser = await Browser.launch({ chromePath: CHROME });
   t.after(async () => {
     await browser.close();
-    server.close();
   });
 
   const read = async (name) => {

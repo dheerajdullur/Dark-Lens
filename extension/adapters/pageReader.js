@@ -16,6 +16,8 @@
   "use strict";
 
   const TabReader = root.DarkLensTabReader;
+  const Store = root.DarkLensStore;
+  const Payload = root.DarkLensPayload;
   const { DarkLensError, abortError } = root.DarkLensErrors;
 
   // Print this small or this faint is a fact about the page, read on the device.
@@ -76,8 +78,27 @@
       }
       session.page = page;
       session.capture = null;
+      session.maskedCache = null;
+      session.maskedDataUrl = null;
       session.timerSamples = null;
       const scan = Base.beginScan(session, page.url);
+      // If a real shop removed its countdown element after expiry, promote back to "sale" when we
+      // already have a valid prior timer scan for this URL and a price is still visible.
+      if (page.page_type === "none" && (page.has_price || Boolean(page.price)) && session.storage && Store && Payload) {
+        try {
+          const prior = await Store.createStore(session.storage).get(page.url);
+          const validPrior =
+            prior &&
+            prior.request &&
+            prior.request.page_type === "sale" &&
+            Payload.previousScan(prior, { timeMs: page.time_ms, realNow: session.now() });
+          if (validPrior && (validPrior.has_timer || (validPrior.timer_seconds || 0) > 0)) {
+            page.page_type = "sale";
+          }
+        } catch (_) {
+          // Storage error: fall through cleanly to NOTHING_TO_CHECK.
+        }
+      }
       // No total and no countdown: nothing to look at, said plainly instead of sent.
       if (page.page_type === "none") {
         session.lastError = new DarkLensError("NOTHING_TO_CHECK", "No checkout total and no countdown on this page.", scan);

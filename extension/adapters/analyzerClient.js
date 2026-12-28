@@ -41,7 +41,15 @@
     subscription_trap: { category: "hard_to_cancel", title: "Hard to cancel", impact: "high", message_key: null, missing: ["the cancellation process"] },
     stock_claim: { category: "unverified_scarcity", title: "A stock claim cannot be checked", impact: "info", message_key: "unknown_stock", missing: ["live stock, which a browser cannot see"] }
   };
-  const MODE_LABEL = { used: "Gemini (gemini-helium)", not_asked: "Rules and arithmetic, Gemini not asked", failed: "Rules and arithmetic (Gemini failed)" };
+  function modelLabelFor(answer) {
+    if (answer && answer.gemini === "used") {
+      return "Gemini (" + (answer.model || "configured model") + ")";
+    }
+    if (answer && answer.gemini === "failed") {
+      return "Rules and arithmetic (Gemini failed)";
+    }
+    return "Rules and arithmetic, Gemini not asked";
+  }
 
   /* Badges, by the rule that only says what we can stand behind: a ticked box or a print size read
    * from the page is OBSERVED; an add-on whose rupees add up in the backend's sum is VERIFIED;
@@ -100,8 +108,12 @@
     }
     const due = paise(money.today);
     const without = paise(money.without_extras);
-    const renewalWith = money.next_year ? paise(money.next_year) : null;
-    const renewalWithout = money.next_year_without_extras ? paise(money.next_year_without_extras) : null;
+    const hasNextYear = money.next_year !== null && money.next_year !== undefined;
+    const renewalWith = hasNextYear ? paise(money.next_year) : null;
+    const renewalWithout =
+      hasNextYear && money.next_year_without_extras !== null && money.next_year_without_extras !== undefined
+        ? paise(money.next_year_without_extras)
+        : null;
     return Object.assign(out, {
       remaining_fee_paise: feeOf(request),
       due_now_paise: due,
@@ -204,7 +216,7 @@
     return Object.assign({}, scan, {
       mode,
       gemini: answer.gemini || "not_asked",
-      model_label: MODE_LABEL[answer.gemini] || MODE_LABEL.not_asked,
+      model_label: modelLabelFor(answer),
       siteLabel: tab ? TabReader.label(tab.url).split("/")[0] : "",
       pageTitle: (tab && tab.title) || (page && page.title) || "",
       coverage,
@@ -291,6 +303,22 @@
         secondaryLabel: "Retry Deep Scan",
         canUseLocalFallback: true
       },
+      BACKEND_UNREACHABLE: {
+        title: "Could not reach the checking service",
+        message: "Could not connect to the checking service. Check that the backend is running and reachable.",
+        privacyNote: "The painted-over picture was not kept. You can continue with checks made on this device.",
+        primaryLabel: "Use Local-Only Mode",
+        secondaryLabel: "Retry Deep Scan",
+        canUseLocalFallback: true
+      },
+      BACKEND_UNAUTHORIZED: {
+        title: "Backend API token required",
+        message: "The checking service rejected this request (HTTP 401). Configure your API token in Extension Options.",
+        privacyNote: "The painted-over picture was not kept. You can continue with checks made on this device.",
+        primaryLabel: "Use Local-Only Mode",
+        secondaryLabel: "Retry Deep Scan",
+        canUseLocalFallback: true
+      },
       STALE_OR_INVALID_RESPONSE: {
         title: "Something unexpected happened",
         message: "The page changed during the check, or the answer failed validation, so DarkLens dropped it instead of showing stale numbers.",
@@ -360,16 +388,28 @@
       let answer;
       try {
         answer = await Promise.race([
-          Api.analyze(session.backendUrl, request, { timeoutMs: session.timeoutMs, fetchImpl: session.fetchImpl, signal: controller.signal }),
+          Api.analyze(session.backendUrl, request, {
+            timeoutMs: session.timeoutMs,
+            apiToken: session.apiToken,
+            fetchImpl: session.fetchImpl,
+            signal: controller.signal
+          }),
           aborted
         ]);
       } catch (err) {
         if (err && err.name === "AbortError") {
           throw err;
         }
-        const error = err.status
-          ? new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, scan)
-          : new DarkLensError("BACKEND_TIMEOUT_8S", "no answer within 8 s, or no connection", scan);
+        let error;
+        if (err && err.status === 401) {
+          error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", scan);
+        } else if (err && err.status) {
+          error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, scan);
+        } else if (err instanceof Api.TimeoutError) {
+          error = new DarkLensError("BACKEND_TIMEOUT_8S", "no answer within 8 s", scan);
+        } else {
+          error = new DarkLensError("BACKEND_UNREACHABLE", (err && err.detail) || "could not connect to the backend", scan);
+        }
         session.lastError = error;
         throw error;
       } finally {

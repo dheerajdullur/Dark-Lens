@@ -1,0 +1,35 @@
+{
+  "name": "movie_ticket_convenience_drip",
+  "honest": false,
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "2 IMAX Tickets ₹600", "font_px": 15, "contrast": 14.2 },
+      { "id": "c2", "kind": "text", "text": "Platform convenience fee ₹72", "font_px": 9, "contrast": 2.3 },
+      { "id": "c3", "kind": "button", "text": "Pay ₹672", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "2 IMAX Tickets", "amount": "₹600", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Platform convenience fee", "amount": "₹72", "period": "once", "optional": false }
+    ],
+    "displayed_total": "₹672"
+  },
+  "expected": {
+    "findings": [
+      { "type": "drip_pricing", "control_id": "c2" }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹672",
+      "without_extras": "₹672",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

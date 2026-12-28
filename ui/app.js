@@ -9,6 +9,7 @@
   "use strict";
 
   const { SCREENS, ERROR_KINDS } = global.DarkLensTypes;
+  const VALID_SCREENS = new Set(Object.values(SCREENS));
   const { assertAdapterContract } = global.DarkLensInterfaces;
   const { renderHeader, renderMockStrip, renderFooter } = global.DarkLensChrome;
   const screens = global.DarkLensScreens;
@@ -19,6 +20,8 @@
     const adapters = assertAdapterContract(options.adapters);
     const onStateChange =
       typeof options.onStateChange === "function" ? options.onStateChange : () => {};
+    const onOpenOptions =
+      typeof options.onOpenOptions === "function" ? options.onOpenOptions : null;
 
     let activeAbort = null;
     let stepTimer = null;
@@ -73,7 +76,8 @@
     }
 
     function render() {
-      const renderer = screens[state.screen] || screens[SCREENS.START];
+      const renderer =
+        (VALID_SCREENS.has(state.screen) && screens[state.screen]) || screens[SCREENS.START];
       const bodyNodes = renderer(state, actions);
       const children = Array.isArray(bodyNodes) ? bodyNodes : [bodyNodes];
       if (state.toast) {
@@ -100,6 +104,38 @@
         compareMode: state.compareMode,
         compareVariant: state.compareVariant,
       };
+    }
+
+    async function transitionToError(err, fallbackKind) {
+      if (err && err.name === "AbortError") return;
+      clearTimers();
+      state.errorKind = (err && err.kind) || fallbackKind || ERROR_KINDS.UNEXPECTED;
+      try {
+        state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
+      } catch (_) {
+        state.error = {
+          kind: state.errorKind,
+          code: "STALE_OR_INVALID_RESPONSE",
+          title: "Something unexpected happened",
+          message: (err && err.message) || "DarkLens hit an unexpected error while checking the page.",
+          privacyNote: "No unverified totals or highlights were drawn on the page.",
+          primaryLabel: "Rescan page",
+          secondaryLabel: "Back to Start",
+          canUseLocalFallback: false,
+          meta: {
+            scan_id: (state.context && state.context.scan_id) || "—",
+            revision: (state.context && state.context.revision) || 0,
+            detail: String((err && err.message) || err || "Unknown error"),
+          },
+        };
+      }
+      if (!(err && err.kind) && err && err.message && state.error && state.error.meta) {
+        state.error = Object.assign({}, state.error, {
+          meta: Object.assign({}, state.error.meta, { detail: String(err.message) }),
+        });
+      }
+      state.screen = SCREENS.ERRORS;
+      render();
     }
 
     async function ensureDataForScreen(screenId) {
@@ -169,33 +205,51 @@
         showNotice(`Ref: ${text}`);
       },
 
+      exportEvidence() {
+        if (!global.DarkLensExport || typeof global.DarkLensExport.downloadJson !== "function") {
+          showNotice("Export unavailable");
+          return;
+        }
+        try {
+          global.DarkLensExport.downloadJson(state);
+          showNotice("Saved redacted evidence report");
+        } catch (_) {
+          showNotice("Could not save evidence report");
+        }
+      },
+
       async goToScreen(screenId, opts) {
         clearTimers();
         const o = opts || {};
         if (o.errorKind) state.errorKind = o.errorKind;
         if (o.loadingMode) state.loadingMode = o.loadingMode;
-        state.screen = screens[screenId] ? screenId : SCREENS.START;
+        const targetScreen = VALID_SCREENS.has(screenId) ? screenId : SCREENS.START;
+        state.screen = targetScreen;
 
-        if (state.screen === SCREENS.START) {
-          // A fresh look at the active tab: new context, and nothing left over from the last page.
-          state.context = await adapters.pageReader.getContext();
-          state.preview = null;
-          state.results = null;
-          state.comparison = null;
-          state.redactionDiff = null;
-          state.emptyResult = null;
-          state.error = null;
-        }
-        if (state.screen === SCREENS.LOADING) {
-          state.loadingMeta = adapters.pageReader.getLoadingSteps(state.loadingMode);
-          state.loadingStepIndex = 1;
-        }
-        if (state.screen === SCREENS.ERRORS) {
-          state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
-        }
+        try {
+          if (state.screen === SCREENS.START) {
+            // A fresh look at the active tab: new context, and nothing left over from the last page.
+            state.context = await adapters.pageReader.getContext();
+            state.preview = null;
+            state.results = null;
+            state.comparison = null;
+            state.redactionDiff = null;
+            state.emptyResult = null;
+            state.error = null;
+          }
+          if (state.screen === SCREENS.LOADING) {
+            state.loadingMeta = adapters.pageReader.getLoadingSteps(state.loadingMode);
+            state.loadingStepIndex = 1;
+          }
+          if (state.screen === SCREENS.ERRORS) {
+            state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
+          }
 
-        await ensureDataForScreen(state.screen);
-        render();
+          await ensureDataForScreen(state.screen);
+          render();
+        } catch (err) {
+          await transitionToError(err, ERROR_KINDS.UNEXPECTED);
+        }
       },
 
       cancelActiveTask() {
@@ -224,15 +278,7 @@
           state.screen = SCREENS.MASKED_PREVIEW;
           render();
         } catch (err) {
-          if (err && err.name === "AbortError") return;
-          clearTimers();
-          state.errorKind = (err && err.kind) || ERROR_KINDS.PERMISSION;
-          state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
-          if (!(err && err.kind) && err && err.message) {
-            state.error = Object.assign({}, state.error, { meta: Object.assign({}, state.error.meta, { detail: String(err.message) }) });
-          }
-          state.screen = SCREENS.ERRORS;
-          render();
+          await transitionToError(err, ERROR_KINDS.PERMISSION);
         }
       },
 
@@ -261,7 +307,9 @@
           adapters.pageReader.highlight(controlId);
           showNotice("Outlined on the page. DarkLens never clicks anything for you.");
         } else {
-          showNotice(`Sample action: would highlight control "${controlId}" on the page (no auto-click).`);
+          showNotice(
+            `Sample action: would highlight control "${controlId}" on the page (no auto-click).`,
+          );
         }
       },
 
@@ -287,12 +335,7 @@
           }
           render();
         } catch (err) {
-          if (err && err.name === "AbortError") return;
-          clearTimers();
-          state.errorKind = (err && err.kind) || ERROR_KINDS.NETWORK;
-          state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
-          state.screen = SCREENS.ERRORS;
-          render();
+          await transitionToError(err, ERROR_KINDS.NETWORK);
         }
       },
 
@@ -305,7 +348,10 @@
         render();
 
         try {
-          state.results = await adapters.analyzerClient.analyze({ mode: "local-only", signal: ctrl.signal });
+          state.results = await adapters.analyzerClient.analyze({
+            mode: "local-only",
+            signal: ctrl.signal,
+          });
           clearTimers();
           if (!state.results.findings.length) {
             state.emptyResult = state.results;
@@ -315,12 +361,7 @@
           }
           render();
         } catch (err) {
-          if (err && err.name === "AbortError") return;
-          clearTimers();
-          state.errorKind = (err && err.kind) || ERROR_KINDS.UNEXPECTED;
-          state.error = await adapters.analyzerClient.getErrorSample(state.errorKind);
-          state.screen = SCREENS.ERRORS;
-          render();
+          await transitionToError(err, ERROR_KINDS.UNEXPECTED);
         }
       },
 
@@ -328,12 +369,30 @@
         clearTimers();
         state.compareMode = mode || "checkout";
         state.compareVariant = variant || state.compareVariant || "standard";
-        state.comparison = await adapters.comparisonProvider.getCheckoutRecheck(
-          state.compareVariant,
-        );
-        state.redactionDiff = await adapters.comparisonProvider.getRedactionDiff();
-        state.screen = SCREENS.BEFORE_AFTER;
+        const ctrl = new AbortController();
+        activeAbort = ctrl;
+        state.screen = SCREENS.LOADING;
+        beginStepTicker("local", 900);
         render();
+
+        try {
+          const comparison = await adapters.comparisonProvider.getCheckoutRecheck(
+            state.compareVariant,
+            { signal: ctrl.signal },
+          );
+          if (ctrl.signal.aborted) return;
+          const redactionDiff = await adapters.comparisonProvider.getRedactionDiff({
+            signal: ctrl.signal,
+          });
+          if (ctrl.signal.aborted) return;
+          clearTimers();
+          state.comparison = comparison;
+          state.redactionDiff = redactionDiff;
+          state.screen = SCREENS.BEFORE_AFTER;
+          render();
+        } catch (err) {
+          await transitionToError(err, ERROR_KINDS.NETWORK);
+        }
       },
 
       setCompareState(patch) {
@@ -343,28 +402,44 @@
 
       async openEmptySample() {
         clearTimers();
-        state.emptyResult = await adapters.analyzerClient.getEmptyResult();
-        state.screen = SCREENS.NOTHING_FOUND;
-        render();
+        try {
+          state.emptyResult = await adapters.analyzerClient.getEmptyResult();
+          state.screen = SCREENS.NOTHING_FOUND;
+          render();
+        } catch (err) {
+          await transitionToError(err, ERROR_KINDS.UNEXPECTED);
+        }
       },
 
       async openError(kind) {
         clearTimers();
         state.errorKind = kind;
-        state.error = await adapters.analyzerClient.getErrorSample(kind);
-        state.screen = SCREENS.ERRORS;
-        render();
+        try {
+          state.error = await adapters.analyzerClient.getErrorSample(kind);
+          state.screen = SCREENS.ERRORS;
+          render();
+        } catch (err) {
+          await transitionToError(err, ERROR_KINDS.UNEXPECTED);
+        }
       },
     };
 
+    if (onOpenOptions) {
+      actions.openOptions = () => onOpenOptions();
+    }
+
     async function init() {
-      state.context = await adapters.pageReader.getContext();
-      const startScreen = options.initialScreen || SCREENS.START;
-      if (options.initialErrorKind) state.errorKind = options.initialErrorKind;
-      if (options.initialCompareVariant) state.compareVariant = options.initialCompareVariant;
-      state.screen = screens[startScreen] ? startScreen : SCREENS.START;
-      await ensureDataForScreen(state.screen);
-      render();
+      try {
+        state.context = await adapters.pageReader.getContext();
+        const startScreen = options.initialScreen || SCREENS.START;
+        if (options.initialErrorKind) state.errorKind = options.initialErrorKind;
+        if (options.initialCompareVariant) state.compareVariant = options.initialCompareVariant;
+        state.screen = VALID_SCREENS.has(startScreen) ? startScreen : SCREENS.START;
+        await ensureDataForScreen(state.screen);
+        render();
+      } catch (err) {
+        await transitionToError(err, ERROR_KINDS.UNEXPECTED);
+      }
       return { actions, getPublicState };
     }
 
@@ -374,4 +449,4 @@
   global.DarkLensApp = Object.freeze({
     createController,
   });
-})(window);
+})(typeof globalThis !== "undefined" ? globalThis : window);

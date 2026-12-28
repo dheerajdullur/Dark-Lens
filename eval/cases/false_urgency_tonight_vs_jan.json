@@ -1,0 +1,25 @@
+{
+  "name": "false_urgency_tonight_vs_jan",
+  "honest": false,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": "₹1,499",
+    "controls": [
+      { "id": "c1", "kind": "heading", "text": "Wireless Earbuds ₹1,499", "font_px": 20, "contrast": 14.5 },
+      { "id": "c2", "kind": "text", "text": "Flash deal ends tonight! Offer valid till 30 Jan.", "font_px": 14, "contrast": 11.0 },
+      { "id": "c3", "kind": "button", "text": "Buy now", "font_px": 16, "contrast": 14.0 }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [
+      { "type": "false_urgency", "control_id": "c2" }
+    ],
+    "timer": "not_enough_yet"
+  }
+}

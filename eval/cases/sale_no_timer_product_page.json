@@ -1,0 +1,27 @@
+{
+  "name": "sale_no_timer_product_page",
+  "honest": true,
+  "request": {
+    "page_type": "sale",
+    "use_gemini": false,
+    "time_ms": 1798436100000,
+    "previous": {
+      "time_ms": 1798435800000,
+      "timer_seconds": 0,
+      "has_timer": false,
+      "price": "₹1,299"
+    },
+    "timer_seconds": 0,
+    "has_timer": false,
+    "price": "₹1,299",
+    "controls": [
+      { "id": "s1", "kind": "heading", "text": "Mechanical Keyboard ₹1,299" },
+      { "id": "s2", "kind": "button", "text": "Add to cart" }
+    ],
+    "lines": []
+  },
+  "expected": {
+    "findings": [],
+    "timer": "not_enough_yet"
+  }
+}
