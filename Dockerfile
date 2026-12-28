@@ -7,8 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UVICORN_WORKERS=1
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.loc[k] ./
+RUN if [ -f requirements.lock ]; then \
+        pip install --no-cache-dir -r requirements.lock; \
+    else \
+        pip install --no-cache-dir -r requirements.txt; \
+    fi
 COPY backend/ ./backend/
 
 RUN useradd --create-home --shell /usr/sbin/nologin runner && chown -R runner:runner /app

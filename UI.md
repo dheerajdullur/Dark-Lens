@@ -1,31 +1,34 @@
 # DarkLens Side Panel — UI Guide (`UI.md`)
 
-Presentation layer for the **DarkLens Chrome Extension Side Panel** (narrow vertical layout, `320px–420px` wide, zero horizontal overflow). Works both as a live Chrome MV3 Side Panel and standalone with sample data via `preview.html` or the interactive split-pane `demo-sandbox.html` (**no backend required**).
+Presentation layer for the **DarkLens Chrome Extension Side Panel** (`v0.2.0`, narrow vertical layout `320px–420px` wide, zero horizontal overflow). Works both as a live Chrome MV3 Side Panel and standalone with sample data via `preview.html` or the interactive split-pane `demo-sandbox.html` (**no backend required**).
 
 ---
 
 ## 1. Architecture (Strict UI vs. Logic Separation)
 
 ```text
-manifest.json                     # Chrome MV3 manifest (icons, options_ui, host + optional_host_permissions)
+manifest.json                     # Chrome MV3 manifest (v0.2.0, icons, options_ui, host + optional_host_permissions)
 assets/icons/                     # Extension toolbar & manifest icons (icon.svg, icon16/32/48/128.png)
 demo-sandbox.html / -boot.js      # Zero-install interactive split-pane sandbox (simulated shop + live side panel)
 preview.html / preview-boot.js    # Standalone browser-tab UI preview wrapper (320/360/380/420px frame)
+scripts/
+  pack-extension.mjs              # Zero-dependency Chrome Web Store .zip packager (dist/darklens-extension-v0.2.0.zip)
+  capture-readme-media.mjs        # Headless Chrome media capture for docs/media/*.png
 extension/
   background.js                   # Minimal MV3 service worker (opens side panel on toolbar click)
   sidepanel.html / -boot.js       # Production Chrome Side Panel entry (ships ZERO mock or dev-harness scripts)
   options.html / options.js       # Extension Options: custom Cloud Run backend URL, optional API token, permission check
-  core/                           # Page reader, PII masker, payload builder, config, storage, API client
+  core/                           # Modular reader (parse.js, domWalk.js, piiRegions.js, extract.js), masker, payload, config, API
   adapters/                       # Live adapters implementing services/interfaces.js
-services/                         # Logic boundary — swap mock-adapters.js without touching ui/
+services/                         # Logic boundary (checkJs-verified) — swap mock-adapters.js without touching ui/
   types.js                        # Shared v1.0 contract enums & JSDoc typedefs (matches POST /analyze)
   interfaces.js                   # Adapter contract validator + stub factory
-  mock-data.js                    # Realistic Indian/INR sample fixtures (preview/sandbox ONLY)
-  mock-adapters.js                # Drop-in offline mock adapters (preview/sandbox ONLY; never loaded in sidepanel.html)
+  mock-data.js                    # Realistic Indian/INR sample fixtures (preview/sandbox ONLY; excluded from .zip)
+  mock-adapters.js                # Drop-in offline mock adapters (preview/sandbox ONLY; excluded from sidepanel.html & .zip)
 ui/                               # Pure presentation layer — zero API, DOM-scraping, or chrome.* logic
   styles/tokens.css               # High-contrast slate + cobalt palette (#0F172A, #F6F8FB, #1D4ED8, #047857, #B45309, #B91C1C)
   styles/panel.css                # Narrow vertical layout, accessible focus & tap targets (>=44px)
-  styles/preview-harness.css      # Dev switcher bar + tab preview frame (loaded only in preview.html)
+  styles/preview-harness.css      # Dev switcher bar + tab preview frame (loaded only in preview.html; excluded from .zip)
   i18n.js                         # EN / हिं / తె strings (draft Hindi/Telugu pending native review)
   components/helpers.js           # Safe DOM builder + integer-paise INR formatter + badge icons
   components/exportReport.js      # Redacted evidence report exporter (downloadable JSON & printable HTML; zero raw PII)
@@ -40,10 +43,10 @@ ui/                               # Pure presentation layer — zero API, DOM-sc
     nothingFound.js               # 6. Calm clean-page empty state with explicit coverage limits
     errors.js                     # 7. Permission / network / unexpected errors + technical ref (no page text)
   app.js                          # Thin UI state controller wired to injected adapters
-  dev-harness.js                  # 7-screen switcher & ?screen= URL sync (loaded only in preview.html)
+  dev-harness.js                  # 7-screen switcher & ?screen= URL sync (loaded only in preview.html; excluded from .zip)
 ```
 
-> **Production hygiene:** `extension/sidepanel.html` ships **zero** mock or dev-harness scripts (`mock-data.js`, `mock-adapters.js`, `dev-harness.js`, and `preview-harness.css` are excluded from the live extension panel). Similarly, the inline `Permission | Network | Unexpected` error-scenario switcher tabs, the `EN | हिं | తె` draft language toggle, and the `Standard M1 / Lost ₹51` scenario toggles only render in mock/preview mode (`state.isMock === true`).
+> **Production hygiene:** `extension/sidepanel.html` and the packaged Chrome Web Store archive (`npm run pack:extension`) ship **zero** mock or dev-harness scripts (`mock-data.js`, `mock-adapters.js`, `dev-harness.js`, and `preview-harness.css` are strictly excluded). Similarly, the inline `Permission | Network | Unexpected` error-scenario switcher tabs, the `EN | हिं | తె` draft language toggle, and the `Standard M1 / Lost ₹51` scenario toggles only render in mock/preview mode (`state.isMock === true`).
 
 **Swapping adapters:** implement `pageReader`, `privacyMasker`, `analyzerClient`, and `comparisonProvider` matching `services/interfaces.js`, then pass them into `DarkLensApp.createController({ adapters })`.
 
@@ -65,19 +68,19 @@ ui/                               # Pure presentation layer — zero API, DOM-sc
 
 ## 3. Open & Preview in a Browser Tab (No Backend Required)
 
-**Option A — Interactive Split-Pane Sandbox (recommended for demos):**
-- Open **`demo-sandbox.html`** directly in Chrome/Edge (or via a static server / GitHub Pages) to interact with simulated Indian checkout and flash-sale pages side-by-side with the live DarkLens Side Panel UI.
+**Option A — Hosted Interactive Split-Pane Sandbox (GitHub Pages):**
+- Open **[https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html](https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html)** directly in any browser (auto-deployed by `.github/workflows/pages.yml`).
 
-**Option B — Standalone 7-Screen UI Preview (`preview.html`):**
-1. Double-click **`preview.html`** in Chrome/Edge (centered `380px` side-panel frame + width buttons `320px` / `360px` / `380px` / `420px`).
-2. Zero build tools or npm packages are required because scripts use classic namespaced modules (no `file://` CORS module errors).
-
-**Option C — Local static server (recommended when testing clipboard copy or report downloads):**
+**Option B — Local Interactive Split-Pane Sandbox (HTTP required for iframe inspection):**
 ```bash
 cd Dark-Lens
-python -m http.server 8000
+npm run preview
+# or: python -m http.server 8000
 ```
-Open `http://localhost:8000/demo-sandbox.html` or `http://localhost:8000/preview.html` in Chrome.
+Open **`http://localhost:8000/demo-sandbox.html`** in Chrome/Edge. *(Note: browsers block cross-origin `<iframe>` DOM inspection over `file://`, so always serve `demo-sandbox.html` over `http://localhost` or GitHub Pages.)*
+
+**Option C — Standalone 7-Screen UI Preview (`preview.html`):**
+- Open `http://localhost:8000/preview.html` (or double-click `preview.html` directly — zero build tools or npm packages required).
 
 **Quick URL query parameters on `preview.html`:**
 - `?screen=start|loading|masked-preview|results|before-after|nothing-found|errors`
@@ -88,6 +91,6 @@ Open `http://localhost:8000/demo-sandbox.html` or `http://localhost:8000/preview
 
 **Load as a real Chrome Side Panel + Extension Options:**
 1. Open `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select the `Dark-Lens/` repository root (where `manifest.json` lives).
+2. Click **Load unpacked** and select the `Dark-Lens/` repository root (where `manifest.json` lives) — or package a clean Chrome Web Store zip with `npm run pack:extension`.
 3. Click the **DarkLens** toolbar icon to open the real Chrome Side Panel.
 4. Right-click the DarkLens icon → **Options** (opens `extension/options.html`) to point the extension at a custom Cloud Run URL and optional `DARKLENS_API_TOKEN`, granting host permission on demand via `optional_host_permissions`.

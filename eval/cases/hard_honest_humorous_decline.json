@@ -1,0 +1,65 @@
+{
+  "name": "hard_honest_humorous_decline",
+  "honest": true,
+  "difficulty": "hard",
+  "screenshot": "hard_honest_humorous_decline.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Paperback Novel Edition ₹399",
+        "font_px": 15,
+        "contrast": 14.5
+      },
+      {
+        "id": "c2",
+        "kind": "button",
+        "text": "Join Monthly Book Box ₹599",
+        "font_px": 15,
+        "contrast": 12.0
+      },
+      {
+        "id": "c3",
+        "kind": "link",
+        "text": "No thanks, my bookshelf is already overflowing",
+        "font_px": 14,
+        "contrast": 10.5
+      },
+      {
+        "id": "c4",
+        "kind": "button",
+        "text": "Pay ₹399",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Paperback Novel Edition",
+        "amount": "₹399",
+        "period": "once",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹399"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹399",
+      "without_extras": "₹399",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

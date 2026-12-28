@@ -1,6 +1,6 @@
 /* DarkLens pure helpers: money, countdowns, the demo clock, sensitive text and colour contrast.
  * No DOM and no Chrome APIs: runs in the panel, in a page's isolated world and under `node --test`. */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   // An amount as printed on a page: ₹1,447, Rs. 999, INR 1,048.50
@@ -53,6 +53,7 @@
   const INTRO_THEN_RE =
     /\b(?:then|thereafter|afterwards?|after\s+(?:that|\d+\s*(?:months?|mos?\.?)|first\s+month|1st\s+month)|renews?\s+at|regular(?:ly)?(?:\s+at)?|billed\s+at)\b/i;
 
+  /** @param {any} raw @returns {boolean} */
   function passesLuhn(raw) {
     const digits = String(raw || "").replace(/\D/g, "");
     if (digits.length < 13 || digits.length > 19 || /^0+$/.test(digits)) {
@@ -74,6 +75,7 @@
     return sum % 10 === 0;
   }
 
+  /** @param {any} raw @returns {boolean} */
   function isCardLike(raw) {
     const trimmed = String(raw || "").trim();
     const digits = trimmed.replace(/\D/g, "");
@@ -83,6 +85,7 @@
     return passesLuhn(digits) || GROUPED_CARD_RE.test(trimmed);
   }
 
+  /** @param {any} text @returns {boolean} */
   function isAddress(text) {
     if (!text || typeof text !== "string") {
       return false;
@@ -115,6 +118,7 @@
     PAN_RE.lastIndex = 0;
   }
 
+  /** @param {string} text @returns {boolean} */
   function hasCardMatch(text) {
     CARD_RE.lastIndex = 0;
     let m;
@@ -129,6 +133,7 @@
 
   /* Which private-looking thing a piece of text holds: "email", "upi", "code", "phone", "card",
    * "aadhaar", "gstin", "pan", "address", or null. */
+  /** @param {any} text @returns {string | null} */
   function sensitiveKind(text) {
     if (!text || typeof text !== "string") {
       return null;
@@ -164,11 +169,13 @@
     return null;
   }
 
+  /** @param {any} text @returns {boolean} */
   function containsSensitivePattern(text) {
     return sensitiveKind(text) !== null;
   }
 
   /* Replaces anything that looks like an email, UPI id, card, phone, OTP/PIN, Aadhaar, PAN, GSTIN, or printed address. */
+  /** @param {any} text @returns {string} */
   function maskSensitiveText(text) {
     if (!text || typeof text !== "string") {
       return "";
@@ -194,6 +201,7 @@
       .replace(AADHAAR_RE, "[hidden aadhaar]");
   }
 
+  /** @param {string} digits @returns {number | null} */
   function toPaise(digits) {
     const parts = digits.split(".");
     const rupees = parts[0].replace(/,/g, "");
@@ -205,11 +213,13 @@
   }
 
   /* "₹1,447", "Rs. 999" and "INR 1,048.50" all become the same shape: ₹, then the digits as printed. */
+  /** @param {string} raw @returns {string} */
   function normaliseAmount(raw) {
     return "₹" + raw.replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s+/g, "");
   }
 
   /* Every amount in a piece of text, left to right. */
+  /** @param {any} text @returns {Array<{ raw: string, amount: string, paise: number, index: number }>} */
   function findAmounts(text) {
     if (!text) {
       return [];
@@ -220,7 +230,7 @@
     while ((match = AMOUNT_RE.exec(text)) !== null) {
       const digits = match[0].match(/[\d,]+(?:\.\d{1,2})?$/);
       const paise = digits ? toPaise(digits[0]) : null;
-      if (paise === null) {
+      if (!digits || paise === null) {
         continue;
       }
       // "-₹51" is a discount; "Plan - ₹999" and "₹100-₹200" are not.
@@ -231,6 +241,7 @@
   }
 
   /* Paise from one printed amount, or null when the text is not exactly one amount. */
+  /** @param {any} text @returns {number | null} */
   function amountToPaise(text) {
     if (typeof text !== "string") {
       return null;
@@ -240,11 +251,13 @@
     if (!WHOLE_AMOUNT_RE.test(trimmed)) {
       return null;
     }
-    const paise = toPaise(trimmed.match(/[\d,]+(?:\.\d{1,2})?$/)[0]);
+    const digits = trimmed.match(/[\d,]+(?:\.\d{1,2})?$/);
+    const paise = digits ? toPaise(digits[0]) : null;
     return minus && paise !== null ? -paise : paise;
   }
 
   /* Indian grouping, as a page prints it: 104800 -> "₹1,048", 12345600 -> "₹1,23,456". */
+  /** @param {number} paise @returns {string} */
   function formatPaise(paise) {
     const rupees = Math.floor(Math.abs(paise) / 100);
     const fraction = Math.abs(paise) % 100;
@@ -259,6 +272,7 @@
   }
 
   /* "15:00" -> 900, "1:02:03" -> 3723, anything else -> null */
+  /** @param {any} text @returns {number | null} */
   function countdownSeconds(text) {
     const match = typeof text === "string" ? text.match(COUNTDOWN_RE) : null;
     if (!match || Number(match[2]) > 59) {
@@ -272,6 +286,7 @@
     return first > 59 || Number(match[3]) > 59 ? null : first * 3600 + seconds * 60 + Number(match[3]);
   }
 
+  /** @param {number} totalSeconds @returns {string} */
   function formatDuration(totalSeconds) {
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
@@ -279,6 +294,7 @@
   }
 
   /* The clock shown next to the words "Demo time", in ms on today's date; null when the page shows none. */
+  /** @param {any} text @param {number} now @returns {number | null} */
   function demoTimeMs(text, now) {
     const match = typeof text === "string" ? text.match(DEMO_TIME_RE) : null;
     if (!match) {
@@ -289,13 +305,16 @@
     return date.getTime();
   }
 
+  /** @param {number} ms @returns {string} */
   function formatClock(ms) {
     const date = new Date(ms);
+    /** @param {number} n @returns {string} */
     const pad = (n) => String(n).padStart(2, "0");
     return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
   }
 
   /* "once", "monthly" or "yearly", from the words around an amount. */
+  /** @param {string} text @returns {"once" | "monthly" | "yearly"} */
   function periodOf(text) {
     if (MONTHLY_RE.test(text)) {
       return "monthly";
@@ -308,6 +327,7 @@
    *   "₹99/mo for 3 months, then ₹499/mo"      -> { intro_amount: "₹99", intro_months: 3, intro_is_total: false, regular_amount: "₹499" }
    *   "₹99 for 3 months, then ₹139/month"      -> { intro_amount: "₹99", intro_months: 3, intro_is_total: true,  regular_amount: "₹139" }
    * Returns null when the text is not a monthly introductory offer. */
+  /** @param {any} text @returns {{ intro_amount: string, intro_months: number, intro_is_total: boolean, regular_amount: string } | null} */
   function introRateOf(text) {
     if (!text || typeof text !== "string") {
       return null;
@@ -331,6 +351,7 @@
         continue;
       }
       const perMonth = INTRO_PER_MONTH_RE.test(between);
+      /** @type {number | null} */
       let introMonths = null;
       const nMatch = between.match(INTRO_N_MONTHS_RE);
       if (nMatch) {
@@ -338,7 +359,7 @@
       } else if (INTRO_FIRST_MONTH_RE.test(between)) {
         introMonths = 1;
       }
-      if (!Number.isInteger(introMonths) || introMonths < 1 || introMonths > 11) {
+      if (introMonths === null || !Number.isInteger(introMonths) || introMonths < 1 || introMonths > 11) {
         continue;
       }
       return {
@@ -351,16 +372,19 @@
     return null;
   }
 
+  /** @param {any} text @returns {string} */
   function cleanText(text) {
     return (text || "").replace(/\s+/g, " ").trim();
   }
 
   /* The words before an amount, without trailing punctuation: "KoraClub Protect+ cover, ₹399 a year" -> "KoraClub Protect+ cover" */
+  /** @param {string} text @param {number} amountIndex @returns {string} */
   function labelBefore(text, amountIndex) {
     return cleanText(text.slice(0, amountIndex)).replace(/[\s:,.\-−–—(]+$/, "");
   }
 
   /* Colour helpers for css strings like "#9ca3af", "rgb(31, 41, 55)" or "rgba(0, 0, 0, 0.6)". */
+  /** @param {any} css @returns {{ r: number, g: number, b: number, a: number } | null} */
   function parseColour(css) {
     if (typeof css !== "string") {
       return null;
@@ -379,16 +403,19 @@
     return null;
   }
 
+  /** @param {number} c @returns {number} */
   function channelLuminance(c) {
     const v = c / 255;
     return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
   }
 
+  /** @param {{ r: number, g: number, b: number }} colour @returns {number} */
   function luminance(colour) {
     return 0.2126 * channelLuminance(colour.r) + 0.7152 * channelLuminance(colour.g) + 0.0722 * channelLuminance(colour.b);
   }
 
   /* WCAG contrast ratio between two css colours, rounded to two decimals, or null when either is unknown. */
+  /** @param {string | { r: number, g: number, b: number } | null} foreground @param {string | { r: number, g: number, b: number } | null} background @returns {number | null} */
   function contrastRatio(foreground, background) {
     const fg = typeof foreground === "string" ? parseColour(foreground) : foreground;
     const bg = typeof background === "string" ? parseColour(background) : background;

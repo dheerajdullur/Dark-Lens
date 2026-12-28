@@ -9,6 +9,9 @@ __pycache__
 *.pyc
 node_modules
 chrome
+dist
+scripts
+deploy
 assets
 demo
 demo-sandbox*

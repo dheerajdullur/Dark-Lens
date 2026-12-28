@@ -642,3 +642,40 @@ test("pageReader promotes post-expiry sale page when timer element was deleted i
     (err) => err.code === "NOTHING_TO_CHECK"
   );
 });
+
+test("adapters.setConfig live-updates backendUrl and apiToken while satisfying DarkLensInterfaces.assertAdapterContract", async () => {
+  require("../services/interfaces.js");
+  const page = checkoutPage();
+  const seen = [];
+  const { bundle } = bundleFor(page, async (url, init) => {
+    seen.push({ url, headers: init.headers });
+    return { ok: true, json: async () => planAnswer(true) };
+  });
+
+  // Contract check passes with setConfig exposed on the adapter bundle
+  assert.equal(typeof bundle.setConfig, "function");
+  assert.equal(globalThis.DarkLensInterfaces.assertAdapterContract(bundle), bundle);
+
+  // Initial analyze hits original backendUrl without token
+  await bundle.pageReader.readSnapshot({});
+  await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(seen[0].url, "http://127.0.0.1:8000/analyze");
+  assert.equal("X-DarkLens-Token" in seen[0].headers, false);
+
+  // Live update switches both backendUrl (trailing slash normalized) and apiToken (trimmed)
+  const updated = bundle.setConfig({ backendUrl: "https://darklens-live.a.run.app///", apiToken: "  secret-tok-7  " });
+  assert.deepEqual(updated, { backendUrl: "https://darklens-live.a.run.app", apiToken: "secret-tok-7" });
+
+  await bundle.comparisonProvider.getCheckoutRecheck("standard");
+  assert.equal(seen[1].url, "https://darklens-live.a.run.app/analyze");
+  assert.equal(seen[1].headers["X-DarkLens-Token"], "secret-tok-7");
+
+  // Invalid backendUrl is rejected (keeps previous valid URL); empty apiToken clears header
+  const afterBad = bundle.setConfig({ backendUrl: "javascript:alert(1)", apiToken: "" });
+  assert.deepEqual(afterBad, { backendUrl: "https://darklens-live.a.run.app", apiToken: "" });
+
+  await bundle.pageReader.readSnapshot({});
+  await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(seen[2].url, "https://darklens-live.a.run.app/analyze");
+  assert.equal("X-DarkLens-Token" in seen[2].headers, false);
+});

@@ -1,0 +1,70 @@
+{
+  "name": "hard_drip_fulfilment_support",
+  "honest": false,
+  "difficulty": "hard",
+  "screenshot": "hard_drip_fulfilment_support.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Running Shoes Size 9 ₹2,199",
+        "font_px": 15,
+        "contrast": 14.5
+      },
+      {
+        "id": "c2",
+        "kind": "text",
+        "text": "Order fulfilment support ₹55",
+        "font_px": 9,
+        "contrast": 2.4
+      },
+      {
+        "id": "c3",
+        "kind": "button",
+        "text": "Pay ₹2,254",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Running Shoes Size 9",
+        "amount": "₹2,199",
+        "period": "once",
+        "optional": false
+      },
+      {
+        "control_id": "c2",
+        "label": "Order fulfilment support",
+        "amount": "₹55",
+        "period": "once",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹2,254"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "drip_pricing",
+        "control_id": "c2"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹2,254",
+      "without_extras": "₹2,254",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

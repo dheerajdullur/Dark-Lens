@@ -5,7 +5,7 @@
  * development and standalone browser-tab preview. No live store, real user,
  * or backend API is accessed.
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const { ASSESSMENT, VERIFICATION, ERROR_KINDS, SCHEMA_VERSION } =

@@ -1,0 +1,63 @@
+{
+  "name": "hard_urgency_midnight_price_lock",
+  "honest": false,
+  "difficulty": "hard",
+  "screenshot": "hard_urgency_midnight_price_lock.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Espresso Coffee Machine ₹11,999",
+        "font_px": 15,
+        "contrast": 14.5
+      },
+      {
+        "id": "c2",
+        "kind": "text",
+        "text": "Midnight price lock — Valid through 31 March",
+        "font_px": 14,
+        "contrast": 10.5
+      },
+      {
+        "id": "c3",
+        "kind": "button",
+        "text": "Pay ₹11,999",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Espresso Coffee Machine",
+        "amount": "₹11,999",
+        "period": "once",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹11,999"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "false_urgency",
+        "control_id": "c2"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹11,999",
+      "without_extras": "₹11,999",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

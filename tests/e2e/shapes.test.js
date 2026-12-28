@@ -10,7 +10,9 @@ const path = require("node:path");
 const { Browser, findChrome } = require("./cdp.js");
 
 const CORE = path.resolve(__dirname, "../../extension/core");
-const SCRIPTS = ["parse.js", "extract.js"].map((name) => fs.readFileSync(path.join(CORE, name), "utf8"));
+const SCRIPTS = ["parse.js", "domWalk.js", "piiRegions.js", "extract.js"].map((name) =>
+  fs.readFileSync(path.join(CORE, name), "utf8")
+);
 const CHROME = findChrome();
 
 function skipReason() {

@@ -14,7 +14,7 @@ const mask = require("../extension/core/mask.js");
 const storeModule = require("../extension/core/store.js");
 const api = require("../extension/core/api.js");
 const optionsModule = require("../extension/options.js");
-require("../extension/core/tabReader.js");
+const tabReader = require("../extension/core/tabReader.js");
 
 const salePage = {
   page_type: "sale",
@@ -467,10 +467,17 @@ test("extract.js: NON_TOTAL_RE, multi-amount lines, intro rates, offer ended, ar
           { display: "block", visibility: "visible", opacity: "1", fontSize: "14px", color: "rgb(31, 41, 55)", backgroundColor: "rgb(255, 255, 255)", textDecorationLine: "none" },
           attrs._style || {}
         );
+        this._before = attrs._before;
         this._rect = attrs._rect || { left: 10, top: 10 + ++seq * 20, width: 220, height: 24, right: 230, bottom: 34 + seq * 20 };
         for (const child of children) {
           this.append(child);
         }
+      }
+      get previousElementSibling() {
+        if (!this.parentElement) return null;
+        const siblings = this.parentElement.childNodes.filter((n) => n.nodeType === Node.ELEMENT_NODE);
+        const idx = siblings.indexOf(this);
+        return idx > 0 ? siblings[idx - 1] : null;
       }
       append(child) {
         const node = typeof child === "string" ? new MockText(child) : child;
@@ -563,12 +570,14 @@ test("extract.js: NON_TOTAL_RE, multi-amount lines, intro rates, offer ended, ar
       document: doc,
       window: { innerWidth: 1200, innerHeight: 800 },
       location: { href: "https://shop.in/checkout" },
-      getComputedStyle: (el) => el._style,
+      getComputedStyle: (el, pseudo) => (pseudo === "::before" ? { content: el._before || "none" } : el._style),
       DarkLensParse: parse
     };
     sandbox.globalThis = sandbox;
-    const extractSrc = fs.readFileSync(path.join(__dirname, "../extension/core/extract.js"), "utf8");
-    vm.runInNewContext(extractSrc, sandbox);
+    for (const file of ["domWalk.js", "piiRegions.js", "extract.js"]) {
+      const src = fs.readFileSync(path.join(__dirname, "../extension/core/", file), "utf8");
+      vm.runInNewContext(src, sandbox);
+    }
     return JSON.parse(JSON.stringify(sandbox.darklens.describe()));
   }
 
@@ -833,4 +842,338 @@ test("sidepanel-boot.js: boots without DarkLensHarness, loads config, wires onOp
   // Switching active tab in own window resets to start
   onActivatedFn({ tabId: 78, windowId: 10 });
   assert.equal(goToCalls.length, 3);
+});
+
+test("tabReader.PAGE_FILES injects modular extractor scripts in exact dependency order, and CommonJS fallback loads cleanly", () => {
+  assert.deepEqual(tabReader.PAGE_FILES, [
+    "core/parse.js",
+    "core/domWalk.js",
+    "core/piiRegions.js",
+    "core/highlight.js",
+    "core/extract.js"
+  ]);
+
+  // Verify standalone CommonJS fallback in extract.js without pre-requiring domWalk.js or piiRegions.js
+  const prevDomWalk = globalThis.DarkLensDomWalk;
+  const prevPiiRegions = globalThis.DarkLensPiiRegions;
+  const prevDarklens = globalThis.darklens;
+  const extractPath = require.resolve("../extension/core/extract.js");
+  delete globalThis.DarkLensDomWalk;
+  delete globalThis.DarkLensPiiRegions;
+  delete globalThis.darklens;
+  delete require.cache[extractPath];
+  try {
+    const loaded = require("../extension/core/extract.js");
+    assert.equal(typeof loaded.describe, "function");
+    assert.equal(typeof loaded.timer, "function");
+    assert.equal(typeof loaded.regions, "function");
+    assert.equal(typeof loaded.highlight, "function");
+    assert.equal(typeof loaded.clearHighlight, "function");
+    assert.ok(globalThis.DarkLensDomWalk && typeof globalThis.DarkLensDomWalk.createDomContext === "function");
+    assert.ok(globalThis.DarkLensPiiRegions && typeof globalThis.DarkLensPiiRegions.measurePrivateRegions === "function");
+  } finally {
+    delete require.cache[extractPath];
+    if (prevDomWalk === undefined) delete globalThis.DarkLensDomWalk;
+    else globalThis.DarkLensDomWalk = prevDomWalk;
+    if (prevPiiRegions === undefined) delete globalThis.DarkLensPiiRegions;
+    else globalThis.DarkLensPiiRegions = prevPiiRegions;
+    if (prevDarklens === undefined) delete globalThis.darklens;
+    else globalThis.darklens = prevDarklens;
+  }
+});
+
+test("domWalk.js + extract.js: CSS ::before currency symbols (₹, \\20b9, \\u20b9, Rs. , INR) on line items, split prices, coupons, add-ons, totals, and sale pages", () => {
+  const domWalk = require("../extension/core/domWalk.js");
+  assert.equal(domWalk.parsePseudoCurrency('"₹"'), "₹");
+  assert.equal(domWalk.parsePseudoCurrency("'₹'"), "₹");
+  assert.equal(domWalk.parsePseudoCurrency('"\\20b9"'), "₹");
+  assert.equal(domWalk.parsePseudoCurrency('"\\20b9 "'), "₹");
+  assert.equal(domWalk.parsePseudoCurrency('"\\u20b9"'), "₹");
+  assert.equal(domWalk.parsePseudoCurrency("'Rs. '"), "Rs. ");
+  assert.equal(domWalk.parsePseudoCurrency('"INR "'), "INR ");
+  assert.equal(domWalk.parsePseudoCurrency("none"), "");
+  assert.equal(domWalk.parsePseudoCurrency("normal"), "");
+  assert.equal(domWalk.parsePseudoCurrency(""), "");
+  assert.equal(domWalk.parsePseudoCurrency('"• "'), "");
+  assert.equal(domWalk.parsePseudoCurrency('"$"'), "");
+
+  function runPseudoExtract(buildDom, { throwOnBefore = false } = {}) {
+    const Node = { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_POSITION_PRECEDING: 2 };
+    let seq = 0;
+
+    class MockText {
+      constructor(data) {
+        this.nodeType = Node.TEXT_NODE;
+        this.data = data;
+        this.childNodes = [];
+        this.parentNode = null;
+        this.parentElement = null;
+        this._rect = { left: 10, top: 10 + ++seq * 18, width: 120, height: 16, right: 130, bottom: 26 + seq * 18 };
+      }
+      getRootNode() { return doc; }
+    }
+
+    class MockEl {
+      constructor(tag, attrs = {}, children = []) {
+        this.nodeType = Node.ELEMENT_NODE;
+        this.tagName = tag.toUpperCase();
+        this.attrs = Object.assign({}, attrs);
+        this.id = attrs.id || "";
+        this.type = attrs.type || "";
+        this.checked = typeof attrs.checked === "boolean" ? attrs.checked : undefined;
+        this.childNodes = [];
+        this.parentNode = null;
+        this.parentElement = null;
+        this.isConnected = true;
+        this._before = attrs._before;
+        this._style = Object.assign(
+          { display: "block", visibility: "visible", opacity: "1", fontSize: "14px", color: "rgb(31, 41, 55)", backgroundColor: "rgb(255, 255, 255)", textDecorationLine: "none" },
+          attrs._style || {}
+        );
+        this._rect = attrs._rect || { left: 10, top: 10 + ++seq * 20, width: 220, height: 24, right: 230, bottom: 34 + seq * 20 };
+        for (const child of children) this.append(child);
+      }
+      get previousElementSibling() {
+        if (!this.parentElement) return null;
+        const siblings = this.parentElement.childNodes.filter((n) => n.nodeType === Node.ELEMENT_NODE);
+        const idx = siblings.indexOf(this);
+        return idx > 0 ? siblings[idx - 1] : null;
+      }
+      append(child) {
+        const node = typeof child === "string" ? new MockText(child) : child;
+        node.parentNode = this;
+        node.parentElement = this;
+        this.childNodes.push(node);
+        return this;
+      }
+      getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? String(this.attrs[name]) : null; }
+      getBoundingClientRect() { return this._rect; }
+      getRootNode() { return doc; }
+      matches(selector) {
+        return selector.split(",").map((s) => s.trim()).some((part) => {
+          if (part === "a, button") return this.tagName === "A" || this.tagName === "BUTTON";
+          if (part === "a[href]") return this.tagName === "A" && Boolean(this.attrs.href);
+          if (part === "input[type=checkbox]") return this.tagName === "INPUT" && this.type === "checkbox";
+          if (part === "input[type=radio]") return this.tagName === "INPUT" && this.type === "radio";
+          if (part.startsWith("input:not(")) return this.tagName === "INPUT" && !["checkbox", "radio", "hidden", "submit", "button", "reset"].includes(this.type);
+          if (part.startsWith("[")) return false;
+          return this.tagName === part.toUpperCase();
+        });
+      }
+      closest(selector) {
+        for (let node = this; node; node = node.parentElement) {
+          if (node.matches(selector)) return node;
+        }
+        return null;
+      }
+      compareDocumentPosition(other) {
+        const order = [];
+        const visit = (n) => { order.push(n); if (n.childNodes) n.childNodes.forEach(visit); };
+        visit(doc.body);
+        return order.indexOf(other) < order.indexOf(this) ? Node.DOCUMENT_POSITION_PRECEDING : 0;
+      }
+    }
+
+    const doc = {
+      title: "Pseudo Shop",
+      hidden: false,
+      body: new MockEl("body"),
+      createRange() {
+        let target = null;
+        return { selectNodeContents(n) { target = n; }, getClientRects() { return target ? [target._rect] : []; } };
+      }
+    };
+    const h = (tag, attrs, children) => new MockEl(tag, attrs, children);
+    buildDom(doc.body, h);
+
+    let beforeLookups = 0;
+    const sandbox = {
+      Node,
+      HTMLElement: MockEl,
+      document: doc,
+      window: { innerWidth: 1200, innerHeight: 800 },
+      location: { href: "https://shop.in/checkout-css" },
+      getComputedStyle: (el, pseudo) => {
+        if (pseudo === "::before") {
+          beforeLookups++;
+          if (throwOnBefore) throw new Error("pseudo unsupported");
+          return { content: el._before || "none" };
+        }
+        return el._style;
+      },
+      DarkLensParse: parse
+    };
+    sandbox.globalThis = sandbox;
+    for (const file of ["domWalk.js", "piiRegions.js", "extract.js"]) {
+      vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../extension/core/", file), "utf8"), sandbox);
+    }
+    const result = JSON.parse(JSON.stringify(sandbox.darklens.describe()));
+    return { result, sandbox, beforeLookups };
+  }
+
+  // 1. Checkout with CSS ::before currencies on line items (₹, \20b9, Rs. ), split paise, coupon, checkbox add-on, and total
+  const { result: checkout } = runPseudoExtract((body, h) => {
+    body.append(
+      h("section", {}, [
+        h("div", {}, [h("span", {}, ["Desk Lamp"]), h("span", { _before: '"₹"' }, ["1,499"])]),
+        h("div", {}, [h("span", {}, ["Shipping fee"]), h("span", { _before: '"\\20b9"' }, [h("b", {}, ["99"]), h("b", {}, [".50"])])]),
+        h("div", {}, [h("span", {}, ["Coupon SAVE50"]), h("b", {}, ["-"]), h("span", { _before: "'Rs. '" }, ["50"])]),
+        h("label", {}, [
+          h("input", { type: "checkbox", checked: true }),
+          "Protect+ cover ",
+          h("span", { _before: '"INR "' }, ["399"])
+        ]),
+        h("div", {}, [h("strong", {}, ["Total due today"]), h("strong", { _before: '"\\u20b9"' }, ["1,947.50"])])
+      ])
+    );
+  });
+
+  assert.equal(checkout.page_type, "checkout");
+  assert.equal(checkout.displayed_total, "₹1,947.50", "total row with CSS ::before \\u20b9 extracted cleanly");
+  assert.deepEqual(
+    checkout.lines.map((l) => [l.label, l.amount, l.optional]),
+    [
+      ["Desk Lamp", "₹1,499", false],
+      ["Shipping fee", "₹99.50", false],
+      ["Coupon SAVE50", "-₹50", false],
+      ["Protect+ cover", "₹399", true]
+    ]
+  );
+
+  // 2. Sale page with CSS ::before currency on main price + verify WeakMap caching in pseudoPrefixCache
+  const { result: sale, sandbox: saleSandbox, beforeLookups: initialLookups } = runPseudoExtract((body, h) => {
+    body.append(h("p", {}, ["Sale ends in ", h("span", {}, ["14:59"])]));
+    body.append(h("span", { id: "sale-price", _before: "'Rs. '", _style: { fontSize: "28px" } }, ["799"]));
+  });
+  assert.equal(sale.page_type, "sale");
+  assert.equal(sale.price, "₹799");
+  assert.equal(sale.timer_seconds, 899);
+  const domCtx = saleSandbox.DarkLensDomWalk.createDomContext();
+  const priceSpan = saleSandbox.document.body.childNodes[1];
+  assert.equal(domCtx.pseudoCurrencyPrefix(priceSpan), "Rs. ");
+  assert.equal(domCtx.pseudoPrefixCache.get(priceSpan), "Rs. ", "cached in WeakMap pseudoPrefixCache");
+  assert.equal(domCtx.textOf(priceSpan), "Rs. 799");
+  assert.ok(initialLookups > 0);
+
+  // 3. Environment where getComputedStyle(el, "::before") throws degrades safely without crashing
+  const { result: safeFallback } = runPseudoExtract(
+    (body, h) => {
+      body.append(h("div", {}, [h("p", {}, ["Book ₹500"]), h("p", {}, ["Total ₹500"])]));
+    },
+    { throwOnBefore: true }
+  );
+  assert.equal(safeFallback.page_type, "checkout");
+  assert.equal(safeFallback.displayed_total, "₹500");
+});
+
+test("sidepanel-boot.js: chrome.storage.onChanged live hot-reload updates backendUrl/apiToken on sync only and shows notice", async () => {
+  const bootSrc = fs.readFileSync(path.join(__dirname, "../extension/sidepanel-boot.js"), "utf8");
+  const setConfigCalls = [];
+  const notices = [];
+  let onStorageChanged = null;
+
+  const mockConfig = {
+    DEFAULT_BACKEND_URL: "http://127.0.0.1:8000",
+    backendUrl: "http://127.0.0.1:8000",
+    apiToken: "",
+    normalizeBackendUrl: config.normalizeBackendUrl,
+    async load() {
+      return { backendUrl: this.backendUrl, apiToken: this.apiToken };
+    }
+  };
+
+  const sandbox = {
+    URL,
+    URLSearchParams,
+    Promise,
+    window: {
+      location: { protocol: "chrome-extension:", search: "" },
+      DarkLensConfig: mockConfig,
+      DarkLensAdapters: {
+        create() {
+          return {
+            isMock: false,
+            setConfig(patch) {
+              setConfigCalls.push(patch);
+            }
+          };
+        }
+      },
+      DarkLensApp: {
+        createController() {
+          return {
+            init() {},
+            actions: {
+              goToScreen() {},
+              showNotice(msg) {
+                notices.push(msg);
+              }
+            }
+          };
+        }
+      }
+    },
+    document: {
+      body: { classList: { add() {} } },
+      getElementById() { return {}; }
+    },
+    chrome: {
+      runtime: { id: "ext-id" },
+      windows: { getCurrent: async () => ({ id: 1 }) },
+      tabs: {
+        query: async () => [{ id: 11, windowId: 1, url: "https://shop.in/checkout" }],
+        onActivated: { addListener() {} },
+        onUpdated: { addListener() {} }
+      },
+      storage: {
+        onChanged: {
+          addListener(fn) {
+            onStorageChanged = fn;
+          }
+        }
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bootSrc, sandbox);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(typeof onStorageChanged, "function", "subscribed to chrome.storage.onChanged");
+
+  // 1. Ignores areaName === "local"
+  onStorageChanged({ backendUrl: { newValue: "https://ignored.run.app" } }, "local");
+  assert.equal(setConfigCalls.length, 0, "local storage writes never trigger adapter config update");
+  assert.equal(notices.length, 0);
+  assert.equal(mockConfig.backendUrl, "http://127.0.0.1:8000");
+
+  // 2. Ignores unrelated sync keys
+  onStorageChanged({ someOtherPref: { newValue: true } }, "sync");
+  assert.equal(setConfigCalls.length, 0);
+  assert.equal(notices.length, 0);
+
+  // 3. Updates backendUrl and apiToken on areaName === "sync" and displays notice
+  onStorageChanged(
+    {
+      backendUrl: { oldValue: "http://127.0.0.1:8000", newValue: "https://darklens-prod.a.run.app///" },
+      apiToken: { oldValue: "", newValue: "  tok_live_42  " }
+    },
+    "sync"
+  );
+  assert.equal(mockConfig.backendUrl, "https://darklens-prod.a.run.app");
+  assert.equal(mockConfig.apiToken, "tok_live_42");
+  assert.deepEqual(Object.assign({}, setConfigCalls[0]), { backendUrl: "https://darklens-prod.a.run.app", apiToken: "tok_live_42" });
+  assert.deepEqual(notices, ["Backend settings updated"]);
+
+  // 4. Invalid backendUrl in sync storage falls back to DEFAULT_BACKEND_URL cleanly while keeping apiToken
+  onStorageChanged({ backendUrl: { newValue: "javascript:alert(1)" } }, "sync");
+  assert.equal(mockConfig.backendUrl, "http://127.0.0.1:8000");
+  assert.equal(mockConfig.apiToken, "tok_live_42");
+  assert.deepEqual(Object.assign({}, setConfigCalls[1]), { backendUrl: "http://127.0.0.1:8000", apiToken: "tok_live_42" });
+  assert.equal(notices.length, 2);
+
+  // 5. Clearing apiToken only preserves backendUrl and clears token
+  onStorageChanged({ apiToken: { newValue: "" } }, "sync");
+  assert.equal(mockConfig.backendUrl, "http://127.0.0.1:8000");
+  assert.equal(mockConfig.apiToken, "");
+  assert.deepEqual(Object.assign({}, setConfigCalls[2]), { backendUrl: "http://127.0.0.1:8000", apiToken: "" });
 });

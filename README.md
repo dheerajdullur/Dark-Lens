@@ -16,12 +16,26 @@ A local-first Chrome Manifest V3 Side Panel and stateless Python verification ba
 
 ---
 
+## Visual Showcase
+
+| Masked Preview (`#111827` PII Redaction) | Grounded Findings & Fair Path | Before & After Delta Recheck |
+| :---: | :---: | :---: |
+| ![DarkLens Masked Preview](docs/media/masked-preview.png) | ![DarkLens Grounded Findings](docs/media/grounded-findings.png) | ![DarkLens Before & After Delta](docs/media/before-after-delta.png) |
+
+### Interactive Split-Pane Sandbox (`demo-sandbox.html`)
+
+![DarkLens Interactive Split-Pane Sandbox Overview](docs/media/sandbox-overview.png)
+
+*(Regenerate these screenshots locally at any time with `node scripts/capture-readme-media.mjs`.)*
+
+---
+
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph EXT["Chrome MV3 Side Panel (Local-First)"]
-        EX["extract.js + parse.js\n(DOM, Shadow DOM, Split ₹, WCAG Contrast)"]
+        EX["parse.js + domWalk.js + piiRegions.js + extract.js\n(DOM, Shadow DOM, Split/CSS ::before ₹, WCAG Contrast)"]
         MK["mask.js\n(Opaque #111827 PII Masking)"]
         PV["Masked Preview\n(Shopper Consent / Local-Only)"]
         UI["Side Panel UI + exportReport.js\n(Findings, Fair Path, JSON/HTML Export)"]
@@ -29,8 +43,8 @@ flowchart LR
     end
 
     subgraph API["Stateless FastAPI Backend (Python 3.12)"]
-        BL["ASGI BodyLimitMiddleware\n(5 MiB Stream Cap)"]
-        AR["AuthAndRateLimitMiddleware\n(Token Auth + Per-IP Rate Limit)"]
+        BL["ASGI BodyLimitMiddleware\n(5 MiB Stream Cap + JSON/Encoding Guards)"]
+        AR["AuthAndRateLimitMiddleware\n(Token Auth + In-Memory / Redis Rate Limit + TRUST_PROXY_HOPS)"]
         MN["money.py\n(Integer Paise & Intro Rates)"]
         TM["timer.py\n(Grace-Window State Machine)"]
         GM["gemini_client.py\n(3.5s Text Hedge + store=False + ground_findings)"]
@@ -52,61 +66,68 @@ See [`docs/README.md`](docs/README.md) and the Architecture Decision Records in 
 
 ## Zero-Install Interactive Sandbox
 
-Try DarkLens immediately in any browser **with zero Python, Node, or API keys**:
+Try DarkLens immediately **with zero backend setup or API keys**:
 
-- **Interactive Split-Pane Sandbox:** Open [`demo-sandbox.html`](demo-sandbox.html) locally (or host the repository via GitHub Pages and visit `demo-sandbox.html`) to test simulated Indian checkout and countdown flows side-by-side with the DarkLens side panel.
-- **Standalone 7-Screen UI Preview:** Open [`preview.html`](preview.html) to inspect all 7 side-panel screens across `320px–420px` widths (see [`UI.md`](UI.md)).
+- **Live GitHub Pages Demo:** Open **[https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html](https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html)** directly in any modern browser (published via [`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
+- **Run Locally Over HTTP:** Start a local static server and open `http://localhost:8000/demo-sandbox.html`:
+  ```bash
+  npm run preview
+  # or: python -m http.server 8000
+  ```
+  > **Why HTTP instead of double-clicking `demo-sandbox.html`?** Browsers treat `file://` pages as opaque cross-origin documents and block the sandbox from injecting the real `extension/core/` DOM extractor into the demo store `<iframe>`. Serving over `http://localhost:8000` enables live same-origin iframe inspection.
+- **Standalone 7-Screen UI Preview:** Visit `http://localhost:8000/preview.html` (or open [`preview.html`](preview.html) directly) to inspect all 7 side-panel screens across `320px–420px` widths (see [`UI.md`](UI.md)).
 
 ---
 
 ## Quickstart
 
-Requirements: **Python 3.12+**, **Node.js 22+** (for tests), **Google Chrome**, and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+Requirements: **Python 3.12+**, **Node.js 22+**, **Google Chrome**, and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
-### Windows (PowerShell)
+### 1. Install Dependencies
 
+**Windows (PowerShell):**
 ```powershell
-# 1. Clone and create a virtual environment
 git clone https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-
-# 2. Start the backend (leave this terminal open)
 $env:GEMINI_API_KEY = "paste-your-key-here"
-.venv\Scripts\python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
-
-# 3. In a second terminal, start the synthetic demo shops
-.venv\Scripts\python -m demo.server
 ```
 
-### macOS / Linux (bash / zsh)
-
+**macOS / Linux (bash / zsh):**
 ```bash
-# 1. Clone and create a virtual environment
 git clone https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
-
-# 2. Start the backend (leave this terminal open)
 export GEMINI_API_KEY="paste-your-key-here"
-.venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
-
-# 3. In a second terminal, start the synthetic demo shops
-.venv/bin/python -m demo.server
 ```
 
-Verify the backend at `http://127.0.0.1:8000/healthz` (`"status": "ok"`, `"gemini": true`) and open the demo shops at `http://127.0.0.1:8080/`.
+### 2. Start Backend + Demo Shops (Single Command)
 
-### Load the Chrome Extension
+```bash
+npm run dev
+```
 
+`scripts/dev.mjs` automatically discovers your `.venv` Python, launches both the FastAPI backend (`http://127.0.0.1:8000/healthz`, OpenAPI at `/docs`) and the synthetic demo shops (`http://127.0.0.1:8080/`) with prefixed `[backend]` / `[demo]` logs, and terminates both cleanly on `Ctrl+C`.
+
+*(Prefer running them separately? Run `uvicorn backend.app:app --host 127.0.0.1 --port 8000` in terminal 1 and `python -m demo.server` in terminal 2.)*
+
+### 3. Load or Package the Chrome Extension
+
+**Load unpacked (development):**
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Click **Load unpacked** and select the `Dark-Lens/` folder (the root containing `manifest.json`).
 3. Pin **DarkLens** to the toolbar and click its icon while viewing a demo page.
 4. *(Optional — Cloud Run / custom server)* Right-click the DarkLens icon → **Options** (`extension/options.html`) to set a custom backend URL and optional `DARKLENS_API_TOKEN`. Chrome requests host permission for your custom origin on demand via `optional_host_permissions`.
 
-### Try the Synthetic Demo Shops (`http://127.0.0.1:8080/`)
+**Build a Chrome Web Store `.zip` archive (zero npm dependencies):**
+```bash
+npm run pack:extension
+```
+Writes `dist/darklens-extension-v0.2.0.zip` containing ONLY production MV3 files (`manifest.json`, `assets/icons/`, `extension/`, production `ui/`, and `services/types.js` + `services/interfaces.js`) and verifies zero dev/mock/backend/test files entered the archive.
+
+### 4. Try the Synthetic Demo Shops (`http://127.0.0.1:8080/`)
 
 | Page | Steps | Expected Result |
 |---|---|---|
@@ -119,13 +140,25 @@ Verify the backend at `http://127.0.0.1:8000/healthz` (`"status": "ok"`, `"gemin
 
 ---
 
+## Deploying to Google Cloud Run
+
+Ready-to-deploy production infrastructure lives in [`deploy/cloudrun.md`](deploy/cloudrun.md) and [`deploy/service.yaml`](deploy/service.yaml):
+
+- Non-root container built from [`Dockerfile`](Dockerfile) (supports pinned `requirements.lock` when present, falling back to `requirements.txt`, zero dev/test packages).
+- Secret Manager wiring for `GEMINI_API_KEY` and `DARKLENS_API_TOKEN`, plus `/readyz` startup and `/healthz` liveness probes.
+- Right-to-left proxy hop extraction (`TRUST_PROXY_HEADERS=1`, `TRUST_PROXY_HOPS=1` behind Cloud Run GFE or `2` behind External ALB + Cloud Armor) so attacker-supplied leftmost `X-Forwarded-For` values cannot spoof per-IP buckets.
+- Optional shared Redis rate limiting across multiple Cloud Run instances via `RATE_LIMIT_REDIS_URL` (`backend/ratelimit.py` → `RedisRateLimiter` with fail-open resilience).
+- Copy-pasteable `gcloud run deploy`, Cloud Armor guidance, and `extension/options.html` pairing steps in [`deploy/cloudrun.md`](deploy/cloudrun.md).
+
+---
+
 ## HTTP API Contract
 
 Every HTTP response includes an `X-Request-ID` header for structured log correlation (request bodies and page text are never logged). Interactive OpenAPI docs are available at `GET /docs`.
 
 ### `GET /healthz`
 
-Liveness probe used by local checks and the container `HEALTHCHECK`.
+Liveness probe used by local checks, Cloud Run, and the container `HEALTHCHECK`.
 
 ```json
 {
@@ -137,7 +170,7 @@ Liveness probe used by local checks and the container `HEALTHCHECK`.
 
 ### `GET /readyz`
 
-Readiness probe exposing model and authentication status.
+Startup/readiness probe exposing model and authentication status.
 
 ```json
 {
@@ -161,7 +194,7 @@ Runs deterministic money verification (`page_type: "checkout"`), deterministic c
 - Max request body: `5 MiB` (enforced by pure ASGI streaming `BodyLimitMiddleware` → `413`)
 - Max screenshot: `4 MiB` decoded PNG/JPEG (`422` if invalid base64, non-PNG/JPEG, or oversized)
 - Max controls: `500`; max lines: `100`
-- Status codes: `400` invalid `Content-Length`, `401` missing/invalid API token, `413` body > 5 MiB, `422` Pydantic validation error, `429` per-IP rate limit exceeded. All error responses include CORS headers.
+- Status codes: `400` invalid `Content-Length`, `401` missing/invalid API token, `413` body > 5 MiB, `415` unsupported `Content-Encoding` or non-JSON `Content-Type`, `422` Pydantic validation error, `429` per-IP rate limit exceeded. All error responses include CORS headers.
 
 **Request Schema (`AnalyzeRequest`):**
 
@@ -260,13 +293,13 @@ Runs deterministic money verification (`page_type: "checkout"`), deterministic c
 | **Zero-text sale payloads** | On sale countdown checks (`use_gemini: false`), `screenshot` is `null` and `controls` is `[]` — zero visible page copy leaves the browser. | Only timestamps, countdown seconds, `has_timer`, and price string are sent. |
 | **Non-retention (`store=False`)** | `google-genai>=2.33.0` sets `store=False` on every `generate_content` call; backend is stateless with no database and logs only request metadata (`request_id`, path, status, latency). | Verify zero stored rows in Google AI Studio Logs under your API billing tier before sending real shopper pages. |
 | **Prompt-injection & grounding** | Untrusted copy is wrapped in `<page_data>...</page_data>` with `</page_data` escaped (`<\/page_data`); `ground_findings` drops any finding lacking an existing `control_id` and verbatim quote (`>=4` chars) or claiming `basket_sneaking` on an unticked control. | Grounded findings still reflect LLM judgment on wording — always labelled `SUSPECTED`, never legal advice. |
-| **Cloud Run hardening** | Pure ASGI 5 MiB body limit, `ALLOWED_EXTENSION_ID` CORS locking, optional `DARKLENS_API_TOKEN` (`hmac.compare_digest`), per-IP `RATE_LIMIT_PER_MIN`, and `TRUST_PROXY_HEADERS=1` behind Cloud Run. | In-memory rate limiter is per-instance; pair with Cloud Armor or Redis for multi-instance production deployments. |
+| **Cloud Run hardening** | Pure ASGI 5 MiB body limit + JSON/encoding guards (`415`), `ALLOWED_EXTENSION_ID` CORS locking, optional `DARKLENS_API_TOKEN` (`hmac.compare_digest`), per-IP rate limiting (`RATE_LIMIT_PER_MIN`, optional shared Redis via `RATE_LIMIT_REDIS_URL`), and right-to-left proxy hop extraction (`TRUST_PROXY_HEADERS=1`, `TRUST_PROXY_HOPS`). | Without `RATE_LIMIT_REDIS_URL`, rate limiting is in-memory per container instance; configure Redis and/or Cloud Armor for multi-instance Cloud Run deployments (see [`deploy/cloudrun.md`](deploy/cloudrun.md)). |
 
-See [`.env.example`](.env.example) for all environment variables and [`Dockerfile`](Dockerfile) for the production container (`python:3.12-slim`, zero dev/test packages, non-root `runner` user, built-in `/healthz` `HEALTHCHECK`).
+See [`.env.example`](.env.example), [`Dockerfile`](Dockerfile), and [`deploy/cloudrun.md`](deploy/cloudrun.md) for all environment variables and deployment hardening steps.
 
 ---
 
-## Testing & 42-Case Evaluation Benchmark
+## Testing & 60-Case Evaluation Benchmark
 
 ```bash
 # Backend lint, typecheck, and unit tests (zero live Gemini calls)
@@ -274,23 +307,25 @@ ruff check backend eval tests
 mypy backend eval --ignore-missing-imports
 pytest -q
 
-# 42-case evaluation benchmark — offline rules + deterministic money/timer check (CI-safe, no API key)
+# 60-case evaluation benchmark — standard subset vs. hard semantic subset F1 + 100% deterministic money/timer checks (CI-safe, no API key)
 python -m eval.run --offline
 
 # Live Gemini benchmark against the keyword-rules baseline (requires GEMINI_API_KEY)
 python -m eval.run
 
-# Extension, adapter, and UI unit tests (Node 22+)
+# Extension, adapter, and UI unit tests + strict checkJs typecheck + Chrome Web Store .zip bundle (Node 22+)
 npm run test:unit
+npm run typecheck
+npm run pack:extension
 
-# Cross-platform Chrome E2E + 6 real-world Indian checkout HTML fixtures
+# Cross-platform Chrome E2E (runs against the REAL FastAPI backend by default!) + 7 real-world Indian checkout HTML fixtures
 npx --yes @puppeteer/browsers install chrome@stable
 npm run test:e2e
 ```
 
-To run `integrated.test.js` through your live FastAPI backend and real Gemini instead of the local stub, set `DARKLENS_BACKEND=http://127.0.0.1:8000` (PowerShell: `$env:DARKLENS_BACKEND = "http://127.0.0.1:8000"`).
-
-See [`eval/RESULTS.md`](eval/RESULTS.md) for the full 42-case benchmark breakdown across all 6 dark-pattern categories, false-alarm rates on honest pages, and latency metrics.
+- **Real FastAPI E2E by default:** `tests/e2e/integrated.test.js` automatically launches the real FastAPI backend via `python -m tests.e2e.mock_backend --port 0` (exercising `backend/app.py`, `money.py`, `timer.py`, and `ground_findings()`), falling back to the Node stub only when Python deps are unavailable or `DARKLENS_USE_STUB=1`. To proxy through an externally running backend with live Gemini, set `DARKLENS_BACKEND=http://127.0.0.1:8000`.
+- **Strict JS typechecking (`checkJs: true`):** `npm run typecheck` runs `tsc --noEmit` across `services/**/*.js` and `extension/core/**/*.js` and is enforced in CI.
+- **60-case benchmark (Standard vs. Hard Semantic Subsets):** The benchmark (`eval/cases/`) includes both standard dark-pattern fixtures and a **hard semantic subset** (subtle phrasing, ambiguous disclosures, indirect confirm-shaming, and tricky honest controls where keyword regex rules lose recall/precision and grounded Gemini reasoning shines). See [`eval/RESULTS.md`](eval/RESULTS.md) for the full 60-case breakdown, hard semantic subset F1 vs. standard subset F1, false-alarm rates on honest pages, and latency metrics.
 
 ---
 
@@ -298,17 +333,19 @@ See [`eval/RESULTS.md`](eval/RESULTS.md) for the full 42-case benchmark breakdow
 
 | Path | Description |
 |---|---|
-| `backend/` | Stateless FastAPI app, ASGI middlewares, integer-paise `money.py`, grace-window `timer.py`, hedged `gemini_client.py`, keyword baseline `rules.py` |
-| `extension/core/` | DOM & Shadow DOM extractor, Indian PII/currency parser, canvas masker, zero-text payload builder, sync storage config |
+| `backend/` | Stateless FastAPI app, ASGI middlewares, pluggable in-memory/Redis `ratelimit.py`, integer-paise `money.py`, grace-window `timer.py`, hedged `gemini_client.py`, keyword baseline `rules.py` |
+| `extension/core/` | Modular page reader (`parse.js`, `domWalk.js`, `piiRegions.js`, `extract.js` incl. CSS `::before` ₹), canvas masker (`mask.js`), zero-text payload builder, sync storage config |
 | `extension/adapters/` | Live MV3 adapters (`pageReader`, `privacyMasker`, `analyzerClient`, `comparisonProvider`) |
 | `extension/options.html` | Extension Options page for custom Cloud Run backend URL & optional API token |
-| `ui/`, `services/` | Strict presentation layer (7 modular `ui/screens/*.js`, `exportReport.js`, `i18n.js`) and contract boundary |
+| `ui/`, `services/` | Strict presentation layer (7 modular `ui/screens/*.js`, `exportReport.js`, `i18n.js`) and `checkJs`-verified contract boundary |
+| `scripts/` | Zero-dependency Chrome Web Store packager (`pack-extension.mjs`), single-command dev runner (`dev.mjs`), and headless README media generator (`capture-readme-media.mjs`) |
+| `deploy/` | Production Google Cloud Run guide ([`deploy/cloudrun.md`](deploy/cloudrun.md)) and Knative v1 service manifest ([`deploy/service.yaml`](deploy/service.yaml)) |
 | `demo-sandbox.html`, `preview.html` | Zero-install interactive split-pane sandbox and standalone 7-screen UI preview |
 | `demo/` | Five synthetic Indian demo shop pages (`python -m demo.server`) |
-| `eval/` | 42-case benchmark suite (`eval/cases/*.json`), offline/live runner (`eval/run.py`), and [`eval/RESULTS.md`](eval/RESULTS.md) |
-| `tests/` | `pytest` backend suite, Node unit tests, and cross-platform Chrome CDP E2E + real Indian checkout fixtures (`tests/e2e/`) |
-| `docs/` | Documentation index ([`docs/README.md`](docs/README.md)) and ADRs ([`ADR-001`](docs/adr/ADR-001-deterministic-math-vs-llm.md), [`ADR-002`](docs/adr/ADR-002-client-side-masking-and-grounding.md), [`ADR-003`](docs/adr/ADR-003-vision-text-hedging-latency.md)) |
-| `.github/workflows/ci.yml` | GitHub Actions CI: backend lint/mypy/pytest/offline-eval, Node unit tests, Linux Chrome E2E under Xvfb, Docker prod build verification |
+| `eval/` | 60-case benchmark suite (`eval/cases/*.json` incl. hard semantic subset), offline/live runner (`eval/run.py`), and [`eval/RESULTS.md`](eval/RESULTS.md) |
+| `tests/` | `pytest` backend suite, Node unit tests, and cross-platform Chrome CDP E2E + 7 real Indian checkout fixtures (`tests/e2e/`) |
+| `docs/` | Documentation index ([`docs/README.md`](docs/README.md)), showcase media (`docs/media/`), and ADRs ([`ADR-001`](docs/adr/ADR-001-deterministic-math-vs-llm.md), [`ADR-002`](docs/adr/ADR-002-client-side-masking-and-grounding.md), [`ADR-003`](docs/adr/ADR-003-vision-text-hedging-latency.md)) |
+| `.github/workflows/` | GitHub Actions CI ([`ci.yml`](.github/workflows/ci.yml): backend lint/mypy/pytest/eval, Node unit + `checkJs` typecheck + `.zip` bundle verification, real FastAPI Chrome E2E under Xvfb, Docker prod build) and GitHub Pages sandbox deployment ([`pages.yml`](.github/workflows/pages.yml)) |
 
 ## License
 

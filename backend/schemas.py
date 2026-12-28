@@ -195,3 +195,5 @@ class GeminiFinding(BaseModel):
 
 class GeminiAnswer(BaseModel):
     findings: list[GeminiFinding] = Field(default_factory=list, max_length=30)
+
+    _usage: tuple[int | None, int | None, int | None] | None = PrivateAttr(default=None)

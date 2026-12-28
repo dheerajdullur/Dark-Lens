@@ -1,14 +1,17 @@
 "use strict";
 /* End to end for the side panel as a Chrome extension. It loads the unpacked extension (this
  * repository root is the extension) in Chrome for Testing with its own temporary profile, opens
- * the real side panel, and drives the demo pages through phases 2 to 4 of the plan against the
- * local stub. A picture of page and panel is saved for every step to tests/e2e/shots/.
+ * the real side panel, and drives the demo pages through phases 2 to 4 of the plan. By default it
+ * launches the REAL FastAPI backend (`python -m tests.e2e.mock_backend --port 0`), exercising
+ * `backend/app.py`, `money.py`, `timer.py`, and `ground_findings()`; it falls back cleanly to the
+ * Node stub (`stub.js`) when Python dependencies are unavailable or when DARKLENS_USE_STUB=1.
+ * A picture of page and panel is saved for every step to tests/e2e/shots/.
  *
  *   node --test tests/e2e/integrated.test.js
  *
  * Chrome for Testing is found with DARKLENS_CHROME or in ./chrome.
- * DARKLENS_SKIP_E2E=1 skips. By default no real backend and no Gemini call: the stub speaks the
- * same JSON. DARKLENS_BACKEND=http://127.0.0.1:8000 sends every check to the running backend. */
+ * DARKLENS_SKIP_E2E=1 skips. DARKLENS_USE_STUB=1 forces the Node stub.
+ * DARKLENS_BACKEND=http://127.0.0.1:8000 proxies every check to an external running backend. */
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -57,6 +60,93 @@ function skipReason() {
     return "the side panel UI (ui/app.js) is not in this folder";
   }
   return false;
+}
+
+async function startRealBackend() {
+  if (process.env.DARKLENS_USE_STUB === "1" || process.env.DARKLENS_BACKEND) {
+    return null;
+  }
+  if (!fs.existsSync(path.join(ROOT, "tests", "e2e", "mock_backend.py"))) {
+    return null;
+  }
+  for (const python of PYTHONS) {
+    const isBareCommand = !python.includes(path.sep) && !python.includes("/");
+    if (!isBareCommand && !fs.existsSync(python)) {
+      continue;
+    }
+    const proc = spawn(python, ["-m", "tests.e2e.mock_backend", "--port", "0"], {
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let exited = false;
+    proc.on("error", () => {
+      exited = true;
+    });
+    proc.on("exit", () => {
+      exited = true;
+    });
+    proc.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    proc.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    try {
+      const result = await waitFor(
+        () => {
+          const match =
+            /http:\/\/127\.0\.0\.1:\d+/.exec(stdout) ||
+            /http:\/\/127\.0\.0\.1:\d+/.exec(stderr) ||
+            /http:\/\/[^\s]+/.exec(stdout);
+          if (match) {
+            return { url: match[0].replace(/\/$/, "") };
+          }
+          if (exited) {
+            return { failed: true };
+          }
+          return null;
+        },
+        { timeout: 10000, what: "the real FastAPI E2E backend address" }
+      );
+      if (result.failed) {
+        throw new Error("tests.e2e.mock_backend exited before listening");
+      }
+      const response = await fetch(result.url + "/healthz");
+      assert.equal(response.status, 200, "the real FastAPI E2E backend answers /healthz");
+      return {
+        url: result.url,
+        kind: "fastapi",
+        close: () => {
+          try {
+            proc.kill();
+          } catch (_) {}
+        },
+      };
+    } catch (_) {
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+  }
+  return null;
+}
+
+async function startBackend() {
+  const real = await startRealBackend();
+  if (real) {
+    return real;
+  }
+  if (process.env.DARKLENS_USE_STUB !== "1" && !process.env.DARKLENS_BACKEND) {
+    console.warn("Falling back to Node stub backend (tests/e2e/stub.js): Python FastAPI backend unavailable.");
+  }
+  const stub = await startStub();
+  return {
+    url: stub.url,
+    kind: "stub",
+    close: () => stub.server.close(),
+  };
 }
 
 async function startDemo() {
@@ -128,10 +218,10 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
   fs.rmSync(SHOTS, { recursive: true, force: true });
   fs.mkdirSync(SHOTS, { recursive: true });
 
-  const stub = await startStub();
+  const backend = await startBackend();
   const demo = await startDemo();
   assert.ok(demo, "the demo server starts with python -m demo.server");
-  const { dir: extensionDir, name: extensionName } = prepareExtension(stub.url);
+  const { dir: extensionDir, name: extensionName } = prepareExtension(backend.url);
   const browser = await Browser.launch({ chromePath: CHROME, extensionDir });
   let page = null;
   let panel = null;
@@ -147,8 +237,13 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     );
   const waitPanel = (text) =>
     waitFor(async () => (await panelText()).includes(text), { what: "the panel showing " + JSON.stringify(text), timeout: 20000 });
-  const setMode = (mode) => fetch(stub.url + "/_stub/mode", { method: "POST", body: JSON.stringify({ mode }) }).then((r) => r.json());
-  const requests = () => fetch(stub.url + "/_stub/requests").then((r) => r.json());
+  const setMode = (mode) =>
+    fetch(backend.url + "/_stub/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    }).then((r) => r.json());
+  const requests = () => fetch(backend.url + "/_stub/requests").then((r) => r.json());
 
   /* Page on the left at 1000 px wide, panel on the right at its own size, as a person sees them. */
   async function shot(name) {
@@ -430,11 +525,12 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await assertReadable("unreachable");
     await shot("09-checkout-unreachable");
     await setMode("ok");
+    const countBeforeLocalOnly = (await requests()).length;
     await clickPanel("Use Local-Only Mode");
     await waitPanel(RESULTS);
     text = await panelText();
     assert.ok(text.includes("Local rules only"), "local-only is labelled as such");
-    assert.equal((await requests()).length, 4, "local-only sends nothing");
+    assert.equal((await requests()).length, countBeforeLocalOnly, "local-only sends nothing");
     await shot("10-checkout-local-only");
 
     // ---- Honest checkout: nothing found ----
@@ -593,7 +689,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     throw err;
   } finally {
     await browser.close();
-    stub.server.close();
+    backend.close();
     if (demo) {
       demo.proc.kill();
     }

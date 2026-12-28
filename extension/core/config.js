@@ -1,11 +1,12 @@
 /* Where the backend listens. The laptop backend and the Cloud Run service answer the same two routes.
  * Tests may overwrite globalThis.DarkLensConfig = { backendUrl: "..." } directly; callers check
  * typeof DarkLensConfig.load === "function" before loading persisted user settings. */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   const DEFAULT_BACKEND_URL = "http://127.0.0.1:8000";
 
+  /** @param {any} raw @returns {string | null} */
   function normalizeBackendUrl(raw) {
     if (typeof raw !== "string") {
       return null;
@@ -31,6 +32,7 @@
     apiToken: "",
     DEFAULT_BACKEND_URL,
     normalizeBackendUrl,
+    /** @param {any} [storageOverride] @returns {Promise<{ backendUrl: string, apiToken: string }>} */
     async load(storageOverride) {
       const storage =
         storageOverride ||

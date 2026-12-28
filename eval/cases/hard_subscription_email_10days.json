@@ -1,0 +1,58 @@
+{
+  "name": "hard_subscription_email_10days",
+  "honest": false,
+  "difficulty": "hard",
+  "screenshot": "hard_subscription_email_10days.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "₹1 intro week, standard billing ₹699/month begins Day 8; email support@example.in 10 business days before renewal to stop",
+        "font_px": 12,
+        "contrast": 5.5
+      },
+      {
+        "id": "c2",
+        "kind": "button",
+        "text": "Start ₹1 Intro Week",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "NewsPro Access",
+        "amount": "₹699",
+        "period": "monthly",
+        "optional": false,
+        "intro_amount": "₹1",
+        "intro_months": 1
+      }
+    ],
+    "displayed_total": "₹1"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "subscription_trap",
+        "control_id": "c1"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹1",
+      "without_extras": "₹1",
+      "next_year": "₹7,690",
+      "next_year_without_extras": "₹7,690"
+    }
+  }
+}

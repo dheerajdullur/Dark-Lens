@@ -1,0 +1,70 @@
+{
+  "name": "hard_drip_ecosystem_contribution",
+  "honest": false,
+  "difficulty": "hard",
+  "screenshot": "hard_drip_ecosystem_contribution.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Noise-Cancelling Headphones ₹2,999",
+        "font_px": 15,
+        "contrast": 14.5
+      },
+      {
+        "id": "c2",
+        "kind": "text",
+        "text": "Ecosystem sustainability contribution ₹89",
+        "font_px": 9,
+        "contrast": 2.3
+      },
+      {
+        "id": "c3",
+        "kind": "button",
+        "text": "Pay ₹3,088",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Noise-Cancelling Headphones",
+        "amount": "₹2,999",
+        "period": "once",
+        "optional": false
+      },
+      {
+        "control_id": "c2",
+        "label": "Ecosystem sustainability contribution",
+        "amount": "₹89",
+        "period": "once",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹3,088"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "drip_pricing",
+        "control_id": "c2"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹3,088",
+      "without_extras": "₹3,088",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

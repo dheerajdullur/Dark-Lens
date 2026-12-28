@@ -183,5 +183,38 @@
     });
 
     syncActiveTab();
+
+    // Hot-reload backendUrl and apiToken when the user saves Extension Options in chrome.storage.sync.
+    if (chrome.storage && chrome.storage.onChanged && typeof chrome.storage.onChanged.addListener === "function") {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== "sync" || !changes || (!changes.backendUrl && !changes.apiToken)) {
+          return;
+        }
+        const defaultUrl = config.DEFAULT_BACKEND_URL || "http://127.0.0.1:8000";
+        let backendUrl = config.backendUrl || defaultUrl;
+        if (changes.backendUrl) {
+          const rawUrl = changes.backendUrl.newValue;
+          const normalized =
+            typeof config.normalizeBackendUrl === "function"
+              ? config.normalizeBackendUrl(rawUrl)
+              : typeof rawUrl === "string" && /^https?:\/\//i.test(rawUrl.trim())
+                ? rawUrl.trim().replace(/\/+$/, "")
+                : null;
+          backendUrl = normalized || defaultUrl;
+        }
+        let apiToken = typeof config.apiToken === "string" ? config.apiToken : "";
+        if (changes.apiToken) {
+          apiToken = typeof changes.apiToken.newValue === "string" ? changes.apiToken.newValue.trim() : "";
+        }
+        config.backendUrl = backendUrl;
+        config.apiToken = apiToken;
+        if (adapters && typeof adapters.setConfig === "function") {
+          adapters.setConfig({ backendUrl, apiToken });
+        }
+        if (controller && controller.actions && typeof controller.actions.showNotice === "function") {
+          controller.actions.showNotice("Backend settings updated");
+        }
+      });
+    }
   }
 })();

@@ -71,6 +71,9 @@ class GeminiCallResult:
     hedged: bool
     model: str
     retried_without_thinking: bool = False
+    prompt_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
 
 
 def get_model() -> str:
@@ -182,13 +185,33 @@ def load() -> None:
         _get_client(api_key)
 
 
+def _opt_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_usage(response: Any) -> tuple[int | None, int | None, int | None]:
+    meta = getattr(response, "usage_metadata", None)
+    if meta is None:
+        return None, None, None
+    return (
+        _opt_int(getattr(meta, "prompt_token_count", None)),
+        _opt_int(getattr(meta, "candidates_token_count", None)),
+        _opt_int(getattr(meta, "total_token_count", None)),
+    )
+
+
 async def _generate(api_key: str, model: str, contents: list[Any], config: Any) -> GeminiAnswer:
     """One call to Gemini. The caller sets the time limit."""
     response = await _get_client(api_key).aio.models.generate_content(model=model, contents=contents, config=config)
     parsed = response.parsed
-    if isinstance(parsed, GeminiAnswer):
-        return parsed
-    return GeminiAnswer.model_validate_json(response.text or "")
+    answer = parsed if isinstance(parsed, GeminiAnswer) else GeminiAnswer.model_validate_json(response.text or "")
+    answer._usage = _extract_usage(response)
+    return answer
 
 
 async def _first_answer(api_key: str, model: str, contents: list[Any], config: Any) -> tuple[GeminiAnswer, bool, bool]:
@@ -294,12 +317,18 @@ async def ask_gemini_detailed(request: AnalyzeRequest) -> GeminiCallResult:
                 )
             else:
                 raise
+        prompt_tokens, output_tokens, total_tokens = (
+            answer._usage if answer._usage is not None else (None, None, None)
+        )
         return GeminiCallResult(
             answer=answer,
             used_screenshot=used_screenshot,
             hedged=hedged,
             model=model,
             retried_without_thinking=retried_without_thinking,
+            prompt_tokens=prompt_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
         )
     except Exception as exc:  # noqa: BLE001 - every failure becomes one typed error, key never logged
         raise GeminiError(_describe(exc, api_key)) from exc

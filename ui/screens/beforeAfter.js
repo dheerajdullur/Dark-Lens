@@ -181,18 +181,26 @@
         renderFlowBar(3),
         controlsCard,
         bodyCard,
-        el("div", { className: "dl-actions-row" }, [
+        el("div", { className: "dl-actions-row", role: "group", "aria-label": "Export evidence" }, [
           el("button", {
             type: "button",
-            className: "dl-btn dl-btn-secondary",
-            text: "Back to Masked Preview",
-            onclick: () => actions.goToScreen("masked-preview"),
+            className: "dl-btn dl-btn-secondary dl-btn-sm",
+            text: "Export JSON",
+            onclick: () => actions.exportEvidence(),
           }),
           el("button", {
             type: "button",
             className: "dl-btn dl-btn-secondary dl-btn-sm",
-            text: "Export evidence",
-            onclick: () => actions.exportEvidence(),
+            text: "Printable HTML",
+            onclick: () => actions.exportEvidenceHtml(),
+          }),
+        ]),
+        el("div", { className: "dl-actions-row" }, [
+          el("button", {
+            type: "button",
+            className: "dl-btn dl-btn-secondary dl-btn-sm",
+            text: "Back to Masked Preview",
+            onclick: () => actions.goToScreen("masked-preview"),
           }),
           el("button", {
             type: "button",
@@ -321,18 +329,26 @@
         style: { fontSize: "11px", textAlign: "center" },
         text: cmp.caveat,
       }),
+      el("div", { className: "dl-actions-row", role: "group", "aria-label": "Export evidence" }, [
+        el("button", {
+          type: "button",
+          className: "dl-btn dl-btn-secondary dl-btn-sm",
+          text: "Export JSON",
+          onclick: () => actions.exportEvidence(),
+        }),
+        el("button", {
+          type: "button",
+          className: "dl-btn dl-btn-secondary dl-btn-sm",
+          text: "Printable HTML",
+          onclick: () => actions.exportEvidenceHtml(),
+        }),
+      ]),
       el("div", { className: "dl-actions-row" }, [
         el("button", {
           type: "button",
           className: "dl-btn dl-btn-secondary dl-btn-sm",
           text: "Back to Results",
           onclick: () => actions.goToScreen("results"),
-        }),
-        el("button", {
-          type: "button",
-          className: "dl-btn dl-btn-secondary dl-btn-sm",
-          text: "Export evidence",
-          onclick: () => actions.exportEvidence(),
         }),
         el("button", {
           type: "button",

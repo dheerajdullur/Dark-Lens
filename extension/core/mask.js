@@ -1,20 +1,29 @@
 /* Paints over private boxes on a tab screenshot before it leaves the browser.
  * Boxes are measured in viewport CSS pixels; the picture is in device pixels, so each box is scaled
  * by the ratio between the two, whatever the zoom level or display scale. */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   const PAD = 3; // CSS pixels of margin on every side, so no edge of a field shows
   const FILL = "#111827";
   const WORDING = "#e5e7eb";
 
+  /**
+   * @typedef {{ x: number, y: number, width: number, height: number, kind?: string, toggleable?: boolean, visible?: boolean }} MaskRegion
+   * @typedef {{ x: number, y: number, width: number, height: number }} Box
+   * @typedef {{ width: number, height: number }} Viewport
+   */
+
   /* A region stays hidden unless it is a text region the shopper switched back on. Inputs and frames never do. */
+  /** @param {MaskRegion} region @returns {boolean} */
   function isShown(region) {
     return region.kind === "text" && region.toggleable === true && region.visible === true;
   }
 
   /* Regions padded and clipped to the viewport, dropping the ones entirely off screen or shown again. */
+  /** @param {MaskRegion[]} regions @param {Viewport} viewport @returns {Box[]} */
   function paintable(regions, viewport) {
+    /** @type {Box[]} */
     const out = [];
     for (const region of regions) {
       if (isShown(region)) {
@@ -32,6 +41,7 @@
     return out;
   }
 
+  /** @param {CanvasRenderingContext2D} context @param {Box[]} boxes @param {number} scaleX @param {number} scaleY */
   function paint(context, boxes, scaleX, scaleY) {
     for (const box of boxes) {
       const x = Math.floor(box.x * scaleX);
@@ -53,6 +63,7 @@
   const MAX_PNG_BYTES = 2 * 1024 * 1024;
 
   /* dataUrl: the tab screenshot as a data URL. Resolves to a PNG (or JPEG when very large) data URL with every box painted over. */
+  /** @param {string} dataUrl @param {MaskRegion[]} boxes @param {Viewport} viewport @returns {Promise<string>} */
   function mask(dataUrl, boxes, viewport) {
     return new Promise((resolve, reject) => {
       const image = new Image();
@@ -64,6 +75,10 @@
         canvas.width = outW;
         canvas.height = outH;
         const context = canvas.getContext("2d");
+        if (!context) {
+          reject(new Error("2D canvas context could not be created."));
+          return;
+        }
         context.drawImage(image, 0, 0, outW, outH);
         paint(
           context,

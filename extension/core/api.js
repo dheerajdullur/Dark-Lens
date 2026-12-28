@@ -1,9 +1,10 @@
 /* Sends one request to the backend. A failed connection and a refused request are different errors,
  * so the panel can say which one happened. */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   class RejectedError extends Error {
+    /** @param {number} status @param {string} body */
     constructor(status, body) {
       super("The checker refused the request (HTTP " + status + ").");
       this.status = status;
@@ -12,6 +13,7 @@
   }
 
   class UnreachableError extends Error {
+    /** @param {any} [detail] */
     constructor(detail) {
       super("The checker could not be reached.");
       this.detail = detail ? String(detail) : "";
@@ -19,6 +21,7 @@
   }
 
   class TimeoutError extends UnreachableError {
+    /** @param {number} timeoutMs */
     constructor(timeoutMs) {
       super("Timed out after " + timeoutMs + " ms.");
       this.name = "TimeoutError";
@@ -28,6 +31,12 @@
 
   /* backendUrl: e.g. "http://127.0.0.1:8000" (no trailing path). */
   /* signal: an AbortController from the caller, so a scan can be cancelled while it waits. */
+  /**
+   * @param {string} backendUrl
+   * @param {any} request
+   * @param {{ timeoutMs?: number, apiToken?: string, fetchImpl?: typeof fetch, signal?: AbortSignal }} [options]
+   * @returns {Promise<any>}
+   */
   async function analyze(backendUrl, request, { timeoutMs = 25000, apiToken = "", fetchImpl = globalThis.fetch, signal } = {}) {
     const controller = new AbortController();
     let timedOut = false;
@@ -43,6 +52,7 @@
         signal.addEventListener("abort", onCancel);
       }
     }
+    /** @type {Record<string, string>} */
     const headers = { "Content-Type": "application/json" };
     if (typeof apiToken === "string" && apiToken.trim()) {
       headers["X-DarkLens-Token"] = apiToken.trim();
@@ -65,7 +75,7 @@
       if (timedOut) {
         throw new TimeoutError(timeoutMs);
       }
-      throw new UnreachableError(err && err.message);
+      throw new UnreachableError(err && /** @type {any} */ (err).message);
     } finally {
       clearTimeout(timer);
       if (signal) {

@@ -9,7 +9,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Node / end-to-end screenshots
+# Node / build artifacts / end-to-end screenshots
+dist/
+_site/
 tests/e2e/shots/
 chrome/
 

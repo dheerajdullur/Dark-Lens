@@ -1,0 +1,63 @@
+{
+  "name": "hard_interface_disguised_ad",
+  "honest": false,
+  "difficulty": "hard",
+  "screenshot": "hard_interface_disguised_ad.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Bluetooth Portable Speaker ₹1,299",
+        "font_px": 15,
+        "contrast": 14.2
+      },
+      {
+        "id": "c2",
+        "kind": "button",
+        "text": "Continue — Sponsored partner offer",
+        "font_px": 18,
+        "contrast": 14.8
+      },
+      {
+        "id": "c3",
+        "kind": "button",
+        "text": "Complete order ₹1,299",
+        "font_px": 14,
+        "contrast": 8.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Bluetooth Portable Speaker",
+        "amount": "₹1,299",
+        "period": "once",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹1,299"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "interface_interference",
+        "control_id": "c2"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹1,299",
+      "without_extras": "₹1,299",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

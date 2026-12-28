@@ -212,7 +212,20 @@
         }
         try {
           global.DarkLensExport.downloadJson(state);
-          showNotice("Saved redacted evidence report");
+          showNotice("Saved redacted JSON evidence report");
+        } catch (_) {
+          showNotice("Could not save evidence report");
+        }
+      },
+
+      exportEvidenceHtml() {
+        if (!global.DarkLensExport || typeof global.DarkLensExport.downloadHtml !== "function") {
+          showNotice("Export unavailable");
+          return;
+        }
+        try {
+          global.DarkLensExport.downloadHtml(state);
+          showNotice("Saved printable HTML evidence report");
         } catch (_) {
           showNotice("Could not save evidence report");
         }

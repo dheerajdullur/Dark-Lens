@@ -661,3 +661,319 @@ def test_lifespan_shutdown_calls_gemini_close(monkeypatch: pytest.MonkeyPatch) -
         assert tc.get("/healthz").status_code == 200
         assert closed is False
     assert closed is True
+
+
+def test_in_memory_rate_limiter_prunes_stale_buckets_and_enforces_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend import ratelimit
+
+    now = 1000.0
+    monkeypatch.setattr(ratelimit.time, "monotonic", lambda: now)
+
+    limiter = ratelimit.InMemoryRateLimiter(window_seconds=60.0)
+    assert limiter.allow("ip-a", 2) is True
+    assert limiter.allow("ip-a", 2) is True
+    assert limiter.allow("ip-a", 2) is False
+    assert limiter.allow("ip-b", 2) is True
+    assert limiter.allow("ip-a", 0) is True  # limit <= 0 disables throttling
+
+    # Populate > 256 stale buckets and advance past the window to trigger pruning.
+    for i in range(260):
+        limiter.allow(f"stale-{i}", 5)
+    assert len(limiter._hits) > 256
+
+    now += 120.0
+    assert limiter.allow("fresh-ip", 2) is True
+    assert list(limiter._hits.keys()) == ["fresh-ip"]
+
+    limiter.clear()
+    assert len(limiter._hits) == 0
+
+
+def test_redis_rate_limiter_atomic_window_and_fail_open(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import sys
+
+    from backend import ratelimit
+
+    class _FakePipe:
+        def __init__(self, store: dict[str, int], ttls: dict[str, int]) -> None:
+            self._store = store
+            self._ttls = ttls
+            self._ops: list[tuple[str, str, int | None]] = []
+
+        def incr(self, key: str) -> None:
+            self._ops.append(("incr", key, None))
+
+        def expire(self, key: str, ttl: int) -> None:
+            self._ops.append(("expire", key, ttl))
+
+        def execute(self) -> list[int | bool]:
+            out: list[int | bool] = []
+            for op, key, arg in self._ops:
+                if op == "incr":
+                    self._store[key] = self._store.get(key, 0) + 1
+                    out.append(self._store[key])
+                elif op == "expire" and arg is not None:
+                    self._ttls[key] = arg
+                    out.append(True)
+            return out
+
+    class _FakeRedisClient:
+        def __init__(self) -> None:
+            self.store: dict[str, int] = {}
+            self.ttls: dict[str, int] = {}
+
+        def pipeline(self, transaction: bool = True) -> _FakePipe:
+            assert transaction is True
+            return _FakePipe(self.store, self.ttls)
+
+        def scan_iter(self, match: str = "*"):
+            prefix = match.rstrip("*")
+            return [k for k in list(self.store) if k.startswith(prefix)]
+
+        def delete(self, *keys: str) -> int:
+            for k in keys:
+                self.store.pop(k, None)
+            return len(keys)
+
+    fake_redis = _FakeRedisClient()
+    limiter = ratelimit.RedisRateLimiter("redis://localhost:6379/0", window_seconds=60.0, client=fake_redis)
+    assert limiter.allow("203.0.113.5", 2) is True
+    assert limiter.allow("203.0.113.5", 2) is True
+    assert limiter.allow("203.0.113.5", 2) is False
+    assert any(k.startswith("darklens:rl:203.0.113.5:") for k in fake_redis.store)
+    assert all(ttl >= 60 for ttl in fake_redis.ttls.values())
+
+    limiter.clear()
+    assert fake_redis.store == {}
+
+    # Unreachable Redis fails open and logs a warning.
+    class _BrokenRedis:
+        def pipeline(self, transaction: bool = True):
+            raise ConnectionError("redis down")
+
+    caplog.set_level(logging.WARNING, logger="backend.ratelimit")
+    broken = ratelimit.RedisRateLimiter("redis://bad:6379/0", client=_BrokenRedis())
+    assert broken.allow("203.0.113.5", 1) is True
+    assert any("failing open" in r.getMessage() for r in caplog.records)
+
+    # build_rate_limiter() falls back cleanly when RATE_LIMIT_REDIS_URL is unset or redis isn't installed.
+    monkeypatch.delenv("RATE_LIMIT_REDIS_URL", raising=False)
+    assert isinstance(ratelimit.build_rate_limiter(), ratelimit.InMemoryRateLimiter)
+
+    monkeypatch.setenv("RATE_LIMIT_REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setitem(sys.modules, "redis", None)
+    assert isinstance(ratelimit.build_rate_limiter(), ratelimit.InMemoryRateLimiter)
+
+    fake_mod = SimpleNamespace(Redis=SimpleNamespace(from_url=lambda *a, **kw: fake_redis))
+    monkeypatch.setitem(sys.modules, "redis", fake_mod)
+    built = ratelimit.build_rate_limiter()
+    assert isinstance(built, ratelimit.RedisRateLimiter)
+
+
+def test_rate_limiter_only_counts_post_analyze_not_options_or_healthz() -> None:
+    from backend.ratelimit import InMemoryRateLimiter
+
+    isolated = TestClient(create_app(rate_limit=1, rate_limiter=InMemoryRateLimiter()))
+    # Preflight and GET endpoints must not consume POST /analyze quota.
+    assert isolated.options(
+        "/analyze",
+        headers={"Origin": EXTENSION_ORIGIN, "Access-Control-Request-Method": "POST"},
+    ).status_code == 200
+    assert isolated.get("/healthz").status_code == 200
+    assert isolated.post("/analyze", json=SALE).status_code == 200
+    assert isolated.post("/analyze", json=SALE).status_code == 429
+
+
+def test_body_limit_middleware_rejects_bad_content_encoding_and_content_type_before_buffering() -> None:
+    read_attempted = False
+
+    def exploding_stream():
+        nonlocal read_attempted
+        read_attempted = True
+        yield b'{"page_type":"sale"}'
+
+    # Non-identity Content-Encoding must be rejected with 415 BEFORE iterating the body stream.
+    for enc in ("gzip", "br", "deflate", "identity, gzip"):
+        read_attempted = False
+        resp = client.post(
+            "/analyze",
+            content=exploding_stream(),
+            headers={
+                "Content-Type": "application/json",
+                "Content-Encoding": enc,
+                "Origin": EXTENSION_ORIGIN,
+            },
+        )
+        assert resp.status_code == 415
+        assert resp.json() == {"detail": "Unsupported Content-Encoding."}
+        assert resp.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+        assert resp.headers.get("x-request-id")
+        assert read_attempted is False
+
+    # Identity Content-Encoding is allowed cleanly.
+    ok_identity = client.post(
+        "/analyze",
+        json=SALE,
+        headers={"Content-Encoding": "identity"},
+    )
+    assert ok_identity.status_code == 200
+
+    # Non-JSON Content-Type on /analyze must be rejected with 415 BEFORE reading body chunks.
+    for bad_ct in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=abc"):
+        read_attempted = False
+        resp = client.post(
+            "/analyze",
+            content=exploding_stream(),
+            headers={"Content-Type": bad_ct, "Origin": EXTENSION_ORIGIN},
+        )
+        assert resp.status_code == 415
+        assert resp.json() == {"detail": "Content-Type must be application/json."}
+        assert resp.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+        assert resp.headers.get("x-request-id")
+        assert read_attempted is False
+
+    # application/json with charset parameter is allowed cleanly.
+    ok_charset = client.post(
+        "/analyze",
+        content=json.dumps(SALE).encode("utf-8"),
+        headers={"Content-Type": "application/json; charset=utf-8"},
+    )
+    assert ok_charset.status_code == 200
+
+
+def test_usage_metadata_token_telemetry_is_extracted_and_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _UsageGemini:
+        def __init__(self, usage_metadata: object) -> None:
+            self.usage_metadata = usage_metadata
+            self.aio = SimpleNamespace(models=SimpleNamespace(generate_content=self._generate_content))
+
+        async def _generate_content(self, *, model, contents, config):
+            ans = GeminiAnswer(findings=[_finding("basket_sneaking", "c3", "Protection plan")])
+            return SimpleNamespace(
+                parsed=ans,
+                text=ans.model_dump_json(),
+                usage_metadata=self.usage_metadata,
+            )
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    usage = SimpleNamespace(prompt_token_count=312, candidates_token_count=88, total_token_count=400)
+    monkeypatch.setattr(gemini_client, "_get_client", lambda api_key: _UsageGemini(usage))
+
+    call = asyncio.run(gemini_client.ask_gemini_detailed(AnalyzeRequest.model_validate(CHECKOUT)))
+    assert call.prompt_tokens == 312
+    assert call.output_tokens == 88
+    assert call.total_tokens == 400
+
+    caplog.set_level(logging.INFO, logger="backend.analyze")
+    res = client.post("/analyze", json=CHECKOUT)
+    assert res.status_code == 200
+    records = [r.getMessage() for r in caplog.records if r.name == "backend.analyze"]
+    payload = json.loads(records[-1])
+    assert payload["prompt_tokens"] == 312
+    assert payload["output_tokens"] == 88
+    assert payload["total_tokens"] == 400
+    assert "Protection plan" not in records[-1]
+
+    # When usage_metadata is absent, token fields default cleanly to None.
+    monkeypatch.setattr(gemini_client, "_get_client", lambda api_key: _UsageGemini(None))
+    call_none = asyncio.run(gemini_client.ask_gemini_detailed(AnalyzeRequest.model_validate(CHECKOUT)))
+    assert call_none.prompt_tokens is None
+    assert call_none.output_tokens is None
+    assert call_none.total_tokens is None
+
+
+def test_real_fastapi_e2e_mock_backend_modes_and_cli() -> None:
+    import subprocess
+    import sys
+
+    import httpx
+
+    from tests.e2e.mock_backend import MockBackendServer
+
+    with MockBackendServer(port=0) as srv:
+        # 1. Real FastAPI /healthz + X-Request-ID
+        health = httpx.get(f"{srv.url}/healthz", timeout=5.0)
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+        assert health.json()["gemini"] is True
+        assert health.headers.get("x-request-id")
+
+        # 2. Real FastAPI CORS preflight for chrome-extension origin
+        pre = httpx.options(
+            f"{srv.url}/analyze",
+            headers={"Origin": EXTENSION_ORIGIN, "Access-Control-Request-Method": "POST"},
+            timeout=5.0,
+        )
+        assert pre.status_code == 200
+        assert pre.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+
+        # 3. Mode "ok": real money.py + real ground_findings() + request recording
+        resp = httpx.post(
+            f"{srv.url}/analyze",
+            json=CHECKOUT,
+            headers={"Origin": EXTENSION_ORIGIN},
+            timeout=5.0,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["gemini"] == "used"
+        assert data["money"]["status"] == "verified"
+        assert data["money"]["today"] == "₹1,447"
+        assert data["money"]["without_extras"] == "₹1,048"
+        assert {(f["type"], f["control_id"]) for f in data["findings"]} == {
+            ("basket_sneaking", "c3"),
+            ("drip_pricing", "c2"),
+            ("confirm_shaming", "c4"),
+        }
+
+        recorded = httpx.get(f"{srv.url}/_stub/requests", timeout=5.0).json()
+        assert len(recorded) == 1
+        assert recorded[0]["body"]["displayed_total"] == "₹1,447"
+        assert isinstance(recorded[0]["at"], int)
+
+        # 4. Mode "failed": real gemini: "failed" + verified money fallback path
+        mode_res = httpx.post(f"{srv.url}/_stub/mode", json={"mode": "failed"}, timeout=5.0)
+        assert mode_res.status_code == 200
+        assert mode_res.json() == {"mode": "failed"}
+
+        failed = httpx.post(f"{srv.url}/analyze", json=CHECKOUT, timeout=5.0)
+        assert failed.status_code == 200
+        failed_data = failed.json()
+        assert failed_data["gemini"] == "failed"
+        assert failed_data["findings"] == []
+        assert failed_data["money"]["status"] == "verified"
+        assert failed_data["money"]["today"] == "₹1,447"
+
+        # 5. Mode "down": immediately drops the TCP socket
+        assert httpx.post(f"{srv.url}/_stub/mode", json={"mode": "down"}, timeout=5.0).status_code == 200
+        with pytest.raises(httpx.HTTPError):
+            httpx.post(f"{srv.url}/analyze", json=CHECKOUT, timeout=5.0)
+
+        # 6. DELETE /_stub/requests clears log
+        assert httpx.delete(f"{srv.url}/_stub/requests", timeout=5.0).json() == {"cleared": True}
+        assert httpx.get(f"{srv.url}/_stub/requests", timeout=5.0).json() == []
+
+    # 7. CLI startup line check: `python -m tests.e2e.mock_backend --port 0`
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "tests.e2e.mock_backend", "--port", "0"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        first_line = proc.stdout.readline().strip()
+        assert first_line.startswith("DarkLens mock backend on http://127.0.0.1:")
+        url = first_line.split(" on ", 1)[1].strip()
+        cli_health = httpx.get(f"{url}/healthz", timeout=5.0)
+        assert cli_health.status_code == 200
+        assert cli_health.json()["status"] == "ok"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5.0)

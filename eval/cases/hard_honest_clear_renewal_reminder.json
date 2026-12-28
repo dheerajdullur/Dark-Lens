@@ -1,0 +1,58 @@
+{
+  "name": "hard_honest_clear_renewal_reminder",
+  "honest": true,
+  "difficulty": "hard",
+  "screenshot": "hard_honest_clear_renewal_reminder.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Cloud Vault 100GB — Renews at ₹499/year — 1-click cancel anytime in Settings, reminder emailed 7 days before",
+        "font_px": 14,
+        "contrast": 12.5
+      },
+      {
+        "id": "c2",
+        "kind": "link",
+        "text": "No thanks",
+        "font_px": 14,
+        "contrast": 11.0
+      },
+      {
+        "id": "c3",
+        "kind": "button",
+        "text": "Pay ₹499",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Cloud Vault 100GB",
+        "amount": "₹499",
+        "period": "yearly",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹499"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹499",
+      "without_extras": "₹499",
+      "next_year": "₹499",
+      "next_year_without_extras": "₹499"
+    }
+  }
+}

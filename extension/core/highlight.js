@@ -2,7 +2,7 @@
  *
  * The outline lives in a closed shadow root of its own, so the page's styles cannot change it. It
  * takes no space and takes no clicks. It follows the page while it scrolls and goes away by itself. */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   const HOLD_MS = 30000;
@@ -12,10 +12,15 @@
     " box-shadow: 0 0 0 6px rgba(79, 70, 229, 0.18); }" +
     ".outline.focus { border-color: #b45309; box-shadow: 0 0 0 6px rgba(180, 83, 9, 0.25); }";
 
+  /** @type {HTMLElement | null} */
   let host = null;
+  /** @type {Array<{ el: Element, outline: HTMLElement }>} */
   let frames = [];
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let expiry = null;
+  /** @type {number | null} */
   let rafId = null;
+  /** @type {ResizeObserver | null} */
   let resizeObserver = null;
   let listening = false;
 
@@ -32,6 +37,7 @@
   }
 
   /* items: [{ el, focus }] */
+  /** @param {Array<{ el: Element, focus?: boolean }>} items */
   function show(items) {
     clear();
     if (!items.length) {
@@ -80,8 +86,10 @@
   }
 
   function clear() {
-    clearTimeout(expiry);
-    expiry = null;
+    if (expiry !== null) {
+      clearTimeout(expiry);
+      expiry = null;
+    }
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;

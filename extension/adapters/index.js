@@ -11,6 +11,28 @@
 (function (root) {
   "use strict";
 
+  function normalizeBackendUrl(raw) {
+    if (root.DarkLensConfig && typeof root.DarkLensConfig.normalizeBackendUrl === "function") {
+      return root.DarkLensConfig.normalizeBackendUrl(raw);
+    }
+    if (typeof raw !== "string") {
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return null;
+      }
+      return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    } catch (_) {
+      return null;
+    }
+  }
+
   function create(options) {
     const o = options || {};
     const session = {
@@ -45,7 +67,22 @@
       pageReader: root.DarkLensPageReader.create(session),
       privacyMasker: root.DarkLensPrivacyMasker.create(session),
       analyzerClient: root.DarkLensAnalyzerClient.create(session),
-      comparisonProvider: root.DarkLensComparisonProvider.create(session)
+      comparisonProvider: root.DarkLensComparisonProvider.create(session),
+      setConfig(patch) {
+        if (!patch || typeof patch !== "object") {
+          return { backendUrl: session.backendUrl, apiToken: session.apiToken };
+        }
+        if (typeof patch.backendUrl === "string") {
+          const normalized = normalizeBackendUrl(patch.backendUrl);
+          if (normalized) {
+            session.backendUrl = normalized;
+          }
+        }
+        if (typeof patch.apiToken === "string") {
+          session.apiToken = patch.apiToken.trim();
+        }
+        return { backendUrl: session.backendUrl, apiToken: session.apiToken };
+      }
     };
     return root.DarkLensInterfaces ? root.DarkLensInterfaces.assertAdapterContract(bundle) : bundle;
   }

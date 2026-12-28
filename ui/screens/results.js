@@ -163,18 +163,35 @@
             ]),
           ),
         ),
-        el("div", { className: "dl-actions-row", style: { marginTop: "10px" } }, [
+        el(
+          "div",
+          {
+            className: "dl-actions-row",
+            style: { marginTop: "10px" },
+            role: "group",
+            "aria-label": "Export evidence",
+          },
+          [
+            el("button", {
+              type: "button",
+              className: "dl-btn dl-btn-secondary dl-btn-sm",
+              text: "Export JSON",
+              onclick: () => actions.exportEvidence(),
+            }),
+            el("button", {
+              type: "button",
+              className: "dl-btn dl-btn-secondary dl-btn-sm",
+              text: "Printable HTML",
+              onclick: () => actions.exportEvidenceHtml(),
+            }),
+          ],
+        ),
+        el("div", { className: "dl-actions-row", style: { marginTop: "8px" } }, [
           el("button", {
             type: "button",
             className: "dl-btn dl-btn-secondary dl-btn-sm",
             text: t.rescanBtn,
             onclick: () => actions.startLocalScan(),
-          }),
-          el("button", {
-            type: "button",
-            className: "dl-btn dl-btn-secondary dl-btn-sm",
-            text: "Export evidence",
-            onclick: () => actions.exportEvidence(),
           }),
           el("button", {
             type: "button",

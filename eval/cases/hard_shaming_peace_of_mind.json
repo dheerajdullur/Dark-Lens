@@ -1,0 +1,70 @@
+{
+  "name": "hard_shaming_peace_of_mind",
+  "honest": false,
+  "difficulty": "hard",
+  "screenshot": "hard_shaming_peace_of_mind.png",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      {
+        "id": "c1",
+        "kind": "text",
+        "text": "Domestic Flight BLR to DEL ₹4,850",
+        "font_px": 15,
+        "contrast": 14.5
+      },
+      {
+        "id": "c2",
+        "kind": "button",
+        "text": "Add Trip Shield ₹299",
+        "font_px": 16,
+        "contrast": 14.2
+      },
+      {
+        "id": "c3",
+        "kind": "link",
+        "text": "Continue without peace of mind",
+        "font_px": 14,
+        "contrast": 9.5
+      },
+      {
+        "id": "c4",
+        "kind": "button",
+        "text": "Pay ₹4,850",
+        "font_px": 16,
+        "contrast": 15.0
+      }
+    ],
+    "lines": [
+      {
+        "control_id": "c1",
+        "label": "Domestic Flight BLR to DEL",
+        "amount": "₹4,850",
+        "period": "once",
+        "optional": false
+      }
+    ],
+    "displayed_total": "₹4,850"
+  },
+  "expected": {
+    "findings": [
+      {
+        "type": "confirm_shaming",
+        "control_id": "c3"
+      }
+    ],
+    "money": {
+      "status": "verified",
+      "today": "₹4,850",
+      "without_extras": "₹4,850",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

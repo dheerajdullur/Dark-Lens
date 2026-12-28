@@ -1,0 +1,34 @@
+{
+  "name": "hard_honest_unticked_autodelivery",
+  "honest": true,
+  "difficulty": "hard",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Organic Assam Tea 500g ₹480", "font_px": 15, "contrast": 14.5 },
+      { "id": "c2", "kind": "checkbox", "text": "Auto-delivery optional (unticked) — save 5%", "checked": false, "font_px": 14, "contrast": 11.2 },
+      { "id": "c3", "kind": "button", "text": "Pay ₹480", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Organic Assam Tea 500g", "amount": "₹480", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Auto-delivery monthly refill", "amount": "₹456", "period": "monthly", "optional": true }
+    ],
+    "displayed_total": "₹480"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹480",
+      "without_extras": "₹480",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

@@ -5,7 +5,7 @@
  * Mirrors the frozen POST /analyze v1.0 contract so backend and content-script
  * adapters can be swapped in without modifying ui/ components.
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const SCREENS = Object.freeze({

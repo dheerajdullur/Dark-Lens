@@ -1,6 +1,6 @@
 /* Keeps the last scan of each page in chrome.storage.local.
  * storage: chrome.storage.local, or anything with the same get(key), get(null), set(object) and remove(keys). */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   const PREFIX = "scan:";
@@ -11,15 +11,17 @@
 
   /* The query tells products apart (?id=1 and ?id=2), but it can hold personal details, so only a
    * short hash of it is kept. Advertising tags do not make another page. */
+  /** @param {URLSearchParams} params @returns {string} */
   function queryMark(params) {
     const kept = [...params].filter(([name]) => !TRACKING_PARAM_RE.test(name)).sort();
     let hash = 5381;
     for (const char of JSON.stringify(kept)) {
-      hash = ((hash * 33) ^ char.codePointAt(0)) >>> 0;
+      hash = ((hash * 33) ^ (char.codePointAt(0) || 0)) >>> 0;
     }
     return kept.length ? "?" + hash.toString(36) : "";
   }
 
+  /** @param {string} url @returns {string} */
   function key(url) {
     try {
       const parsed = new URL(String(url));
@@ -29,7 +31,9 @@
     }
   }
 
+  /** @param {any} storage */
   function createStore(storage) {
+    /** @param {string} url @returns {Promise<any>} */
     async function get(url) {
       const stored = await storage.get(key(url));
       return stored[key(url)] || null;
@@ -45,6 +49,7 @@
       await storage.remove(keys.slice(0, keys.length - KEEP));
     }
 
+    /** @param {string} url @param {any} record @returns {Promise<void>} */
     async function put(url, record) {
       await storage.set({ [key(url)]: record });
       await prune();

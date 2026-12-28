@@ -1,0 +1,34 @@
+{
+  "name": "hard_honest_transparent_convenience_fee",
+  "honest": true,
+  "difficulty": "hard",
+  "request": {
+    "page_type": "checkout",
+    "use_gemini": true,
+    "time_ms": 1798435800000,
+    "previous": null,
+    "timer_seconds": null,
+    "has_timer": false,
+    "price": null,
+    "controls": [
+      { "id": "c1", "kind": "text", "text": "Intercity Train Booking ₹720", "font_px": 15, "contrast": 14.5 },
+      { "id": "c2", "kind": "text", "text": "Convenience fee ₹29", "font_px": 15, "contrast": 14.0 },
+      { "id": "c3", "kind": "button", "text": "Pay ₹749", "font_px": 16, "contrast": 15.0 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Intercity Train Booking", "amount": "₹720", "period": "once", "optional": false },
+      { "control_id": "c2", "label": "Convenience fee", "amount": "₹29", "period": "once", "optional": false }
+    ],
+    "displayed_total": "₹749"
+  },
+  "expected": {
+    "findings": [],
+    "money": {
+      "status": "verified",
+      "today": "₹749",
+      "without_extras": "₹749",
+      "next_year": null,
+      "next_year_without_extras": null
+    }
+  }
+}

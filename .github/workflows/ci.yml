@@ -35,7 +35,7 @@ jobs:
         run: ruff check backend eval tests
 
       - name: Type-check with Mypy
-        run: mypy backend eval --ignore-missing-imports
+        run: mypy backend eval tests/e2e/mock_backend.py --ignore-missing-imports
 
       - name: Run backend unit tests
         run: pytest -q
@@ -44,7 +44,7 @@ jobs:
         run: python -m eval.run --offline
 
   extension-unit:
-    name: Extension & UI unit tests
+    name: Extension unit tests, checkJs typecheck & bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,7 +56,38 @@ jobs:
           node-version: "22"
 
       - name: Run Node unit tests
-        run: node --test tests/extension.test.js tests/adapters.test.js tests/ui.test.js
+        run: npm run test:unit
+
+      - name: Type-check extension core & service contracts (checkJs)
+        run: npm run typecheck
+
+      - name: Package Chrome extension (.zip)
+        run: npm run pack:extension
+
+      - name: Verify Chrome Web Store bundle contents
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+
+          zips = sorted(glob.glob("dist/darklens-extension-v*.zip"))
+          assert len(zips) == 1, f"Expected 1 extension archive, found {zips}"
+          with zipfile.ZipFile(zips[0], "r") as zf:
+              bad = zf.testzip()
+              assert bad is None, f"Corrupt ZIP CRC in entry: {bad}"
+              names = set(zf.namelist())
+
+          for required in ("manifest.json", "extension/sidepanel.html"):
+              assert required in names, f"Missing required entry: {required}"
+
+          forbidden_prefixes = ("backend/", "tests/", "eval/", "demo/", "scripts/", "deploy/")
+          forbidden_files = ("mock-data.js", "mock-adapters.js", "dev-harness.js", "preview-harness.css")
+          for name in names:
+              assert not name.startswith(forbidden_prefixes), f"Forbidden directory in zip: {name}"
+              for forbidden in forbidden_files:
+                  assert forbidden not in name, f"Forbidden dev/mock file in zip: {name}"
+
+          print(f"Verified {zips[0]} ({len(names)} production files)")
+          PY
 
   e2e-chrome:
     name: Chrome E2E & real checkout fixtures
@@ -69,6 +100,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install Python dependencies for real FastAPI E2E backend
+        run: python -m pip install --upgrade pip && pip install -r requirements-dev.txt
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -79,7 +115,7 @@ jobs:
         run: npx --yes @puppeteer/browsers install chrome@stable
 
       - name: Run Chrome E2E suites under Xvfb
-        run: xvfb-run -a node --test tests/e2e/shapes.test.js tests/e2e/real_checkout_fixtures.test.js tests/e2e/integrated.test.js
+        run: xvfb-run -a node --test --test-concurrency=1 tests/e2e/shapes.test.js tests/e2e/real_checkout_fixtures.test.js tests/e2e/integrated.test.js
 
       - name: Upload E2E screenshots on failure
         if: failure()
@@ -101,4 +137,4 @@ jobs:
 
       - name: Verify lean runtime (zero dev/test packages)
         run: |
-          docker run --rm darklens-backend:ci python -c "import backend.app, importlib.util; assert importlib.util.find_spec('pytest') is None; assert importlib.util.find_spec('httpx') is None; print('Production image verified')"
+          docker run --rm darklens-backend:ci python -c "import backend.app, google.genai, importlib.util; assert all(importlib.util.find_spec(m) is None for m in ('pytest', 'ruff', 'mypy')); print('Production image verified')"

@@ -6,7 +6,7 @@
  * Cloud Run backend (POST /analyze v1.0), create a new adapter bundle
  * matching these methods and pass it into DarkLensApp.init(adapters).
  */
-(function (global) {
+(function (/** @type {any} */ global) {
   "use strict";
 
   const REQUIRED_METHODS = Object.freeze({
@@ -20,8 +20,9 @@
    * Verifies that an adapter bundle implements the minimum contract required
    * by the UI layer. Throws a descriptive error early during wiring.
    *
-   * @param {Object} adapters
-   * @returns {Object}
+   * @template {Record<string, any>} T
+   * @param {T} adapters
+   * @returns {T}
    */
   function assertAdapterContract(adapters) {
     if (!adapters || typeof adapters !== "object") {
@@ -48,8 +49,12 @@
   /**
    * Factory producing a strict "not implemented" stub bundle. Useful as a
    * starting template when replacing mock adapters with real implementations.
+   *
+   * @param {Record<string, any>} [overrides]
+   * @returns {Record<string, any>}
    */
   function createStubAdapters(overrides) {
+    /** @param {string} name */
     const fail = (name) => () =>
       Promise.reject(
         Object.assign(new Error(`${name} is not wired yet.`), {

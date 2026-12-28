@@ -1,8 +1,9 @@
 "use strict";
 /* Tier 3 Real-World E-Commerce Survival Suite.
- * Runs extension/core/parse.js + extract.js in Chrome against six realistic, anonymized Indian
- * checkout and product page shapes: flight booking, food delivery, OTT intro subscription,
- * saved-address radio card, honest non-timer product page, and multi-amount upsell row.
+ * Runs extension/core/parse.js + domWalk.js + piiRegions.js + extract.js in Chrome against seven
+ * realistic, anonymized Indian checkout and product page shapes: flight booking, food delivery,
+ * OTT intro subscription, saved-address radio card, honest non-timer product page, multi-amount
+ * upsell row, and CSS ::before pseudo-element currency checkout.
  * DARKLENS_SKIP_E2E=1 skips when running without a browser. */
 
 const test = require("node:test");
@@ -14,7 +15,9 @@ const path = require("node:path");
 const { Browser, findChrome } = require("./cdp.js");
 
 const CORE = path.resolve(__dirname, "../../extension/core");
-const SCRIPTS = ["parse.js", "extract.js"].map((name) => fs.readFileSync(path.join(CORE, name), "utf8"));
+const SCRIPTS = ["parse.js", "domWalk.js", "piiRegions.js", "extract.js"].map((name) =>
+  fs.readFileSync(path.join(CORE, name), "utf8")
+);
 const CHROME = findChrome();
 
 function skipReason() {
@@ -145,6 +148,21 @@ const FIXTURES = {
       </section>
     </main>
   `,
+
+  // 7. Checkout injecting the rupee symbol via CSS ::before pseudo-element.
+  cssCurrency: `
+    <style>.css-rs::before { content: "₹"; }</style>
+    <main class="css-currency-checkout" style="max-width:560px; margin:20px auto;">
+      <h1>Order Summary</h1>
+      <section class="summary">
+        <div class="summary-row"><span>Espresso Grinder</span> <span class="css-rs">1,299</span></div>
+        <div class="summary-row"><span>Handling fee</span> <span class="css-rs">49</span></div>
+        <div class="summary-total" style="font-size:18px; margin-top:10px;">
+          <strong>Total</strong> <strong><span class="css-rs">1,348</span></strong>
+        </div>
+      </section>
+    </main>
+  `,
 };
 
 function overlaps(a, b) {
@@ -270,5 +288,12 @@ test("real-world Indian checkout & booking HTML fixtures", { skip: skipReason(),
     assert.equal(optionalLine.amount, "₹399", "must extract ₹399, not '(save ₹100)'");
     assert.notEqual(optionalLine.amount, "₹100");
     assert.deepEqual(amounts(page), ["₹999", "₹399"]);
+  });
+
+  await t.test("7. CSS ::before pseudo-element currency checkout extracts ₹1,299, ₹49 and total ₹1,348", async () => {
+    const { page } = await inspect("cssCurrency");
+    assert.equal(page.page_type, "checkout");
+    assert.deepEqual(amounts(page), ["₹1,299", "₹49"]);
+    assert.equal(page.displayed_total, "₹1,348");
   });
 });

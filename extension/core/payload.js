@@ -1,13 +1,15 @@
 /* Builds the request the backend expects and keeps what a later scan needs to compare.
  * Pure: no DOM, no Chrome APIs. */
-(function (root) {
+(/** @param {any} root */ function (root) {
   "use strict";
 
   /* One page is one URL without its #fragment. */
+  /** @param {string} url @returns {string} */
   function pageKey(url) {
     return String(url).split("#")[0];
   }
 
+  /** @param {any} request @returns {boolean} */
   function hasTimerOf(request) {
     if (!request) {
       return false;
@@ -21,6 +23,7 @@
   /* The last scan of this page when a new scan can be compared with it, else null.
    * Null on a first scan, and when the page's clock went backwards or ran slower than the real
    * clock, which is what a demo reset does. */
+  /** @param {any} record @param {{ timeMs: number, realNow: number }} clock */
   function previousScan(record, { timeMs, realNow }) {
     const request = record && record.request;
     if (!request || typeof request.time_ms !== "number") {
@@ -40,16 +43,18 @@
     };
   }
 
+  /** @param {any} page @returns {any[]} */
   function minimalCheckoutControls(page) {
     const lines = Array.isArray(page.lines) ? page.lines : [];
     const controls = Array.isArray(page.controls) ? page.controls : [];
-    const needed = new Set(lines.map((line) => line.control_id).filter(Boolean));
+    const needed = new Set(lines.map((/** @type {any} */ line) => line.control_id).filter(Boolean));
     if (page.total_control) {
       needed.add(page.total_control);
     }
-    return controls.filter((control) => needed.has(control.id));
+    return controls.filter((/** @type {any} */ control) => needed.has(control.id));
   }
 
+  /** @param {any} page @param {{ previous: any, useGemini: boolean, screenshot: string | null }} options */
   function build(page, { previous, useGemini, screenshot }) {
     const sale = page.page_type === "sale";
     const gemini = Boolean(useGemini);
@@ -86,6 +91,7 @@
   }
 
   /* What is kept about a scan: the numbers of the page at that moment and the answer. No controls, no picture. */
+  /** @param {any} request @param {any} answer @param {number} savedAt */
   function recordOf(request, answer, savedAt) {
     return {
       saved_at: savedAt,

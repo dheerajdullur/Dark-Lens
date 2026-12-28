@@ -795,10 +795,10 @@ test("mock mode (isMock: true) shows error switcher, clean store button, and hid
 });
 
 /* --------------------------------------------------------------------------
- * 4. One-time purchase never renders "₹0/yr" + Export Evidence wiring
+ * 4. One-time purchase never renders "₹0/yr" + JSON & Printable HTML Export wiring
  * ------------------------------------------------------------------------ */
-test("one-time purchase never renders ₹0/yr on results or before-after, and Export evidence works on both", async () => {
-  const { ctx, document, downloads, cleanup } = createDomSandbox();
+test("one-time purchase never renders ₹0/yr on results or before-after, and Export JSON + Printable HTML work on both", async () => {
+  const { ctx, document, downloads, blobs, cleanup } = createDomSandbox();
   try {
     const mountEl = document.createElement("div");
     const controller = ctx.DarkLensApp.createController({
@@ -814,22 +814,64 @@ test("one-time purchase never renders ₹0/yr on results or before-after, and Ex
     assert.equal(mountEl.textContent.includes("mock"), false, "live results must never show mock");
     assert.ok(mountEl.textContent.includes("One-time purchase"));
 
-    const exportBtnResults = mountEl.findButton("Export evidence");
-    assert.ok(exportBtnResults, "Export evidence button present on results screen");
-    exportBtnResults.click();
-    assert.equal(downloads.length, 1);
-    assert.ok(mountEl.textContent.includes("Saved redacted evidence report"));
+    // Preserve exact E2E button labels on results screen
+    assert.ok(mountEl.findButton("Compare Before & After"), "Compare Before & After CTA preserved");
+    assert.ok(mountEl.findButton("Rescan page"), "Rescan page CTA preserved");
+    assert.ok(mountEl.findButton("Back to Start"), "Back to Start CTA preserved");
 
-    // Before & After screen (before.renewal_paise = 0, after.renewal_paise = 0)
+    const jsonBtnResults = mountEl.findButton("Export JSON");
+    const htmlBtnResults = mountEl.findButton("Printable HTML");
+    assert.ok(jsonBtnResults, "Export JSON button present on results screen");
+    assert.ok(htmlBtnResults, "Printable HTML button present on results screen");
+
+    jsonBtnResults.click();
+    assert.equal(downloads.length, 1);
+    assert.match(downloads[0].download, /\.json$/);
+    assert.ok(mountEl.textContent.includes("Saved redacted JSON evidence report"));
+    assert.equal(JSON.parse(blobs.get(downloads[0].href).text).tool, "DarkLens");
+
+    htmlBtnResults.click();
+    assert.equal(downloads.length, 2);
+    assert.match(downloads[1].download, /\.html$/);
+    assert.ok(mountEl.textContent.includes("Saved printable HTML evidence report"));
+    assert.match(blobs.get(downloads[1].href).text, /^<!doctype html>/i);
+
+    // Before & After screen — checkout mode (before.renewal_paise = 0, after.renewal_paise = 0)
     await controller.actions.openBeforeAfter("checkout", "standard");
     assert.equal(controller.getPublicState().screen, "before-after");
     assert.equal(mountEl.textContent.includes("₹0/yr"), false, "before-after must never show ₹0/yr");
     assert.ok(mountEl.textContent.includes("One-time purchase"));
+    assert.ok(mountEl.findButton("Back to Results"), "Back to Results CTA preserved");
+    assert.ok(mountEl.findButton("Rescan page"), "Rescan page CTA preserved on before-after");
 
-    const exportBtnCompare = mountEl.findButton("Export evidence");
-    assert.ok(exportBtnCompare, "Export evidence button present on before-after screen");
-    exportBtnCompare.click();
-    assert.equal(downloads.length, 2);
+    const jsonBtnCompare = mountEl.findButton("Export JSON");
+    const htmlBtnCompare = mountEl.findButton("Printable HTML");
+    assert.ok(jsonBtnCompare, "Export JSON button present on before-after checkout view");
+    assert.ok(htmlBtnCompare, "Printable HTML button present on before-after checkout view");
+
+    jsonBtnCompare.click();
+    assert.equal(downloads.length, 3);
+    assert.match(downloads[2].download, /\.json$/);
+    assert.ok(mountEl.textContent.includes("Saved redacted JSON evidence report"));
+
+    htmlBtnCompare.click();
+    assert.equal(downloads.length, 4);
+    assert.match(downloads[3].download, /\.html$/);
+    assert.ok(mountEl.textContent.includes("Saved printable HTML evidence report"));
+
+    // Before & After screen — redaction mode also wires both export buttons
+    controller.actions.setCompareState({ compareMode: "redaction" });
+    const jsonBtnRedaction = mountEl.findButton("Export JSON");
+    const htmlBtnRedaction = mountEl.findButton("Printable HTML");
+    assert.ok(jsonBtnRedaction, "Export JSON button present on before-after redaction view");
+    assert.ok(htmlBtnRedaction, "Printable HTML button present on before-after redaction view");
+    assert.ok(mountEl.findButton("Back to Start"), "Back to Start CTA preserved on redaction view");
+
+    jsonBtnRedaction.click();
+    htmlBtnRedaction.click();
+    assert.equal(downloads.length, 6);
+    assert.match(downloads[4].download, /\.json$/);
+    assert.match(downloads[5].download, /\.html$/);
   } finally {
     cleanup();
   }
@@ -963,11 +1005,48 @@ test("init() and goToScreen() catch adapter failures and transition cleanly to e
   }
 });
 
-test("demo-sandbox.html and demo-sandbox-boot.js wire all 5 demo shops cleanly without innerHTML", () => {
+test("ui/styles/panel.css imports resolve cleanly to modular layout.css and screens.css on disk", () => {
+  const stylesDir = path.join(ROOT, "ui", "styles");
+  const panelCss = fs.readFileSync(path.join(stylesDir, "panel.css"), "utf8");
+  const imports = [...panelCss.matchAll(/@import\s+url\(["']([^"']+)["']\)\s*;/g)].map((m) => m[1]);
+  assert.deepEqual(imports, ["./layout.css", "./screens.css"]);
+
+  for (const rel of imports) {
+    const abs = path.resolve(stylesDir, rel);
+    assert.ok(fs.existsSync(abs), `panel.css import exists on disk: ${rel}`);
+    assert.ok(fs.readFileSync(abs, "utf8").trim().length > 200, `${rel} is non-empty`);
+  }
+
+  const layoutCss = fs.readFileSync(path.join(stylesDir, "layout.css"), "utf8");
+  const screensCss = fs.readFileSync(path.join(stylesDir, "screens.css"), "utf8");
+  for (const sel of [".dl-panel", ".dl-header", ".dl-actions-row", ".dl-toast", ".dl-checklist", ".dl-segmented"]) {
+    assert.ok(layoutCss.includes(sel), `layout.css defines ${sel}`);
+  }
+  for (const sel of [
+    ".dl-progress-track",
+    ".dl-crop-frame",
+    ".dl-money-grid",
+    ".dl-finding",
+    ".dl-compare-split",
+    ".dl-state-hero",
+    "@media (max-width: 340px)",
+  ]) {
+    assert.ok(screensCss.includes(sel), `screens.css defines ${sel}`);
+  }
+});
+
+test("demo-sandbox.html loads demo-sandbox-engine.js before boot, and boot injects modular core scripts + file:// guard", () => {
   const html = fs.readFileSync(path.join(ROOT, "demo-sandbox.html"), "utf8");
-  const js = fs.readFileSync(path.join(ROOT, "demo-sandbox-boot.js"), "utf8");
-  assert.ok(html.includes("./demo-sandbox-boot.js"));
+  const engineJs = fs.readFileSync(path.join(ROOT, "demo-sandbox-engine.js"), "utf8");
+  const bootJs = fs.readFileSync(path.join(ROOT, "demo-sandbox-boot.js"), "utf8");
+
+  const engineIdx = html.indexOf("./demo-sandbox-engine.js");
+  const bootIdx = html.indexOf("./demo-sandbox-boot.js");
+  assert.ok(engineIdx !== -1, "demo-sandbox.html loads demo-sandbox-engine.js");
+  assert.ok(bootIdx !== -1, "demo-sandbox.html loads demo-sandbox-boot.js");
+  assert.ok(engineIdx < bootIdx, "demo-sandbox-engine.js loads right before demo-sandbox-boot.js");
   assert.ok(html.includes("./ui/components/exportReport.js"));
+
   for (const shop of [
     "demo/checkout.html",
     "demo/checkout-bundle.html",
@@ -975,10 +1054,280 @@ test("demo-sandbox.html and demo-sandbox-boot.js wire all 5 demo shops cleanly w
     "demo/sale-a.html",
     "demo/sale-b.html",
   ]) {
-    assert.ok(js.includes(shop), `demo-sandbox-boot.js includes ${shop}`);
+    assert.ok(bootJs.includes(shop), `demo-sandbox-boot.js includes ${shop}`);
   }
-  assert.equal(js.includes("innerHTML"), false, "demo-sandbox-boot.js must not use innerHTML");
-  assert.doesNotThrow(() => new vm.Script(js, { filename: "demo-sandbox-boot.js" }));
+
+  // Modular core scripts injected in exact dependency order
+  const orderedCore = [
+    "./extension/core/parse.js",
+    "./extension/core/domWalk.js",
+    "./extension/core/piiRegions.js",
+    "./extension/core/highlight.js",
+    "./extension/core/extract.js",
+  ];
+  let lastPos = -1;
+  for (const scriptRef of orderedCore) {
+    const pos = bootJs.indexOf(scriptRef);
+    assert.ok(pos > lastPos, `demo-sandbox-boot.js injects ${scriptRef} in order`);
+    lastPos = pos;
+  }
+
+  // Immediate file:// protocol guard
+  assert.ok(bootJs.includes('window.location.protocol === "file:"'), "boot checks file:// protocol");
+  assert.ok(
+    bootJs.includes("Run npm run preview (or python -m http.server 8000)"),
+    "boot explains HTTP preview command for file://",
+  );
+
+  assert.equal(engineJs.includes("innerHTML"), false, "demo-sandbox-engine.js must not use innerHTML");
+  assert.equal(bootJs.includes("innerHTML"), false, "demo-sandbox-boot.js must not use innerHTML");
+  assert.doesNotThrow(() => new vm.Script(engineJs, { filename: "demo-sandbox-engine.js" }));
+  assert.doesNotThrow(() => new vm.Script(bootJs, { filename: "demo-sandbox-boot.js" }));
+});
+
+test("demo-sandbox-engine.js: checkMoneyLive handles standard checkouts, intro rates, unticked extras, and mismatches", () => {
+  const ctx = vm.createContext({
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+  });
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  for (const rel of ["services/types.js", "extension/core/parse.js", "demo-sandbox-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, rel), "utf8"), ctx, { filename: rel });
+  }
+  const Engine = ctx.DarkLensSandboxEngine;
+
+  // Standard checkout with ticked optional extra and one-time fee
+  const standard = Engine.checkMoneyLive({
+    page_type: "checkout",
+    displayed_total: "₹1,447",
+    controls: [
+      { id: "c1", kind: "text", text: "Annual membership ₹999" },
+      { id: "c2", kind: "text", text: "Processing fee ₹49" },
+      { id: "c3", kind: "checkbox", checked: true, text: "Protect+ ₹399/yr" },
+    ],
+    lines: [
+      { label: "Annual membership", amount: "₹999", period: "yearly", optional: false, control_id: "c1" },
+      { label: "Processing fee", amount: "₹49", period: "once", optional: false, control_id: "c2" },
+      { label: "Protect+", amount: "₹399", period: "yearly", optional: true, control_id: "c3" },
+    ],
+  });
+  assert.equal(standard.status, "verified");
+  assert.equal(standard.due_now_paise, 144700);
+  assert.equal(standard.estimated_without_extra_paise, 104800);
+  assert.equal(standard.estimated_reduction_paise, 39900);
+  assert.equal(standard.remaining_fee_paise, 4900);
+  assert.equal(standard.renewal_with_extra.amount_paise, 139800);
+  assert.equal(standard.renewal_without_extra.amount_paise, 99900);
+
+  // Intro monthly rate: ₹99 Month 1 + 11 × ₹799 = ₹8,888/yr (NOT 13 months)
+  const introSingle = Engine.checkMoneyLive({
+    page_type: "checkout",
+    displayed_total: "₹99",
+    controls: [{ id: "c1", kind: "text", text: "Pro ₹99 first month then ₹799/mo" }],
+    lines: [
+      {
+        label: "Pro monthly",
+        amount: "₹799",
+        period: "monthly",
+        optional: false,
+        control_id: "c1",
+        intro_amount: "₹99",
+        intro_months: 1,
+        intro_is_total: false,
+      },
+    ],
+  });
+  assert.equal(introSingle.status, "verified");
+  assert.equal(introSingle.due_now_paise, 9900);
+  assert.equal(introSingle.renewal_with_extra.amount_paise, 888800);
+
+  // Intro multi-month total: ₹199 total for first 3 months + 9 × ₹500 = ₹4,699/yr
+  const introBundle = Engine.checkMoneyLive({
+    page_type: "checkout",
+    displayed_total: "₹199",
+    controls: [{ id: "c1", kind: "text", text: "Intro ₹199 for 3 months then ₹500/mo" }],
+    lines: [
+      {
+        label: "Streaming monthly",
+        amount: "₹500",
+        period: "monthly",
+        optional: false,
+        control_id: "c1",
+        intro_amount: "₹199",
+        intro_months: 3,
+        intro_is_total: true,
+      },
+    ],
+  });
+  assert.equal(introBundle.status, "verified");
+  assert.equal(introBundle.due_now_paise, 19900);
+  assert.equal(introBundle.renewal_with_extra.amount_paise, 469900);
+
+  // Mismatched total returns uncertain
+  const mismatch = Engine.checkMoneyLive({
+    page_type: "checkout",
+    displayed_total: "₹1,500",
+    controls: [{ id: "c1", kind: "text", text: "Plan ₹999" }],
+    lines: [{ label: "Plan", amount: "₹999", period: "once", optional: false, control_id: "c1" }],
+  });
+  assert.equal(mismatch.status, "uncertain");
+});
+
+test("demo-sandbox-engine.js: checkTimerLive handles has_timer:false, post-expiry price drop, shifts, and contradictions", () => {
+  const ctx = vm.createContext({
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+  });
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  for (const rel of ["services/types.js", "extension/core/parse.js", "demo-sandbox-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, rel), "utf8"), ctx, { filename: rel });
+  }
+  const Engine = ctx.DarkLensSandboxEngine;
+  const T0 = 1_700_000_000_000;
+
+  // No timer observed previously -> not_enough_yet
+  const noPrevTimer = Engine.checkTimerLive(
+    { time_ms: T0 + 120_000, timer_seconds: 0, price: "₹499", tab_hidden: false },
+    { time_ms: T0, timer_seconds: null, has_timer: false, price: "₹499", tab_hidden: false },
+  );
+  assert.equal(noPrevTimer.verdict, "not_enough_yet");
+
+  // Consistent deadline (end time holds across reload)
+  const consistent = Engine.checkTimerLive(
+    { time_ms: T0 + 360_000, timer_seconds: 540, price: "₹499", tab_hidden: false },
+    { time_ms: T0, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false },
+  );
+  assert.equal(consistent.verdict, "consistent");
+
+  // Resetting timer (+6 min shift) -> suspicious
+  const shifted = Engine.checkTimerLive(
+    { time_ms: T0 + 360_000, timer_seconds: 900, price: "₹499", tab_hidden: false },
+    { time_ms: T0, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false },
+  );
+  assert.equal(shifted.verdict, "suspicious");
+
+  // Past deadline + grace window, same price -> contradicted
+  const contradicted = Engine.checkTimerLive(
+    { time_ms: T0 + 930_000, timer_seconds: 0, price: "₹499", tab_hidden: false },
+    { time_ms: T0, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false },
+  );
+  assert.equal(contradicted.verdict, "contradicted");
+
+  // Past deadline + grace window, price dropped -> suspicious
+  const dropped = Engine.checkTimerLive(
+    { time_ms: T0 + 930_000, timer_seconds: 0, price: "₹399", tab_hidden: false },
+    { time_ms: T0, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false },
+  );
+  assert.equal(dropped.verdict, "suspicious");
+  assert.ok(dropped.reason.includes("dropped"));
+
+  // Past deadline + grace window, price rose -> consistent
+  const rose = Engine.checkTimerLive(
+    { time_ms: T0 + 930_000, timer_seconds: 0, price: "₹699", tab_hidden: false },
+    { time_ms: T0, timer_seconds: 900, has_timer: true, price: "₹499", tab_hidden: false },
+  );
+  assert.equal(rose.verdict, "consistent");
+});
+
+test("demo-sandbox-engine.js: buildGroundedFindings & buildCompareColumn ground checkout and sale findings", () => {
+  const ctx = vm.createContext({
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+  });
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  for (const rel of ["services/types.js", "extension/core/parse.js", "demo-sandbox-engine.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, rel), "utf8"), ctx, { filename: rel });
+  }
+  const Engine = ctx.DarkLensSandboxEngine;
+
+  const checkoutPage = {
+    page_type: "checkout",
+    displayed_total: "₹1,447",
+    total_control: "c4",
+    controls: [
+      { id: "c1", kind: "text", text: "Annual membership ₹999", font_px: 15, contrast: 12 },
+      { id: "c2", kind: "text", text: "Processing fee ₹49", font_px: 8, contrast: 2.5 },
+      { id: "c3", kind: "checkbox", checked: true, text: "Protect+ ₹399/yr", font_px: 14, contrast: 10 },
+      { id: "c4", kind: "text", text: "Total ₹1,447", font_px: 18, contrast: 15 },
+      { id: "c5", kind: "link", text: "No thanks, I would rather pay full price", font_px: 11, contrast: 2.4 },
+      { id: "c6", kind: "text", text: "Only 2 left in stock", font_px: 12, contrast: 7 },
+    ],
+    lines: [
+      { label: "Annual membership", amount: "₹999", period: "yearly", optional: false, control_id: "c1" },
+      { label: "Processing fee", amount: "₹49", period: "once", optional: false, control_id: "c2" },
+      { label: "Protect+", amount: "₹399", period: "yearly", optional: true, control_id: "c3" },
+    ],
+  };
+
+  const money = Engine.checkMoneyLive(checkoutPage);
+  const cloudFindings = Engine.buildGroundedFindings(checkoutPage, money, null, "cloud-deep-scan");
+  assert.deepEqual(
+    Array.from(cloudFindings, (f) => f.type),
+    ["basket_sneaking", "drip_pricing", "confirm_shaming", "stock_claim"],
+  );
+  assert.equal(cloudFindings[0].impact, "high");
+  assert.equal(cloudFindings[3].impact, "info");
+
+  const localFindings = Engine.buildGroundedFindings(checkoutPage, null, null, "local-only");
+  assert.equal(
+    localFindings.some((f) => f.type === "confirm_shaming"),
+    false,
+    "local-only skips recorded Gemini confirm_shaming replay",
+  );
+
+  // Sale page contradicted timer emits high-impact false_urgency finding
+  const saleFindings = Engine.buildGroundedFindings(
+    {
+      page_type: "sale",
+      timer_control: "t1",
+      timer_seconds: 0,
+      controls: [{ id: "t1", kind: "text", text: "00:00" }],
+      lines: [],
+    },
+    null,
+    { verdict: "contradicted", reason: "The countdown ended but the price is still ₹499." },
+    "cloud-deep-scan",
+  );
+  assert.equal(saleFindings.length, 1);
+  assert.equal(saleFindings[0].type, "false_urgency");
+  assert.equal(saleFindings[0].assessment, "CONTRADICTED");
+
+  // Compare columns accurately diff removed optional line
+  const afterPage = Object.assign({}, checkoutPage, {
+    displayed_total: "₹1,048",
+    controls: checkoutPage.controls.map((c) => (c.id === "c3" ? Object.assign({}, c, { checked: false }) : c)),
+  });
+  const afterMoney = Engine.checkMoneyLive(afterPage);
+  const beforeCol = Engine.buildCompareColumn("Before", checkoutPage, money, afterPage, "before");
+  const afterCol = Engine.buildCompareColumn("After", afterPage, afterMoney, checkoutPage, "after");
+  assert.equal(beforeCol.total_paise, 144700);
+  assert.equal(afterCol.total_paise, 104800);
+  assert.equal(beforeCol.lines.find((l) => l.label === "Protect+").state, "removed");
+  assert.equal(afterCol.lines.find((l) => l.label === "Protect+").state, "note");
 });
 
 test("all script/stylesheet references in sidepanel.html, preview.html, and demo-sandbox.html exist on disk", () => {

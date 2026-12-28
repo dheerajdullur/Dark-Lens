@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.analyze import analyze
 from backend.gemini_client import close, get_model, load
+from backend.ratelimit import InMemoryRateLimiter, RateLimiter, build_rate_limiter
 from backend.schemas import MAX_BODY_BYTES, AnalyzeRequest, AnalyzeResponse
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -27,7 +28,10 @@ _log = logging.getLogger(__name__)
 
 _WINDOW_SECONDS = 60.0
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-_hits: dict[str, deque[float]] = defaultdict(deque)
+_rate_limiter: RateLimiter = build_rate_limiter(_WINDOW_SECONDS)
+_hits: dict[str, deque[float]] = (
+    _rate_limiter._hits if isinstance(_rate_limiter, InMemoryRateLimiter) else defaultdict(deque)
+)
 
 
 def _parse_int_env(name: str, default: int) -> int:
@@ -134,6 +138,29 @@ class BodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        content_encoding = _header(scope, b"content-encoding")
+        if content_encoding is not None:
+            encodings = [tok.strip().lower() for tok in content_encoding.split(",") if tok.strip()]
+            if any(enc != "identity" for enc in encodings):
+                response = JSONResponse(
+                    status_code=415,
+                    content={"detail": "Unsupported Content-Encoding."},
+                )
+                await response(scope, receive, send)
+                return
+
+        if scope.get("path", "") == "/analyze":
+            content_type = _header(scope, b"content-type")
+            if content_type is not None:
+                media_type = content_type.split(";", 1)[0].strip().lower()
+                if media_type != "application/json":
+                    response = JSONResponse(
+                        status_code=415,
+                        content={"detail": "Content-Type must be application/json."},
+                    )
+                    await response(scope, receive, send)
+                    return
+
         total = 0
         chunks: list[bytes] = []
         disconnected = False
@@ -177,9 +204,15 @@ class BodyLimitMiddleware:
 class AuthAndRateLimitMiddleware:
     """Pure ASGI middleware for per-IP rate limiting and optional API token auth on /analyze."""
 
-    def __init__(self, app: ASGIApp, rate_limit: int | None = None) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        rate_limit: int | None = None,
+        rate_limiter: RateLimiter | None = None,
+    ) -> None:
         self.app = app
         self.rate_limit = rate_limit
+        self.rate_limiter = rate_limiter
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -187,25 +220,15 @@ class AuthAndRateLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        method = scope.get("method", "")
+        method = scope.get("method", "").upper()
 
         limit = self.rate_limit if self.rate_limit is not None else _RATE_LIMIT_PER_MIN
-        if limit > 0 and path == "/analyze":
-            client_ip = _client_ip(scope)
-            now = time.monotonic()
-            # Periodically prune stale empty IP buckets so memory stays bounded on long-lived instances.
-            if len(_hits) > 256:
-                stale_ips = [ip for ip, b in _hits.items() if not b or now - b[-1] > _WINDOW_SECONDS]
-                for ip in stale_ips:
-                    _hits.pop(ip, None)
-            bucket = _hits[client_ip]
-            while bucket and now - bucket[0] > _WINDOW_SECONDS:
-                bucket.popleft()
-            if len(bucket) >= limit:
+        if limit > 0 and method == "POST" and path == "/analyze":
+            limiter = self.rate_limiter if self.rate_limiter is not None else _rate_limiter
+            if not limiter.allow(_client_ip(scope), limit):
                 response = JSONResponse(status_code=429, content={"detail": "Rate limit exceeded."})
                 await response(scope, receive, send)
                 return
-            bucket.append(now)
 
         if method == "POST" and path == "/analyze":
             expected = os.environ.get("DARKLENS_API_TOKEN", "").strip()
@@ -277,13 +300,18 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await close()
 
 
-def create_app(*, rate_limit: int | None = None, max_body_bytes: int = MAX_BODY_BYTES) -> FastAPI:
+def create_app(
+    *,
+    rate_limit: int | None = None,
+    max_body_bytes: int = MAX_BODY_BYTES,
+    rate_limiter: RateLimiter | None = None,
+) -> FastAPI:
     """Build a configured DarkLens FastAPI application."""
     application = FastAPI(title="DarkLens backend", docs_url="/docs", redoc_url=None, lifespan=lifespan)
 
-    # Added from innermost to outermost so CORSMiddleware wraps every response (including 400/401/413/429).
+    # Added from innermost to outermost so CORSMiddleware wraps every response (including 400/401/413/415/429).
     application.add_middleware(BodyLimitMiddleware, max_body_bytes=max_body_bytes)
-    application.add_middleware(AuthAndRateLimitMiddleware, rate_limit=rate_limit)
+    application.add_middleware(AuthAndRateLimitMiddleware, rate_limit=rate_limit, rate_limiter=rate_limiter)
     application.add_middleware(RequestContextMiddleware)
     application.add_middleware(
         CORSMiddleware,
