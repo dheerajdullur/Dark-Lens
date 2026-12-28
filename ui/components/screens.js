@@ -790,7 +790,6 @@
     const isUnscanned = Boolean(!empty || !empty.scan_id || empty.scan_id === "—");
     const isIncompleteSale = Boolean(
       empty &&
-      empty.gemini === "not_asked" &&
       empty.deadline_assessment === "INSUFFICIENT" &&
       (!empty.page_facts || empty.page_facts.page_type === "sale")
     );

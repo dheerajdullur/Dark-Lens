@@ -20,7 +20,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
       - name: Deterministic evaluation
-        run: python -m eval.run --strict --only checkout_coupon_discount checkout_mismatch checkout_unticked sale_a_past_end sale_a_reload sale_b_past_end sale_b_reload sale_first_scan
+        run: python -m eval.run --strict --only checkout_coupon_discount checkout_mismatch checkout_unticked sale_a_past_end sale_a_reload sale_b_past_end sale_b_reload sale_first_scan dispatch_cutoff_honest dispatch_cutoff_contradicted free_delivery_honest ambiguous_timer_abstain
       - name: Install Chrome for Testing
         run: npx --yes @puppeteer/browsers install chrome@stable
       - name: Run unit and browser tests

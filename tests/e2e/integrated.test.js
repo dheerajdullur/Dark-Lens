@@ -516,8 +516,8 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     assert.equal(log.length, before + 1, "a sale page is checked with one press: no Send step");
     let sale = log.at(-1).body;
     assert.equal(sale.page_type, "sale");
-    assert.equal(sale.use_gemini, false);
-    assert.deepEqual(sale.controls, []);
+    assert.equal(sale.use_gemini, true);
+    assert.ok(Array.isArray(sale.controls) && sale.controls.length > 0, "sale page sends visible controls for claim grounding");
     assert.deepEqual(sale.lines, []);
     assert.equal(sale.screenshot, null, "sale pages need no screenshot");
     assertFreshCountdown(sale);
@@ -537,7 +537,11 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
     log = await requests();
     sale = log.at(-1).body;
     assert.ok(sale.timer_seconds > 480 && sale.timer_seconds <= 540, "six minutes less on the clock: " + sale.timer_seconds);
-    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false });
+    assert.deepEqual(
+      { time_ms: sale.previous.time_ms, timer_seconds: sale.previous.timer_seconds, price: sale.previous.price, tab_hidden: sale.previous.tab_hidden },
+      { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false }
+    );
+    if (!REAL) assert.equal(sale.previous.claim_type, "price_promotion");
     await shot("15-sale-a-consistent");
 
     await page.clickSelector("#skip-end");
@@ -585,7 +589,11 @@ test("Side panel end to end in Chrome for Testing: checkout, countdown and local
 
     // The scan before this one was made after the panel reopened, and it is the one compared with here.
     sale = (await requests()).at(-1).body;
-    assert.deepEqual(sale.previous, { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false }, "compared with the scan made after the reopen");
+    assert.deepEqual(
+      { time_ms: sale.previous.time_ms, timer_seconds: sale.previous.timer_seconds, price: sale.previous.price, tab_hidden: sale.previous.tab_hidden },
+      { time_ms: log.at(-2).body.time_ms, timer_seconds: log.at(-2).body.timer_seconds, price: "₹499", tab_hidden: false },
+      "compared with the scan made after the reopen"
+    );
     await shot("19-panel-reopened");
 
     const requestsBefore = await sent();

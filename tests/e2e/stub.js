@@ -95,14 +95,31 @@ function timerOf(body) {
   return { verdict: "suspicious", reason: `The end of the sale moved ${minutes} min ${endNow > endPrev ? "later" : "earlier"} since the last scan.` };
 }
 
+function stubClaims(body) {
+  if (!Array.isArray(body.controls)) return [];
+  const timerCtrl = body.controls.find((c) => /\b(?:ends?|left|remaining|dispatch|delivery|sale|offer)\b/i.test(c.text || ""));
+  if (!timerCtrl) return [];
+  const claimType = /dispatch|arrives?\s+tomorrow/i.test(timerCtrl.text) ? "same_day_dispatch" :
+    /free\s+(?:delivery|shipping)/i.test(timerCtrl.text) ? "free_delivery" : "price_promotion";
+  return [{
+    control_id: timerCtrl.id,
+    quote: timerCtrl.text.slice(0, 80),
+    claim_type: claimType,
+    target_metric: claimType === "same_day_dispatch" ? "delivery_eta_days" : claimType === "free_delivery" ? "shipping_fee" : "product_price",
+    explanation: "Stubbed countdown claim classification."
+  }];
+}
+
 function answer(body, mode) {
   const sale = body.page_type === "sale";
   const gemini = mode === "failed" ? "failed" : body.use_gemini ? "used" : "not_asked";
   return {
-    findings: gemini === "used" ? geminiFindings(body) : [],
+    findings: !sale && gemini === "used" ? geminiFindings(body) : [],
+    claims: sale && gemini === "used" ? stubClaims(body) : [],
     timer: sale ? timerOf(body) : null,
     money: sale ? null : moneyOf(body),
-    gemini
+    gemini,
+    used_screenshot: Boolean(!sale && gemini === "used" && body.screenshot)
   };
 }
 
