@@ -52,6 +52,10 @@
   // Background tab updates are ignored so they never wipe an active review or demo.
   if (isChromeExt) {
     chrome.runtime.onMessage.addListener((message,sender)=>{
+      if (message && message.dl === "granted") {
+        controller.actions.refreshGrant(message.tabId);
+        return;
+      }
       if (sender.tab && ["updated","evidence"].includes(message.dl)) {
         controller.actions.refreshShield(sender.tab.id,message.dl==="evidence");
       }

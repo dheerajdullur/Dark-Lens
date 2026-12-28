@@ -89,18 +89,34 @@
       : codDiff > 0 ? "+" + formatINR(codDiff)
       : codDiff < 0 ? formatINR(codDiff)
       : "Same";
+    const refPaise = report?.reference;
+    const claimedOffPct = refPaise != null && refPaise > todayPaise
+      ? Math.round((1 - todayPaise / refPaise) * 100)
+      : null;
+    const tile2Label = report?.median != null ? "Usual"
+      : (refPaise != null && refPaise > todayPaise) ? "Listed MRP"
+      : "Usual";
+    const tile2Value = report?.median != null ? formatINR(report.median)
+      : (refPaise != null && refPaise > todayPaise) ? formatINR(refPaise)
+      : "—";
+    const tile3Label = codDiff != null ? "COD extra"
+      : (claimedOffPct != null && claimedOffPct > 0) ? "Claimed off"
+      : "COD extra";
+    const tile3Value = codDiff != null ? codExtra
+      : (claimedOffPct != null && claimedOffPct > 0) ? `${claimedOffPct}%*`
+      : "—";
     const metrics = hasPriceData ? el("div",{className:"ds-metrics"},[
       el("div",{className:"ds-metric"},[
         el("span",{className:"ds-metric-k",text:"Today"}),
         el("strong",{className:"ds-metric-v",text:formatINR(todayPaise)})
       ]),
       el("div",{className:"ds-metric"},[
-        el("span",{className:"ds-metric-k",text:"Usual"}),
-        el("strong",{className:"ds-metric-v",text:report.median != null ? formatINR(report.median) : "—"})
+        el("span",{className:"ds-metric-k",text:tile2Label}),
+        el("strong",{className:"ds-metric-v",text:tile2Value})
       ]),
       el("div",{className:"ds-metric"},[
-        el("span",{className:"ds-metric-k",text:"COD extra"}),
-        el("strong",{className:"ds-metric-v",text:codExtra})
+        el("span",{className:"ds-metric-k",text:tile3Label}),
+        el("strong",{className:"ds-metric-v",text:tile3Value})
       ])
     ]) : null;
     function toggle(field,title) {

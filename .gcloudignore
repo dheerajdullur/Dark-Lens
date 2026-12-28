@@ -11,3 +11,12 @@ tests
 *.md
 .env
 .env.*
+data
+dist
+ui
+services
+scripts
+docs
+preview.html
+preview-boot.js
+manifest.json

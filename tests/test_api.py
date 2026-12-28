@@ -104,6 +104,17 @@ def _use_gemini(monkeypatch, **kwargs) -> _FakeGemini:
     return fake
 
 
+def test_root_returns_service_info() -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.json() == {
+        "service": "DarkLens backend",
+        "status": "ok",
+        "healthz": "/healthz",
+        "docs": "/docs",
+    }
+
+
 def test_healthz(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
@@ -391,6 +402,50 @@ def test_rate_limiter_returns_429_when_exceeded(monkeypatch: pytest.MonkeyPatch)
     assert client.post("/analyze", json=SALE).status_code == 200
     assert client.post("/analyze", json=SALE).status_code == 200
     assert client.post("/analyze", json=SALE).status_code == 429
+    app_mod._hits.clear()
+
+
+def test_client_ip_proxy_header_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend import app as app_mod
+
+    def _req(forwarded: str | None, host: str = "10.0.0.99") -> SimpleNamespace:
+        headers = {"x-forwarded-for": forwarded} if forwarded is not None else {}
+        return SimpleNamespace(headers=headers, client=SimpleNamespace(host=host))
+
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("TRUST_PROXY_HEADERS", raising=False)
+    # Without proxy trust, spoofed X-Forwarded-For is ignored.
+    assert app_mod._client_ip(_req("203.0.113.10, 10.0.0.1")) == "10.0.0.99"
+
+    # K_SERVICE (Cloud Run) enables trusting the first valid entry.
+    monkeypatch.setenv("K_SERVICE", "darklens-api")
+    assert app_mod._client_ip(_req("203.0.113.10, 10.0.0.1")) == "203.0.113.10"
+    assert app_mod._client_ip(_req(" , 203.0.113.11 , 10.0.0.1")) == "203.0.113.11"
+    assert app_mod._client_ip(_req("bad ip, 203.0.113.12")) == "10.0.0.99"
+    assert app_mod._client_ip(_req("x" * 65 + ", 203.0.113.13")) == "10.0.0.99"
+    assert app_mod._client_ip(_req("   ")) == "10.0.0.99"
+
+    # TRUST_PROXY_HEADERS=1 works independently of K_SERVICE.
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "1")
+    assert app_mod._client_ip(_req("198.51.100.7, 10.0.0.2")) == "198.51.100.7"
+    assert app_mod._client_ip(_req(None)) == "10.0.0.99"
+
+
+def test_rate_limiter_separates_clients_by_x_forwarded_for_when_trusted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend import app as app_mod
+
+    app_mod._hits.clear()
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "1")
+    monkeypatch.setattr(app_mod, "_RATE_LIMIT_PER_MIN", 1)
+
+    assert client.post("/analyze", json=SALE, headers={"X-Forwarded-For": "203.0.113.1, 10.0.0.1"}).status_code == 200
+    assert client.post("/analyze", json=SALE, headers={"X-Forwarded-For": "203.0.113.2, 10.0.0.1"}).status_code == 200
+    assert client.post("/analyze", json=SALE, headers={"X-Forwarded-For": "203.0.113.1, 10.0.0.1"}).status_code == 429
+    assert client.post("/analyze", json=SALE, headers={"X-Forwarded-For": "203.0.113.2, 10.0.0.1"}).status_code == 429
     app_mod._hits.clear()
 
 

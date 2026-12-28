@@ -453,9 +453,12 @@
       const raw = el.classList?.contains("a-offscreen") ? el.textContent : (el.innerText || el.textContent);
       return String(raw || "").trim().replace(/\s+/g, " ").slice(0, 200);
     };
+    const isRecommendation = el => Boolean(
+      el && el.closest && el.closest('.related,.related-products,.recommended,[class*="recommend" i],[class*="cross-sell" i],[class*="cross_sell" i],[class*="upsell" i],[class*="similar" i],[class*="goes-well" i],[id*="recommend" i],[id*="related" i]')
+    );
     const one = (selector, scope = document, allowOffscreen = false) => {
       const filt = allowOffscreen ? visibleOrParent : visible;
-      const values = [...new Set([...scope.querySelectorAll(selector)].filter(filt).map(text).filter(Boolean))];
+      const values = [...new Set([...scope.querySelectorAll(selector)].filter(el => filt(el) && !isRecommendation(el)).map(text).filter(Boolean))];
       return values.length === 1 ? values[0] : "";
     };
     const firstPrice = (scope, selectors) => {
@@ -524,7 +527,21 @@
       '.price-item--regular',
       '.money'
     ];
-    const refSelectors = 'del,s,.compare-at-price,.price-item--regular,.basisPrice .a-offscreen,.a-price[data-a-strike] .a-offscreen,.yRaY8j';
+    const refSelectors = 'del,s,.compare-at-price,.price__regular .price-item--regular,.price-item--regular,.compare-price,[data-compare-price],.mrp,.strike-price,.basisPrice .a-offscreen,.a-price[data-a-strike] .a-offscreen,.yRaY8j';
+    const pickReference = (scope, salePaise) => {
+      if (salePaise == null) return "";
+      const uniquePaise = new Set();
+      for (const el of scope.querySelectorAll(refSelectors)) {
+        const allowOff = Boolean(el.classList?.contains("a-offscreen"));
+        const isVis = allowOff ? visibleOrParent(el) : visible(el);
+        if (!isVis || isRecommendation(el)) continue;
+        const found = P.findAmounts(text(el));
+        if (found.length === 1 && Number.isSafeInteger(found[0].paise) && found[0].paise > salePaise) {
+          uniquePaise.add(found[0].paise);
+        }
+      }
+      return uniquePaise.size === 1 ? P.formatPaise([...uniquePaise][0]) : "";
+    };
     let sku = one('[itemprop="sku"],.product-sku', heroScope) || one('[itemprop="sku"],.product-sku');
     let price = firstPrice(heroScope, priceSelectors) || firstPrice(document, priceSelectors);
     if (!title || !sku || !price) {
@@ -585,7 +602,11 @@
     const hasPrivateInputs = Boolean(
       document.querySelector('input[type="password"],input[autocomplete*="cc-"],input[name*="card" i],input[name*="cvv" i]')
     );
-    const reference = one(refSelectors, heroScope, true) || one(refSelectors, document, true);
+    const saleFound = price ? P.findAmounts(price) : [];
+    const salePaise = saleFound.length === 1 && Number.isSafeInteger(saleFound[0].paise) && saleFound[0].paise >= 0 ? saleFound[0].paise : null;
+    const reference = salePaise != null
+      ? (pickReference(heroScope, salePaise) || pickReference(document, salePaise))
+      : (one(refSelectors, heroScope, true) || one(refSelectors, document, true));
     return {
       url: location.href, title, sku, price, variants, quantity, unknownQty, method,
       reference,
@@ -839,6 +860,7 @@
     const report = { signals, payment, simulation:x.simulation, prices:days.slice(-30).map(d=>[d.at,d.price]),
       heading: money(x.price) + " · " + count(daily.size,"sampled day"), notes,
       rows: days.slice(-7).reverse().map(d => new Date(d.at).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"}) + " · " + money(d.price)),
+      reference: x.reference != null ? x.reference : null,
       dealQuality, median, unverifiedReference, historySource };
     report.verdict = buyOrWaitVerdict(report);
     return report;

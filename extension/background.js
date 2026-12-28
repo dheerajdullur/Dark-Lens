@@ -28,6 +28,9 @@ if (chrome.action && chrome.action.onClicked) {
   chrome.action.onClicked.addListener((tab) => {
     if (tab && tab.id && chrome.sidePanel && chrome.sidePanel.open) {
       chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+      if (chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage({ dl: "granted", tabId: tab.id }).catch(() => {});
+      }
     }
   });
 }

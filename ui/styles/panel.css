@@ -18,7 +18,7 @@ body {
   font-size: 13.5px;
   line-height: 1.48;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .dl-panel {

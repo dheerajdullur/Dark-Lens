@@ -203,6 +203,15 @@
         adapters.shield.send("focus",index);
       },
 
+      async refreshGrant(tabId) {
+        if (state.screen !== SCREENS.START || state.dealBusy) return;
+        const freshContext = await adapters.pageReader.getContext().catch(() => null);
+        if (state.screen !== SCREENS.START || state.dealBusy) return;
+        if (freshContext) state.context = freshContext;
+        if (adapters.shield) await actions.refreshShield(tabId);
+        render();
+      },
+
       async refreshShield(tabId,evidence=false) {
         if (!adapters.shield || state.screen !== SCREENS.START || state.dealBusy || state.configuring) return;
         const revision = dealRevision;
@@ -225,6 +234,16 @@
             : await adapters.shield.scan();
           if (clear) await adapters.shield.send("clear");
           if (!result) throw Error("Could not scan");
+          if (!clear) {
+            const freshContext = await adapters.pageReader.getContext().catch(() => null);
+            if (freshContext && revision === dealRevision) state.context = freshContext;
+            if (adapters.shield) {
+              const freshSite = await adapters.shield.get().catch(() => null);
+              if (freshSite && revision === dealRevision) {
+                state.site = Object.assign({}, freshSite, { report: result });
+              }
+            }
+          }
           state.dealTab = "Overview";
           if (revision === dealRevision) state.deal = result;
         } catch (_) {

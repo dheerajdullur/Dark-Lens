@@ -76,11 +76,27 @@ def _cors_origin_regex() -> str:
     return r"^chrome-extension://[a-p]{32}$"
 
 
+def _client_ip(request: Request) -> str:
+    """Resolve client IP, trusting X-Forwarded-For only behind Cloud Run or explicit opt-in."""
+    trust_proxy = bool(os.environ.get("K_SERVICE", "").strip()) or (
+        os.environ.get("TRUST_PROXY_HEADERS", "").strip().lower() in {"1", "true", "yes"}
+    )
+    if trust_proxy:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        for part in forwarded.split(","):
+            candidate = part.strip()
+            if candidate:
+                if 1 <= len(candidate) <= 64 and not any(ch.isspace() for ch in candidate):
+                    return candidate
+                break
+    return request.client.host if request.client else "unknown"
+
+
 @app.middleware("http")
 async def body_limit_and_rate_limit(request: Request, call_next):
     """Enforce per-IP rate limiting and stream-cap request bodies at MAX_BODY_BYTES."""
     if _RATE_LIMIT_PER_MIN > 0 and _is_rate_limited_path(request.url.path):
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = _client_ip(request)
         now = time.monotonic()
         # Periodically prune stale empty IP buckets so memory stays bounded on long-lived instances.
         if len(_hits) > 256:
@@ -130,6 +146,16 @@ app.add_middleware(
 )
 
 
+@app.get("/")
+async def root() -> dict[str, str]:
+    return {
+        "service": "DarkLens backend",
+        "status": "ok",
+        "healthz": "/healthz",
+        "docs": "/docs",
+    }
+
+
 @app.get("/healthz")
 async def healthz() -> dict[str, object]:
     return {
@@ -162,7 +188,7 @@ async def observe_history_route(
     observation: HistoryObservationRequest,
     request: Request,
 ) -> HistorySummary:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     day_ist = (
         observation.observed_day_ist
         if observation.is_demo and observation.observed_day_ist

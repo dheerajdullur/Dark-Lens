@@ -761,6 +761,133 @@ test("extract.js TOTAL_LABEL_RE matches Indian D2C checkout totals and findTotal
   }
 });
 
+test("assess exposes report.reference in paise (or null) and assessWithShared preserves it", async () => {
+  const withRef = await capture({ price: "₹89", reference: "₹225", claims: [] }, now);
+  const report = assess([withRef.sample]);
+  assert.equal(report.reference, 22500);
+
+  const withoutRef = await capture({ price: "₹89", reference: "", claims: [] }, now);
+  assert.equal(assess([withoutRef.sample]).reference, null);
+
+  const sharedDemo = {
+    product_key: "b".repeat(64),
+    source: "demo_seeded",
+    is_demo: true,
+    sampled_days: 4,
+    total_observations: 12,
+    distinct_contributors: 3,
+    quorum_met: true,
+    median_paise: 8900,
+    min_paise: 8900,
+    max_paise: 8900,
+    reference_paise: 22500,
+    deadline_extensions: 0,
+    claim_types: [],
+    daily: [
+      { day_ist: "2026-12-17", median_paise: 8900, observations: 3 },
+      { day_ist: "2026-12-18", median_paise: 8900, observations: 3 },
+      { day_ist: "2026-12-19", median_paise: 8900, observations: 3 },
+      { day_ist: "2026-12-20", median_paise: 8900, observations: 3 }
+    ]
+  };
+  assert.equal(assessWithShared([withRef.sample], sharedDemo).reference, 22500);
+  assert.equal(assessWithShared([withoutRef.sample], sharedDemo).reference, null);
+});
+
+test("readOffer deduplicates equivalent MRP formats, rejects conflicting MRPs, and excludes cross-sells", () => {
+  const savedDoc = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
+  const hadLocation = "location" in globalThis && globalThis.location != null;
+  const savedLoc = hadLocation ? undefined : globalThis.location;
+  const makeEl = (opts = {}) => ({
+    tagName: opts.tagName || "DIV",
+    type: opts.type || "",
+    name: opts.name || "",
+    id: opts.id || "",
+    className: opts.className || "",
+    value: opts.value ?? "",
+    innerText: opts.innerText ?? "",
+    textContent: opts.textContent ?? opts.innerText ?? "",
+    labels: [],
+    selectedOptions: [],
+    dataset: {},
+    parentElement: opts.parentElement || null,
+    previousElementSibling: null,
+    classList: { contains: (cls) => Boolean(opts.classes && opts.classes.includes(cls)) },
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ height: 400 }),
+    getAttribute: () => "",
+    closest: (sel) => (opts.closestMatch && opts.closestMatch(sel) ? {} : null),
+    querySelectorAll: (sel) => (opts.queryAll ? opts.queryAll(sel) : [])
+  });
+  const isCrossSell = (sel) => sel.includes("cross-sell") || sel.includes("goes-well");
+  const runCase = ({ h1Text, saleText, refEls, saleEls = [] }) => {
+    const h1El = makeEl({ tagName: "H1", innerText: h1Text });
+    const priceEl = makeEl({ tagName: "SPAN", className: "price-item price-item--sale", innerText: saleText });
+    globalThis.getComputedStyle = () => ({ visibility: "visible", fontSize: "20px" });
+    globalThis.document = {
+      hidden: false,
+      body: { innerText: "", dataset: {} },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === "h1") return [h1El];
+        if (sel === ".price__sale .price-item--sale") return [...saleEls, priceEl];
+        if (sel.includes(".compare-at-price")) return refEls;
+        return [];
+      }
+    };
+    return readOffer();
+  };
+  try {
+    if (!hadLocation) {
+      globalThis.location = { href: "https://shop.example.in/products/item", hostname: "shop.example.in", pathname: "/products/item" };
+    }
+    // boAt-style duplicate MRP formats collapse to a single clean INR value
+    const boat = runCase({
+      h1Text: "boAt Airdopes 141",
+      saleText: "₹1,299",
+      refEls: [
+        makeEl({ tagName: "DEL", innerText: "₹3,490" }),
+        makeEl({ tagName: "S", innerText: "₹3,490.00" }),
+        makeEl({ tagName: "SPAN", innerText: "₹1,299" })
+      ]
+    });
+    assert.equal(boat.price, "₹1,299");
+    assert.equal(boat.reference, "₹3,490");
+
+    // Distinct conflicting MRPs above sale price remain ambiguous
+    const conflict = runCase({
+      h1Text: "boAt Airdopes 141",
+      saleText: "₹1,299",
+      refEls: [
+        makeEl({ tagName: "DEL", innerText: "₹3,490" }),
+        makeEl({ tagName: "S", innerText: "₹3,990" })
+      ]
+    });
+    assert.equal(conflict.reference, "");
+
+    // Minimalist-style cross-sell inside <main> is excluded from both hero price and MRP
+    const minimalist = runCase({
+      h1Text: "Niacinamide 10% Face Serum",
+      saleText: "₹359",
+      saleEls: [
+        makeEl({ tagName: "SPAN", innerText: "₹349", closestMatch: isCrossSell })
+      ],
+      refEls: [
+        makeEl({ tagName: "DEL", innerText: "₹349", closestMatch: isCrossSell }),
+        makeEl({ tagName: "DEL", innerText: "₹499", closestMatch: isCrossSell }),
+        makeEl({ tagName: "DEL", innerText: "₹399" })
+      ]
+    });
+    assert.equal(minimalist.price, "₹359");
+    assert.equal(minimalist.reference, "₹399");
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.getComputedStyle = savedGcs;
+    if (!hadLocation) globalThis.location = savedLoc;
+  }
+});
+
 test("buyOrWaitVerdict details use calm, non-accusatory plain English", () => {
   const cases = [
     buyOrWaitVerdict({ dealQuality: "typical", signals: [{ kind: "timer", title: "Deadline extended", reason: "Moved" }] }),

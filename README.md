@@ -17,10 +17,12 @@ Auto Shield sends no screenshots or Gemini requests. It scans the top frame on l
 Use Python 3.12+ to run the fictional shops from a checkout of this branch.
 
 ~~~powershell
-git clone --branch feat/deal-intelligence https://github.com/dheerajdullur/Dark-Lens.git
+git clone --branch fix/existing-issues https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python -m demo.server
 ~~~
+
+(Use `main` once merged.)
 
 Load the folder containing manifest.json as an unpacked extension in Chrome developer mode. Open [the two-bar simulation](http://127.0.0.1:8080/offers.html?shop=bars), click the extension toolbar icon and use **Check deal locally** in the side panel. This button never calls the backend.
 
@@ -48,11 +50,13 @@ You need Python 3.12 or newer, Git, Chrome, and a Gemini API key from https://ai
 **1. Get the code** (PowerShell)
 
 ```powershell
-git clone --branch feat/deal-intelligence https://github.com/dheerajdullur/Dark-Lens.git
+git clone --branch fix/existing-issues https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
+
+(Use `main` once merged.)
 
 **2. Start the backend** in the same window, and leave it open
 
@@ -99,6 +103,22 @@ Open a demo page, then click the DarkLens icon while that page is in front. That
 | Could not reach the checking service | the backend window is closed, or not on port 8000 |
 | Couldn't check the wording on this page | Gemini failed or took over 7 seconds; the rupee totals still count. Send it again |
 | Cannot read this page | click the DarkLens icon again on that tab; `chrome://` pages can never be read |
+
+## Deploy to Google Cloud Run & Package for Chrome Web Store
+
+Deploy the FastAPI backend to Cloud Run using the PowerShell helper script:
+
+```powershell
+.\scripts\deploy_cloud_run.ps1 -ProjectId "<your-gcp-project>" -Region "asia-south1"
+```
+
+After Cloud Run prints the service URL, package a clean production zip with only runtime extension files (`preview.html` and `preview-boot.js` omitted, localhost host permissions stripped, `extension/core/config.js` pointed at your backend):
+
+```powershell
+python scripts/package_extension.py --prod --backend-url https://<your-cloud-run-service>.run.app --out dist/darklens-extension.zip
+```
+
+The packager validates `manifest.json`, confirms all declared icon paths exist in the archive, and exits non-zero on any error. Upload the generated zip in the Chrome Web Store Developer Dashboard (or omit `--prod` to keep the local preview harness for development builds).
 
 ## Tests
 
