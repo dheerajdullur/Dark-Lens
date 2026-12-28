@@ -8,6 +8,7 @@
     TAB_ACCESS_DENIED: "permission",
     BACKEND_TIMEOUT_8S: "network",
     BACKEND_UNREACHABLE: "network",
+    BACKEND_RATE_LIMITED: "network",
     BACKEND_UNAUTHORIZED: "permission",
     STALE_OR_INVALID_RESPONSE: "unexpected",
     NOTHING_TO_CHECK: "unexpected"

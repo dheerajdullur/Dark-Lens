@@ -55,7 +55,7 @@
 
   const WIDTH_PRESETS = Object.freeze([320, 360, 380, 420]);
   const FILE_PROTOCOL_WARNING =
-    "Run npm run preview (or python -m http.server 8000) and open http://localhost:8000/demo-sandbox.html — browsers block file:// iframe inspection.";
+    "Run npm run preview (or python -m http.server 8081) and open http://localhost:8081/demo-sandbox.html — browsers block file:// iframe inspection.";
 
   const CORE_SCRIPT_URLS = [
     new URL("./extension/core/parse.js", window.location.href).href,
@@ -278,6 +278,16 @@
             // Ignore highlight failure if iframe reloaded
           }
         },
+
+        clear() {
+          try {
+            if (iframe.contentWindow && iframe.contentWindow.darklens) {
+              iframe.contentWindow.darklens.clearHighlight();
+            }
+          } catch (_) {
+            // Ignore clear failure if iframe reloaded
+          }
+        },
       },
 
       privacyMasker: {
@@ -472,7 +482,7 @@
           const was = before.result.money;
           const predicted = was.estimated_reduction_paise || 0;
           const observed = was.due_now_paise - afterMoney.due_now_paise;
-          const delta = observed - predicted;
+          const delta = observed > 0 && predicted > 0 ? observed - predicted : 0;
           session.page = fresh;
 
           return {
@@ -491,11 +501,15 @@
             observed_reduction_paise: observed,
             coupled_discount_delta_paise: delta,
             three_year_note:
-              delta < 0
-                ? `Predicted ${P.formatPaise(predicted)} reduction became ${P.formatPaise(observed)} net: the shop added ${P.formatPaise(-delta)} back when the extra was removed.`
-                : observed > 0
-                  ? "The observed live saving matches the integer-paise Fair Path estimate."
-                  : "Change any checkbox in the demo store on the left to observe the live delta.",
+              observed === 0
+                ? "Change any checkbox in the demo store on the left to observe the live delta."
+                : observed < 0
+                  ? `The live checkout total increased by ${P.formatPaise(-observed)} after your change.`
+                  : delta < 0
+                    ? `Predicted ${P.formatPaise(predicted)} reduction became ${P.formatPaise(observed)} net: the shop added ${P.formatPaise(-delta)} back when the extra was removed.`
+                    : delta > 0
+                      ? `Predicted ${P.formatPaise(predicted)} reduction became ${P.formatPaise(observed)} net (+${P.formatPaise(delta)} extra saving).`
+                      : "The observed live saving matches the integer-paise Fair Path estimate.",
             caveat: "Observed live on the interactive demo checkout before payment. Not a receipt.",
           };
         },

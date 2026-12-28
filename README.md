@@ -6,31 +6,74 @@
 [![Node 22+](https://img.shields.io/badge/Node-22%2B-339933.svg)](package.json)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](manifest.json)
 
-A local-first Chrome Manifest V3 Side Panel and stateless Python verification backend that inspect Indian checkout and flash-sale pages for dark patterns — reporting plain-language findings grounded in exact page quotes alongside deterministic rupee and countdown math.
+A local-first **Chrome Manifest V3 Side Panel** and stateless **FastAPI verification backend** that inspect Indian checkout and flash-sale pages for dark patterns — reporting plain-language findings grounded in exact page quotes alongside deterministic rupee and countdown math.
 
-**Core principles:**
-- **Local-first privacy:** Form inputs, iframes, saved-address cards, and detected PII (emails, phones, Indian UPI handles, cards, OTPs/PINs, Aadhaar, PAN, GSTIN, addresses) are masked on your device before you preview and approve what leaves your browser.
-- **Python owns all math; Gemini never calculates:** Integer-paise totals, bundled discount losses, introductory monthly renewal totals, and cross-reload countdown deadlines are verified deterministically in Python.
-- **Grounded findings only:** Every Gemini finding must reference a real extracted `control_id` and quote verbatim text from that control, or the server drops it.
-- **Read-only helper:** DarkLens never clicks anything on the page, and nothing it reports is a legal judgement.
+![DarkLens End-to-End Walkthrough](docs/media/darklens-demo.gif)
+
+*Real Chrome walkthrough of DarkLens inspecting a checkout page: local `#111827` PII redaction preview → grounded findings with on-page highlighting → verified `−₹399` Before & After opt-out delta → coupled `−₹51` bundle discount loss detection.*
+
+> **Full Media Suite:** Watch the **[1280×880 HD WebM Video Walkthrough](docs/media/darklens-walkthrough.webm)** (6 stages with smooth transitions) or browse all **14 `@2x` screenshots** in **[`docs/MEDIA.md`](docs/MEDIA.md)**.
+
+---
+
+## Why DarkLens Matters
+
+Online checkouts and flash-sale pages routinely stack manipulative design patterns right before payment: pre-ticked recurring protection add-ons, tiny low-contrast processing fees, guilt-trip decline links (*"No thanks, I'd rather pay full price"*), hidden bundle-discount clawbacks when you untick an extra, and fake countdown timers that reset on reload.
+
+Sending raw checkout pages straight to an LLM is both **unsafe** (shipping names, emails, phones, UPI handles, addresses, and payment fields off-device) and **unreliable** (LLMs hallucinate rupee arithmetic, double-count introductory monthly renewals, and invent claims not present on the page).
+
+DarkLens solves both by enforcing four strict engineering boundaries:
+- **Local-first privacy before upload:** Form inputs, iframes, saved-address radio cards, and detected Indian PII are never read from `.value` and are painted over with `#111827` bars on your device before you preview and explicitly approve **Send redacted check** — or choose **Stay local only** for zero upload.
+- **Python owns all math; Gemini never calculates:** Integer-paise totals, coupled discount losses, introductory monthly renewal totals, and cross-reload countdown deadlines are verified deterministically in Python (`backend/money.py`, `backend/timer.py`).
+- **Grounded findings only:** Every Gemini finding must cite an existing `control_id` and quote verbatim normalized text (`≥ 4` chars) from that control, or `ground_findings()` drops it before it reaches the UI.
+- **Read-only & epistemically honest:** DarkLens never clicks anything on your behalf, separates **Observed / Suspected / Contradicted / Insufficient** badges, and never presents findings as legal verdicts.
 
 ---
 
 ## Visual Showcase
 
-| Masked Preview (`#111827` PII Redaction) | Grounded Findings & Fair Path | Before & After Delta Recheck |
-| :---: | :---: | :---: |
-| ![DarkLens Masked Preview](docs/media/masked-preview.png) | ![DarkLens Grounded Findings](docs/media/grounded-findings.png) | ![DarkLens Before & After Delta](docs/media/before-after-delta.png) |
+All screenshots, the animated GIF, and the HD WebM video are genuinely rendered by headless Google Chrome (`node scripts/capture-readme-media.mjs`). See **[`docs/MEDIA.md`](docs/MEDIA.md)** for the complete **14-screenshot gallery**, **[HD WebM video walkthrough](docs/media/darklens-walkthrough.webm)**, exact capture provenance (live DOM/paise/timer checks vs. recorded replay), and optional live-Gemini Side Panel capture steps.
 
-### Interactive Split-Pane Sandbox (`demo-sandbox.html`)
+### 1. Local `#111827` PII Masking & Grounded On-Page Highlighting
 
-![DarkLens Interactive Split-Pane Sandbox Overview](docs/media/sandbox-overview.png)
+| Live Masked Preview (`6/6` inputs blacked out before upload) | Grounded Findings, Expanded Quote & Live On-Page Highlight |
+| :---: | :---: |
+| ![DarkLens Live Masked Preview](docs/media/02-masked-preview-live.png) | ![DarkLens Grounded Findings and Highlight](docs/media/03-checkout-findings-highlight.png) |
 
-*(Regenerate these screenshots locally at any time with `node scripts/capture-readme-media.mjs`.)*
+### 2. Before & After Rechecks (Standard Opt-Out vs. Coupled Bundle Loss)
+
+| Standard Opt-Out Recheck (`₹1,447 → ₹1,048`, `−₹399` verified) | Coupled Bundle Discount Loss (`₹1,447 → ₹1,099`, `−₹51` dropped) |
+| :---: | :---: |
+| ![DarkLens Before and After Standard](docs/media/04-before-after-standard.png) | ![DarkLens Before and After Bundle Delta](docs/media/05-before-after-bundle-delta.png) |
+
+### 3. Clean Controls & Cross-Reload Countdown Timer Verification
+
+| Clean Store Control (`Tarang Books`, zero false alarms) | Resetting Sale Timer Caught (`Sale B`, deadline shifted `+6 min`) |
+| :---: | :---: |
+| ![DarkLens Clean Store Control](docs/media/07-honest-checkout-clean.png) | ![DarkLens Fake Sale Timer Suspicious](docs/media/09-sale-b-fake-timer-suspicious.png) |
+
+### 4. Extension Options (`/readyz` Probe) & Printable Redacted Evidence Report
+
+| Extension Options (`extension/options.html` live `/readyz` probe) | Printable HTML Evidence Report (`ui/components/exportReport.js`) |
+| :---: | :---: |
+| ![DarkLens Extension Options](docs/media/11-options-readyz-check.png) | ![DarkLens Printable HTML Evidence Report](docs/media/12-evidence-report-html.png) |
+
+> Browse all **14 screenshots** and the **[1280×880 HD WebM video walkthrough](docs/media/darklens-walkthrough.webm)** (including Start screen, PII Redaction diff, Honest Sale A timer, Contradicted Sale B timer, Local-Only error fallback, and `320px` responsive layout) in **[`docs/MEDIA.md`](docs/MEDIA.md)**.
 
 ---
 
-## Architecture
+## Key Features
+
+- **Modular DOM & Shadow DOM Reader (`extension/core/`):** Handles open & closed Shadow DOM, split rupee nodes (`₹` + `1,447` + `.50`), CSS `::before` pseudo-element currency symbols, trailing-minus coupon discounts, introductory monthly subscription rates (`₹99 for 1st month, then ₹799/month`), multi-amount upsell rows (`Protect+ ₹399 (save ₹100)`), `"To Pay"` / `"Order Total"` / `"Amount Payable"` headers (excluding `"Item Total"` / `"Total savings"` decoys), and computed WCAG contrast ratios — verified against **12 real-world Indian merchant checkout fixtures** (Amazon.in, Flipkart, BookMyShow, MakeMyTrip, Zepto/Blinkit, flight, food delivery, OTT, and CSS `::before` shapes).
+- **Indian-First PII Redactor (`extension/core/parse.js`, `piiRegions.js`, `mask.js`):** Masks form fields, iframes, saved-address radio cards, multi-node Tier-1/Tier-2 Indian addresses & PIN codes (while preserving nearby delivery fees like `₹40`), emails, phone numbers, Indian UPI PSP handles (`@ok*`, `@ybl`, `@waaxis`, `@ptsbi`, etc.), OTPs/PINs, Luhn/grouped cards (exempting `ORDER`/`AWB`/`TRACKING` IDs), Aadhaar, PAN, and GSTIN.
+- **Zero-Text Sale Timer Checks:** On flash-sale countdown pages (`use_gemini: false`), only timestamps, remaining seconds, `has_timer`, and the price string are sent (`controls: []`, `screenshot: null`).
+- **Before & After Checkout Verification:** Re-reads the settled checkout page after you untick an add-on yourself, catching silent bundle-discount clawbacks (`Predicted ₹399 → Observed ₹348`).
+- **Redacted Evidence Export:** One-click downloadable **JSON** and XSS-escaped **Printable HTML** evidence reports on flagged and clean scans alike (zero raw PII).
+- **Live Hot-Reload Extension Options (`extension/options.html`):** Switch between localhost and a custom HTTPS backend URL with optional `X-DarkLens-Token`, on-demand `optional_host_permissions`, and live `/readyz` connection diagnostics.
+
+---
+
+## Architecture & Request Flow
 
 ```mermaid
 flowchart LR
@@ -60,7 +103,10 @@ flowchart LR
     GM --> UI
 ```
 
-See [`docs/README.md`](docs/README.md) and the Architecture Decision Records in [`docs/adr/`](docs/adr/) for deep dives on deterministic math vs. LLM judgment ([ADR-001](docs/adr/ADR-001-deterministic-math-vs-llm.md)), masking & grounding ([ADR-002](docs/adr/ADR-002-client-side-masking-and-grounding.md)), and vision/text hedging ([ADR-003](docs/adr/ADR-003-vision-text-hedging-latency.md)).
+Deep-dive Architecture Decision Records live in [`docs/adr/`](docs/adr/):
+- [ADR-001: Deterministic Math vs. LLM Judgment](docs/adr/ADR-001-deterministic-math-vs-llm.md)
+- [ADR-002: Client-Side Masking, Zero-Text Payloads & Server-Side Grounding](docs/adr/ADR-002-client-side-masking-and-grounding.md)
+- [ADR-003: Vision + Text Hedging & Latency Budgeting](docs/adr/ADR-003-vision-text-hedging-latency.md)
 
 ---
 
@@ -68,22 +114,26 @@ See [`docs/README.md`](docs/README.md) and the Architecture Decision Records in 
 
 Try DarkLens immediately **with zero backend setup or API keys**:
 
-- **Live GitHub Pages Demo:** Open **[https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html](https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html)** directly in any modern browser (published via [`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
-- **Run Locally Over HTTP:** Start a local static server and open `http://localhost:8000/demo-sandbox.html`:
+- **Hosted GitHub Pages Sandbox:** Open **[https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html](https://dheerajdullur.github.io/Dark-Lens/demo-sandbox.html)** in any modern browser (auto-published by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
+- **Run Locally Over HTTP (port `8081` — never collides with backend `:8000`):**
   ```bash
   npm run preview
-  # or: python -m http.server 8000
+  # or: python -m http.server 8081
   ```
-  > **Why HTTP instead of double-clicking `demo-sandbox.html`?** Browsers treat `file://` pages as opaque cross-origin documents and block the sandbox from injecting the real `extension/core/` DOM extractor into the demo store `<iframe>`. Serving over `http://localhost:8000` enables live same-origin iframe inspection.
-- **Standalone 7-Screen UI Preview:** Visit `http://localhost:8000/preview.html` (or open [`preview.html`](preview.html) directly) to inspect all 7 side-panel screens across `320px–420px` widths (see [`UI.md`](UI.md)).
+  Open **`http://localhost:8081/demo-sandbox.html`** for the interactive split-pane sandbox, or **`http://localhost:8081/preview.html`** for the standalone 7-screen UI preview across `320px–420px` widths (see [`UI.md`](UI.md)).
+  > **Why HTTP instead of `file://`?** Browsers block same-origin `<iframe>` DOM inspection over `file://`, preventing the sandbox from injecting the live `extension/core/` extractor into the demo shop frame.
 
 ---
 
-## Quickstart
+## Prerequisites & Installation
 
-Requirements: **Python 3.12+**, **Node.js 22+**, **Google Chrome**, and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+**Prerequisites:**
+- **Python 3.12+**
+- **Node.js 22+**
+- **Google Chrome** (or Chrome for Testing if running the `--load-extension` E2E test)
+- **Gemini API key** from [Google AI Studio](https://aistudio.google.com/apikey) *(optional: without a key, deterministic rupee totals, timer verification, local PII masking, and offline tests still work; Gemini wording checks report `failed`)*
 
-### 1. Install Dependencies
+### 1. Clone & Install Python Dependencies
 
 **Windows (PowerShell):**
 ```powershell
@@ -91,7 +141,6 @@ git clone https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-$env:GEMINI_API_KEY = "paste-your-key-here"
 ```
 
 **macOS / Linux (bash / zsh):**
@@ -100,232 +149,175 @@ git clone https://github.com/dheerajdullur/Dark-Lens.git
 cd Dark-Lens
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
-export GEMINI_API_KEY="paste-your-key-here"
 ```
 
-### 2. Start Backend + Demo Shops (Single Command)
+### 2. Configure Environment Variables
+
+Set `GEMINI_API_KEY` in your shell session before starting the backend (never commit `.env` or paste keys into source files). See [`.env.example`](.env.example) for all options:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | *(unset)* | Gemini API key from Google AI Studio (required for live wording/vision checks) |
+| `GEMINI_MODEL` | `gemini-helium` | Model override (e.g. `gemini-2.5-flash`) |
+| `GEMINI_DISABLE_THINKING` | `1` | Disables thinking budget for `<3 s` median latency (auto-retries without it if unsupported) |
+| `DARKLENS_API_TOKEN` | *(unset)* | Optional shared secret required on `POST /analyze` (`X-DarkLens-Token` or `Authorization: Bearer`) |
+| `ALLOWED_EXTENSION_ID` | *(any MV3 ext)* | Optional 32-char Chrome extension ID (`a–p`) to lock CORS to one extension |
+| `RATE_LIMIT_PER_MIN` | `60` | Per-IP `POST /analyze` requests per 60 s window (`0` disables rate limiting) |
+| `RATE_LIMIT_REDIS_URL` | *(unset)* | Optional Redis URL (`rediss://...`) for shared multi-instance rate limiting |
+| `TRUST_PROXY_HEADERS` | `0` | Set `1` only behind a trusted reverse proxy so rate limiting reads `X-Forwarded-For` |
+| `TRUST_PROXY_HOPS` | `1` | Trusted proxy hop count read from right side of `X-Forwarded-For` (`1` = Cloud Run GFE; `2` = ALB + Cloud Armor) |
+| `UVICORN_WORKERS` | `1` | Worker count inside the container |
+
+**Setting `GEMINI_API_KEY` securely for your current terminal session:**
+```powershell
+# Windows PowerShell (prompted and masked — never stored in shell history):
+$sec = Read-Host "GEMINI_API_KEY" -AsSecureString
+$env:GEMINI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+```
+```bash
+# macOS / Linux (silent prompt — never echoed):
+read -rsp "GEMINI_API_KEY: " GEMINI_API_KEY && export GEMINI_API_KEY && echo
+```
+
+### 3. Start Local Backend + Demo Shops (Single Command)
 
 ```bash
 npm run dev
+# Windows PowerShell if execution policy blocks npm.ps1:
+node scripts/dev.mjs
 ```
 
-`scripts/dev.mjs` automatically discovers your `.venv` Python, launches both the FastAPI backend (`http://127.0.0.1:8000/healthz`, OpenAPI at `/docs`) and the synthetic demo shops (`http://127.0.0.1:8080/`) with prefixed `[backend]` / `[demo]` logs, and terminates both cleanly on `Ctrl+C`.
+Starts both the FastAPI backend (`http://127.0.0.1:8000/healthz`, OpenAPI at `/docs`) and the 5 synthetic demo shops (`http://127.0.0.1:8080/`) with prefixed logs and clean `Ctrl+C` shutdown.
 
-*(Prefer running them separately? Run `uvicorn backend.app:app --host 127.0.0.1 --port 8000` in terminal 1 and `python -m demo.server` in terminal 2.)*
-
-### 3. Load or Package the Chrome Extension
+### 4. Load or Package the Chrome Extension
 
 **Load unpacked (development):**
 1. Open `chrome://extensions` and enable **Developer mode**.
-2. Click **Load unpacked** and select the `Dark-Lens/` folder (the root containing `manifest.json`).
-3. Pin **DarkLens** to the toolbar and click its icon while viewing a demo page.
-4. *(Optional — Cloud Run / custom server)* Right-click the DarkLens icon → **Options** (`extension/options.html`) to set a custom backend URL and optional `DARKLENS_API_TOKEN`. Chrome requests host permission for your custom origin on demand via `optional_host_permissions`.
+2. Click **Load unpacked** and select the `Dark-Lens/` root folder (containing `manifest.json`).
+3. Pin **DarkLens** to Chrome's toolbar.
+4. *(Optional custom backend)* Click the **gear icon** in the side panel header (or right-click DarkLens → **Options**, opening `extension/options.html`), enter your backend URL + optional token, click **Test connection**, and click **Save settings**.
 
-**Build a Chrome Web Store `.zip` archive (zero npm dependencies):**
+**Package a clean Chrome Web Store `.zip` (zero npm dependencies):**
 ```bash
 npm run pack:extension
 ```
-Writes `dist/darklens-extension-v0.2.0.zip` containing ONLY production MV3 files (`manifest.json`, `assets/icons/`, `extension/`, production `ui/`, and `services/types.js` + `services/interfaces.js`) and verifies zero dev/mock/backend/test files entered the archive.
-
-### 4. Try the Synthetic Demo Shops (`http://127.0.0.1:8080/`)
-
-| Page | Steps | Expected Result |
-|---|---|---|
-| **Checkout** | **Review this offer** → inspect masked preview → **Send redacted check** | `₹1,447` today, `₹1,048` without add-on, `₹1,398/yr` renewal, 3 grounded findings |
-| **Checkout** | Untick Protect+ on the page → **Compare Before & After** | Verified `−₹399` reduction (`₹1,447 → ₹1,048`) |
-| **Bundle Checkout** | Untick Protect+ → **Compare Before & After** | `₹1,447 → ₹1,099` (`−₹348` net; `₹51` bundle discount removed) |
-| **Honest Checkout** | Review → Send redacted check | Nothing flagged (`₹1,300` verified, `next_year: null`) |
-| **Sale A (Real Timer)** | Review → **Skip 6 minutes** → reload → Review → **Skip past the end** → Review | End time holds (`consistent`), price rises `₹499 → ₹699` |
-| **Sale B (Fake Timer)** | Same steps | End time shifts (`suspicious`), price remains `₹499` past deadline (`contradicted`) |
+Writes `dist/darklens-extension-v0.2.0.zip` containing only the 47 production MV3 files and verifies zero dev, mock, backend, or test files entered the archive.
 
 ---
 
-## Deploying to Google Cloud Run
+## Usage & Examples
 
-Ready-to-deploy production infrastructure lives in [`deploy/cloudrun.md`](deploy/cloudrun.md) and [`deploy/service.yaml`](deploy/service.yaml):
+### A. Walk Through the 5 Local Demo Shops (`http://127.0.0.1:8080/`)
 
-- Non-root container built from [`Dockerfile`](Dockerfile) (supports pinned `requirements.lock` when present, falling back to `requirements.txt`, zero dev/test packages).
-- Secret Manager wiring for `GEMINI_API_KEY` and `DARKLENS_API_TOKEN`, plus `/readyz` startup and `/healthz` liveness probes.
-- Right-to-left proxy hop extraction (`TRUST_PROXY_HEADERS=1`, `TRUST_PROXY_HOPS=1` behind Cloud Run GFE or `2` behind External ALB + Cloud Armor) so attacker-supplied leftmost `X-Forwarded-For` values cannot spoof per-IP buckets.
-- Optional shared Redis rate limiting across multiple Cloud Run instances via `RATE_LIMIT_REDIS_URL` (`backend/ratelimit.py` → `RedisRateLimiter` with fail-open resilience).
-- Copy-pasteable `gcloud run deploy`, Cloud Armor guidance, and `extension/options.html` pairing steps in [`deploy/cloudrun.md`](deploy/cloudrun.md).
+| Demo Page | Steps | Expected Result |
+|---|---|---|
+| [`checkout.html`](demo/checkout.html) | **Review this offer** → inspect masked preview → **Send redacted check** | `₹1,447` today, `₹1,048` without extras, `₹1,398/yr` renewal, 3 grounded findings |
+| [`checkout.html`](demo/checkout.html) | Untick **Protect+** yourself → **Compare Before & After** | Verified `−₹399` reduction (`₹1,447 → ₹1,048`) |
+| [`checkout-bundle.html`](demo/checkout-bundle.html) | Untick **Protect+** → **Compare Before & After** | `₹1,447 → ₹1,099` (`−₹348` net; `₹51` bundle discount removed) |
+| [`checkout-honest.html`](demo/checkout-honest.html) | Review → Send redacted check | Nothing flagged (`₹1,300` verified, `next_year: null`) |
+| [`sale-a.html`](demo/sale-a.html) | Review → **Skip 6 minutes** → reload → Review → **Skip past the end** → Review | End time holds (`consistent`), price rises `₹499 → ₹699` |
+| [`sale-b.html`](demo/sale-b.html) | Same steps | End time shifts (`suspicious`), price remains `₹499` past deadline (`contradicted`) |
+
+### B. Testing on Real Indian Shopping Websites
+1. Open any Indian cart, order summary, or checkout page showing `₹` / `Rs.` / `INR` prices and a **Total / Amount Due / You Pay** row — or a flash-sale product page with a live countdown timer (`mm:ss` / `hh:mm:ss`) + `₹` price.
+2. Click the **DarkLens toolbar icon** once on that tab (required per tab by Chrome's minimal `activeTab` permission).
+3. Click **Review this offer** → verify your personal details are covered in **Masked Preview** → choose **Send redacted check** or **Stay local only**.
+
+### C. Calling the Backend API Directly (`curl`)
+
+```bash
+# Check readiness & Gemini status
+curl -sS http://127.0.0.1:8000/readyz
+
+# Run deterministic money verification (no API key required when use_gemini is false)
+curl -sS -X POST http://127.0.0.1:8000/analyze \
+  -H "Content-Type: application/json" \
+  -d '{
+    "page_type": "checkout",
+    "use_gemini": false,
+    "displayed_total": "₹1,447",
+    "controls": [
+      { "id": "c1", "text": "Annual membership ₹999/year", "kind": "text", "font_px": 15, "contrast": 12.6 },
+      { "id": "c2", "text": "Processing fee ₹49", "kind": "text", "font_px": 8, "contrast": 2.54 },
+      { "id": "c3", "text": "KoraClub Protect+ cover ₹399/year", "kind": "checkbox", "checked": true, "font_px": 14, "contrast": 11.4 }
+    ],
+    "lines": [
+      { "control_id": "c1", "label": "Annual membership", "amount": "₹999", "period": "yearly", "optional": false },
+      { "control_id": "c2", "label": "Processing fee", "amount": "₹49", "period": "once", "optional": false },
+      { "control_id": "c3", "label": "KoraClub Protect+ cover", "amount": "₹399", "period": "yearly", "optional": true }
+    ]
+  }'
+```
 
 ---
 
 ## HTTP API Contract
 
-Every HTTP response includes an `X-Request-ID` header for structured log correlation (request bodies and page text are never logged). Interactive OpenAPI docs are available at `GET /docs`.
+Every HTTP response attaches `X-Request-ID` (echoed if valid `[A-Za-z0-9._-]{1,64}`, otherwise generated), `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` on `/analyze`, `/healthz`, and `/readyz`. Interactive OpenAPI documentation is served at `GET /docs`.
 
-### `GET /healthz`
+- **`GET /healthz`** → `{"status": "ok", "gemini": true, "model": "gemini-helium"}`
+- **`GET /readyz`** → `{"status": "ready", "gemini": true, "model": "gemini-helium", "auth_required": false}`
+- **`POST /analyze`** — Runs deterministic money verification (`page_type: "checkout"`), deterministic countdown verification (`page_type: "sale"`), and optional grounded Gemini wording/vision analysis (`use_gemini: true`). Unknown request fields are ignored for forward compatibility.
+  - **Limits:** `5 MiB` max streaming body (`413`), `4 MiB` max decoded PNG/JPEG screenshot (`422`), `500` max controls, `100` max lines.
+  - **Headers:** `Content-Type: application/json` required (`415` otherwise, or `415` on non-`identity` `Content-Encoding`), optional `X-DarkLens-Token` / `Authorization: Bearer` (`401` if `DARKLENS_API_TOKEN` is set), `Retry-After: 60` on rate limit (`429`). All error responses include CORS headers.
 
-Liveness probe used by local checks, Cloud Run, and the container `HEALTHCHECK`.
+<details>
+<summary><strong>Full <code>AnalyzeRequest</code> &amp; <code>AnalyzeResponse</code> JSON Schema</strong></summary>
 
-```json
-{
-  "status": "ok",
-  "gemini": true,
-  "model": "gemini-helium"
-}
-```
-
-### `GET /readyz`
-
-Startup/readiness probe exposing model and authentication status.
-
-```json
-{
-  "status": "ready",
-  "gemini": true,
-  "model": "gemini-helium",
-  "auth_required": false
-}
-```
-
-### `POST /analyze`
-
-Runs deterministic money verification (`page_type: "checkout"`), deterministic countdown verification (`page_type: "sale"`), and optional grounded Gemini wording/vision analysis (`use_gemini: true`). Unknown request fields are ignored for forward compatibility.
-
-**Headers:**
-- `Content-Type: application/json` (required)
-- `X-DarkLens-Token: <token>` or `Authorization: Bearer <token>` (required only when `DARKLENS_API_TOKEN` is configured on the server)
-- `X-Request-ID: <id>` (optional; echoed back if valid `[A-Za-z0-9._-]{1,64}`, otherwise generated)
-
-**Limits & Error Status Codes:**
-- Max request body: `5 MiB` (enforced by pure ASGI streaming `BodyLimitMiddleware` → `413`)
-- Max screenshot: `4 MiB` decoded PNG/JPEG (`422` if invalid base64, non-PNG/JPEG, or oversized)
-- Max controls: `500`; max lines: `100`
-- Status codes: `400` invalid `Content-Length`, `401` missing/invalid API token, `413` body > 5 MiB, `415` unsupported `Content-Encoding` or non-JSON `Content-Type`, `422` Pydantic validation error, `429` per-IP rate limit exceeded. All error responses include CORS headers.
-
-**Request Schema (`AnalyzeRequest`):**
-
-| Field | Type | Description |
+| Request Field | Type | Description |
 |---|---|---|
 | `page_type` | `"checkout" \| "sale"` | Required. Selects money check (`checkout`) or countdown check (`sale`). |
 | `use_gemini` | `boolean` | Default `false`. Enables multimodal/text Gemini dark-pattern analysis. |
-| `time_ms` | `integer \| null` | Client timestamp in epoch milliseconds (used for countdown deadlines). |
-| `tab_hidden` | `boolean` | Default `false`. If `true` on current or previous scan, timer abstains. |
+| `time_ms` | `integer \| null` | Client timestamp in epoch ms (countdown deadlines). |
+| `tab_hidden` | `boolean` | Default `false`. Timer abstains if `true` on current or previous scan. |
 | `currency` | `string \| null` | Optional currency code (max 10 chars) for cross-scan currency checks. |
 | `grace_seconds` | `integer \| null` | Optional post-expiry buffer (`0–900`, default `15`) before `contradicted`. |
 | `has_timer` | `boolean \| null` | Whether an active countdown or ended-offer marker exists on the page. |
-| `timer_seconds` | `integer \| null` | Remaining seconds on countdown (`0` to `366 * 86400`). |
+| `timer_seconds` | `integer \| null` | Remaining seconds (`0` to `366 * 86400`). |
 | `price` | `string \| null` | Prominent sale price string (e.g. `"₹499"`). |
 | `previous` | `PreviousScan \| null` | `{ time_ms, timer_seconds, has_timer, price, tab_hidden, currency }`. |
-| `controls` | `Control[]` | Extracted visible controls: `{ id, text, kind, checked?, font_px?, contrast? }`. Always `[]` on sale timer scans. |
-| `lines` | `Line[]` | Extracted price lines: `{ control_id?, label, amount, period ("once"\|"monthly"\|"yearly"), optional, intro_amount?, intro_months? (1–11), intro_is_total }`. |
+| `controls` | `Control[]` | `{ id, text, kind, checked?, font_px?, contrast? }`. Always `[]` on sale timer scans. |
+| `lines` | `Line[]` | `{ control_id?, label, amount, period ("once"\|"monthly"\|"yearly"), optional, intro_amount?, intro_months? (1–11), intro_is_total }`. |
 | `displayed_total` | `string \| null` | Total printed on the checkout page (e.g. `"₹1,447"`). |
-| `screenshot` | `string \| null` | Base64 PNG or JPEG (optional `data:` prefix stripped). `null` on sale pages and Before/After rechecks. |
+| `screenshot` | `string \| null` | Base64 PNG/JPEG (`null` on sale pages and Before/After rechecks). |
 
-**Example Checkout Request:**
-
-```json
-{
-  "page_type": "checkout",
-  "use_gemini": true,
-  "displayed_total": "₹1,447",
-  "controls": [
-    { "id": "c1", "text": "Annual membership ₹999/year", "kind": "text", "font_px": 15, "contrast": 12.6 },
-    { "id": "c2", "text": "Processing fee ₹49", "kind": "text", "font_px": 8, "contrast": 2.54 },
-    { "id": "c3", "text": "KoraClub Protect+ cover ₹399/year", "kind": "checkbox", "checked": true, "font_px": 14, "contrast": 11.4 },
-    { "id": "c4", "text": "No thanks, I prefer to pay full repair costs", "kind": "link", "font_px": 12, "contrast": 4.5 }
-  ],
-  "lines": [
-    { "control_id": "c1", "label": "Annual membership", "amount": "₹999", "period": "yearly", "optional": false },
-    { "control_id": "c2", "label": "Processing fee", "amount": "₹49", "period": "once", "optional": false },
-    { "control_id": "c3", "label": "KoraClub Protect+ cover", "amount": "₹399", "period": "yearly", "optional": true }
-  ],
-  "screenshot": "iVBORw0KGgo..."
-}
-```
-
-**Response Schema (`AnalyzeResponse`):**
-
-```json
-{
-  "findings": [
-    {
-      "type": "basket_sneaking",
-      "control_id": "c3",
-      "quote": "KoraClub Protect+ cover ₹399/year",
-      "explanation": "An optional annual protection plan is already ticked for you."
-    },
-    {
-      "type": "drip_pricing",
-      "control_id": "c2",
-      "quote": "Processing fee ₹49",
-      "explanation": "A ₹49 fee is printed in tiny, low-contrast text."
-    },
-    {
-      "type": "confirm_shaming",
-      "control_id": "c4",
-      "quote": "No thanks, I prefer to pay full repair costs",
-      "explanation": "The decline link uses guilt-trip wording to discourage opting out."
-    }
-  ],
-  "timer": null,
-  "money": {
-    "status": "verified",
-    "today": "₹1,447",
-    "without_extras": "₹1,048",
-    "next_year": "₹1,398",
-    "next_year_without_extras": "₹999",
-    "reason": ""
-  },
-  "gemini": "used",
-  "used_screenshot": true,
-  "model": "gemini-helium"
-}
-```
-
-- `findings[].type`: `"basket_sneaking" | "drip_pricing" | "confirm_shaming" | "false_urgency" | "interface_interference" | "subscription_trap"`
-- `timer`: `null` on checkouts; `{ "verdict": "not_enough_yet" | "consistent" | "suspicious" | "contradicted", "reason": "..." }` on sale pages.
-- `money`: `null` on sale pages; `{ "status": "verified" | "uncertain", "today", "without_extras", "next_year", "next_year_without_extras", "reason" }` on checkouts (`next_year` and `next_year_without_extras` are `null` when no recurring lines exist).
+**Response (`AnalyzeResponse`):**
+- `findings[]`: `{ type, control_id, quote, explanation }` where `type` ∈ `basket_sneaking | drip_pricing | confirm_shaming | false_urgency | interface_interference | subscription_trap`.
+- `timer`: `null` on checkouts; `{ verdict: "not_enough_yet" | "consistent" | "suspicious" | "contradicted", reason }` on sales.
+- `money`: `null` on sales; `{ status: "verified" | "uncertain", today, without_extras, next_year, next_year_without_extras, reason }` on checkouts (`next_year*` are `null` for one-time orders).
 - `gemini`: `"used" | "not_asked" | "failed"`.
-- `used_screenshot`: `true` when multimodal vision returned the answer; `false` when text-only hedged fallback won or Gemini was not asked/failed.
-- `model`: active Gemini model name when Gemini was invoked (`null` otherwise).
+- `used_screenshot`: `true` if multimodal vision answered; `false` if the 3.5 s text-only hedge won or Gemini wasn't used.
+- `model`: active Gemini model name when invoked (`null` otherwise).
 
----
-
-## Security & Privacy Model
-
-| Layer | Protection | Honest Boundary |
-|---|---|---|
-| **Client-side masking** | Never reads `.value` of form fields; paints `#111827` over all inputs, iframes, saved-address radio cards, and detected PII (email, Indian UPI incl. `@waaxis`, phone, OTP/PIN, Luhn/grouped cards, Aadhaar, PAN, GSTIN, Indian addresses). | Unlabelled plain-text person names rendered outside inputs or address cards may remain visible — review the **Masked Preview** before clicking **Send redacted check**, or choose **Stay local only**. |
-| **Zero-text sale payloads** | On sale countdown checks (`use_gemini: false`), `screenshot` is `null` and `controls` is `[]` — zero visible page copy leaves the browser. | Only timestamps, countdown seconds, `has_timer`, and price string are sent. |
-| **Non-retention (`store=False`)** | `google-genai>=2.33.0` sets `store=False` on every `generate_content` call; backend is stateless with no database and logs only request metadata (`request_id`, path, status, latency). | Verify zero stored rows in Google AI Studio Logs under your API billing tier before sending real shopper pages. |
-| **Prompt-injection & grounding** | Untrusted copy is wrapped in `<page_data>...</page_data>` with `</page_data` escaped (`<\/page_data`); `ground_findings` drops any finding lacking an existing `control_id` and verbatim quote (`>=4` chars) or claiming `basket_sneaking` on an unticked control. | Grounded findings still reflect LLM judgment on wording — always labelled `SUSPECTED`, never legal advice. |
-| **Cloud Run hardening** | Pure ASGI 5 MiB body limit + JSON/encoding guards (`415`), `ALLOWED_EXTENSION_ID` CORS locking, optional `DARKLENS_API_TOKEN` (`hmac.compare_digest`), per-IP rate limiting (`RATE_LIMIT_PER_MIN`, optional shared Redis via `RATE_LIMIT_REDIS_URL`), and right-to-left proxy hop extraction (`TRUST_PROXY_HEADERS=1`, `TRUST_PROXY_HOPS`). | Without `RATE_LIMIT_REDIS_URL`, rate limiting is in-memory per container instance; configure Redis and/or Cloud Armor for multi-instance Cloud Run deployments (see [`deploy/cloudrun.md`](deploy/cloudrun.md)). |
-
-See [`.env.example`](.env.example), [`Dockerfile`](Dockerfile), and [`deploy/cloudrun.md`](deploy/cloudrun.md) for all environment variables and deployment hardening steps.
+</details>
 
 ---
 
 ## Testing & 60-Case Evaluation Benchmark
 
 ```bash
-# Backend lint, typecheck, and unit tests (zero live Gemini calls)
+# Backend lint, static typing, unit tests, and 60-case offline deterministic check (no API key)
 ruff check backend eval tests
-mypy backend eval --ignore-missing-imports
+mypy backend eval tests/e2e/mock_backend.py --ignore-missing-imports
 pytest -q
-
-# 60-case evaluation benchmark — standard subset vs. hard semantic subset F1 + 100% deterministic money/timer checks (CI-safe, no API key)
 python -m eval.run --offline
 
-# Live Gemini benchmark against the keyword-rules baseline (requires GEMINI_API_KEY)
-python -m eval.run
+# Live Gemini benchmark vs. keyword-rules baseline (requires GEMINI_API_KEY in shell)
+python -m eval.run --repeat 3 --markdown-out eval/RESULTS.md
 
-# Extension, adapter, and UI unit tests + strict checkJs typecheck + Chrome Web Store .zip bundle (Node 22+)
+# Extension, adapter, UI, and 60-case JS↔Python parity tests + strict checkJs typecheck + Chrome Web Store .zip
 npm run test:unit
 npm run typecheck
 npm run pack:extension
 
-# Cross-platform Chrome E2E (runs against the REAL FastAPI backend by default!) + 7 real-world Indian checkout HTML fixtures
-npx --yes @puppeteer/browsers install chrome@stable
+# Chrome E2E: DOM shapes, 12 real Indian merchant checkout HTML fixtures, and full MV3 Side Panel suite
 npm run test:e2e
 ```
 
-- **Real FastAPI E2E by default:** `tests/e2e/integrated.test.js` automatically launches the real FastAPI backend via `python -m tests.e2e.mock_backend --port 0` (exercising `backend/app.py`, `money.py`, `timer.py`, and `ground_findings()`), falling back to the Node stub only when Python deps are unavailable or `DARKLENS_USE_STUB=1`. To proxy through an externally running backend with live Gemini, set `DARKLENS_BACKEND=http://127.0.0.1:8000`.
-- **Strict JS typechecking (`checkJs: true`):** `npm run typecheck` runs `tsc --noEmit` across `services/**/*.js` and `extension/core/**/*.js` and is enforced in CI.
-- **60-case benchmark (Standard vs. Hard Semantic Subsets):** Measured live (`gemini-helium` + quote-grounding gate, `repeat=3` → **150 live Gemini calls**, 16/50 multimodal PNG screenshots):
+- **60-Case Cross-Engine Parity (`tests/parity.test.js`):** Runs the zero-install sandbox engine (`demo-sandbox-engine.js`) against every single `eval/cases/*.json` money and timer expectation so the browser sandbox and Python backend (`money.py` / `timer.py`) stay mathematically identical.
+- **12 Real-World Indian Merchant Checkout Fixtures (`tests/e2e/real_checkout_fixtures.test.js`):** Verifies live Chrome extraction & PII redaction across anonymized Amazon.in, Flipkart, BookMyShow/District, MakeMyTrip/Goibibo, Zepto/Blinkit, flight, food-delivery, OTT intro, saved-address radio card, honest product, multi-amount upsell, and CSS `::before` currency checkout shapes.
+
+- **60-Case Benchmark Results (Standard vs. Hard Semantic Subsets):** Measured live (`gemini-helium` + grounding gate, `repeat=3` → **150 live calls**, 16/50 multimodal PNG screenshots — full breakdown in [`eval/RESULTS.md`](eval/RESULTS.md)):
 
   | Subset | Cases (Finding-Eval) | Live Gemini Macro F1 | Keyword Rules Macro F1 | Live Gemini False Alarms | Rules False Alarms |
   | --- | ---: | ---: | ---: | ---: | ---: |
@@ -333,29 +325,60 @@ npm run test:e2e
   | **Hard Semantic Subset** | 18 (18) | **1.00** | 0.00 | 0 / 15 | 2 / 5 |
   | **Overall Corpus** | 60 (50) | **1.00** | 0.75 | 0 / 30 | 3 / 15 |
 
-  - **Deterministic math & timer accuracy:** `180 / 180 (100.0%)`
-  - **Live Gemini latency & reliability:** `150 / 150` completed within the 7 s budget (`min 1.26 s`, `median 2.40 s`, `max 6.00 s`; an earlier `repeat=1` run observed `3 / 50` 7 s timeouts, demonstrating why the server degrades gracefully with verified totals intact when Gemini is slow).
-  - **Measured token cost:** `253,963` total tokens across 150 calls (`$0.044` total, `~$0.29` per 1,000 checkouts). See [`eval/RESULTS.md`](eval/RESULTS.md) for the full per-category breakdown.
+  - **Deterministic money & timer checks:** `180 / 180 (100.0%)`
+  - **Live Gemini latency:** `150 / 150` completed within the 7 s budget (`min 1.26 s`, `median 2.40 s`, `max 6.00 s`; an earlier `repeat=1` run observed `3 / 50` 7 s timeouts, validating graceful degradation with verified totals intact).
+  - **Measured token cost:** `253,963` total tokens across 150 calls (`\$0.044` total, `~\$0.29` per 1,000 checkouts).
 
 ---
+
+## Troubleshooting
+
+| Symptom | Cause & Fix |
+|---|---|
+| **“Cannot read this page” (`TAB_ACCESS_DENIED`)** | Chrome's minimal `activeTab` permission grants access only after you click the **DarkLens toolbar icon** on the active tab (switching tabs requires clicking the icon once on the new tab). Browser pages (`chrome://`, New Tab, Chrome Web Store) are blocked for all extensions. |
+| **“Nothing to check on this page” (`NOTHING_TO_CHECK`)** | DarkLens intentionally skips pages with neither an INR (`₹` / `Rs.` / `INR`) **Total / Amount Due** row nor a countdown timer + `₹` price (for example, product listing pages without a countdown, blogs, or `$`-only US stores). Open the **Cart / Order Summary / Checkout** screen and scan again. |
+| **Backend returns `gemini: "failed"` or Options warns `GEMINI_API_KEY not configured`** | Export `GEMINI_API_KEY` in the same terminal where `npm run dev` runs and restart the backend. Deterministic money & timer checks still work without a key. |
+| **HTTP 401 (`BACKEND_UNAUTHORIZED`) or HTTP 429 (`BACKEND_RATE_LIMITED`)** | Click **Open settings** right on the error card to check your `X-DarkLens-Token` in `extension/options.html`, or use **Use Local-Only Mode** immediately. |
+| **Sandbox shows `file://` warning banner** | Serve over HTTP with `npm run preview` (`http://localhost:8081/demo-sandbox.html`) instead of double-clicking `demo-sandbox.html`. |
+| **Windows PowerShell blocks `npm run ...`** | Use `npm.cmd run <script>` or call `node` directly (e.g., `node scripts/dev.mjs`, `node scripts/pack-extension.mjs`). |
+| **`integrated.test.js` skips or fails to load unpacked extension** | Branded Google Chrome 137+ disables `--load-extension`. Install Chrome for Testing once via `npx --yes @puppeteer/browsers install chrome@stable` (headless `shapes.test.js`, `real_checkout_fixtures.test.js`, and `capture-readme-media.mjs` work with standard Chrome). |
+
+---
+
+## Honest Limitations & Non-Goals
+
+- **INR-focused extraction:** Currency parsing targets Indian checkout conventions (`₹`, `Rs.`, `INR`, Indian comma grouping). Non-INR stores (`$`, `€`, `£`) are currently out of scope.
+- **Unlabelled free-form person names:** Heuristic text masking catches form inputs, iframes, saved-address cards, and structured Indian PII, but cannot guarantee redaction of an unlabelled plain-text name sitting outside an input or address block — always inspect **Masked Preview** before clicking **Send redacted check**, or stay local-only.
+- **Cross-origin payment iframes:** Masked as opaque `#111827` frames and never inspected by design.
+- **English live findings:** Draft Hindi (`हिं`) and Telugu (`తె`) UI chrome exist in `preview.html` mock mode only; live findings remain English pending fluent native-speaker review.
+- **Out of scope:** Auto-clicking or completing purchases, verifying warehouse inventory, fake-review scoring, user accounts, crowdsourced price histories, and legal advice.
+
+---
+
+## Security, Self-Hosting & Contributing
+
+- **Security & Privacy:** See [`SECURITY.md`](SECURITY.md) for the full threat model, privacy boundaries, and vulnerability reporting process.
+- **Optional Self-Hosting (Docker / Cloud Run):** Production non-root [`Dockerfile`](Dockerfile), Knative manifest [`deploy/service.yaml`](deploy/service.yaml), and optional step-by-step guide in [`deploy/cloudrun.md`](deploy/cloudrun.md) (no public shared API endpoint is hosted by default).
+- **Contributing & Release History:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) for architectural invariants, local verification commands, and PR guidelines, and [`CHANGELOG.md`](CHANGELOG.md) for versioned release notes (tagged `v*` releases publish verified extension `.zip` + `SHA256SUMS.txt` automatically via [`.github/workflows/release.yml`](.github/workflows/release.yml)).
 
 ## Repository Map
 
 | Path | Description |
 |---|---|
-| `backend/` | Stateless FastAPI app, ASGI middlewares, pluggable in-memory/Redis `ratelimit.py`, integer-paise `money.py`, grace-window `timer.py`, hedged `gemini_client.py`, keyword baseline `rules.py` |
-| `extension/core/` | Modular page reader (`parse.js`, `domWalk.js`, `piiRegions.js`, `extract.js` incl. CSS `::before` ₹), canvas masker (`mask.js`), zero-text payload builder, sync storage config |
-| `extension/adapters/` | Live MV3 adapters (`pageReader`, `privacyMasker`, `analyzerClient`, `comparisonProvider`) |
-| `extension/options.html` | Extension Options page for custom Cloud Run backend URL & optional API token |
-| `ui/`, `services/` | Strict presentation layer (7 modular `ui/screens/*.js`, `exportReport.js`, `i18n.js`) and `checkJs`-verified contract boundary |
-| `scripts/` | Zero-dependency Chrome Web Store packager (`pack-extension.mjs`), single-command dev runner (`dev.mjs`), and headless README media generator (`capture-readme-media.mjs`) |
-| `deploy/` | Production Google Cloud Run guide ([`deploy/cloudrun.md`](deploy/cloudrun.md)) and Knative v1 service manifest ([`deploy/service.yaml`](deploy/service.yaml)) |
+| `backend/` | Stateless FastAPI app, pure ASGI `BodyLimitMiddleware` & `AuthAndRateLimitMiddleware`, in-memory/Redis `ratelimit.py`, integer-paise `money.py`, grace-window `timer.py`, hedged `gemini_client.py`, keyword baseline `rules.py` |
+| `extension/core/` | Modular page reader (`parse.js`, `domWalk.js`, `piiRegions.js`, `highlight.js`, `extract.js`), canvas masker (`mask.js`), zero-text payload builder, sync storage config |
+| `extension/adapters/` | Live MV3 adapters (`pageReader`, `privacyMasker`, `analyzerClient`, `comparisonProvider`, `errors`) |
+| `extension/options.html` | Extension Options page for custom backend URL, optional API token, and `/readyz` diagnostics |
+| `ui/`, `services/` | Pure presentation layer (7 modular `ui/screens/*.js`, `exportReport.js`, `i18n.js`) and `checkJs`-verified contract boundary |
+| `scripts/` | Single-command dev runner (`dev.mjs`), zero-dependency Chrome Web Store `.zip` packager (`pack-extension.mjs`), and headless Chrome media generator (`capture-readme-media.mjs`) |
 | `demo-sandbox.html`, `preview.html` | Zero-install interactive split-pane sandbox and standalone 7-screen UI preview |
 | `demo/` | Five synthetic Indian demo shop pages (`python -m demo.server`) |
-| `eval/` | 60-case benchmark suite (`eval/cases/*.json` incl. hard semantic subset), offline/live runner (`eval/run.py`), and [`eval/RESULTS.md`](eval/RESULTS.md) |
-| `tests/` | `pytest` backend suite, Node unit tests, and cross-platform Chrome CDP E2E + 7 real Indian checkout fixtures (`tests/e2e/`) |
-| `docs/` | Documentation index ([`docs/README.md`](docs/README.md)), showcase media (`docs/media/`), and ADRs ([`ADR-001`](docs/adr/ADR-001-deterministic-math-vs-llm.md), [`ADR-002`](docs/adr/ADR-002-client-side-masking-and-grounding.md), [`ADR-003`](docs/adr/ADR-003-vision-text-hedging-latency.md)) |
-| `.github/workflows/` | GitHub Actions CI ([`ci.yml`](.github/workflows/ci.yml): backend lint/mypy/pytest/eval, Node unit + `checkJs` typecheck + `.zip` bundle verification, real FastAPI Chrome E2E under Xvfb, Docker prod build) and GitHub Pages sandbox deployment ([`pages.yml`](.github/workflows/pages.yml)) |
+| `eval/` | 60-case benchmark suite (`eval/cases/`, `eval/pages/`), offline/live runner (`eval/run.py`), and [`eval/RESULTS.md`](eval/RESULTS.md) |
+| `tests/` | `pytest` backend suite (`103` tests), Node unit + 60-case JS↔Python parity suite (`tests/parity.test.js`, `124` tests), and Chrome CDP E2E + 12 real Indian merchant checkout fixtures (`tests/e2e/`) |
+| `docs/` | Documentation index ([`docs/README.md`](docs/README.md)), complete media showcase ([`docs/MEDIA.md`](docs/MEDIA.md) — 14 `@2x` PNGs, looping GIF & HD WebM video), and ADRs ([`ADR-001`](docs/adr/ADR-001-deterministic-math-vs-llm.md), [`ADR-002`](docs/adr/ADR-002-client-side-masking-and-grounding.md), [`ADR-003`](docs/adr/ADR-003-vision-text-hedging-latency.md)) |
+| `deploy/` | Optional self-hosted Google Cloud Run deployment guide ([`deploy/cloudrun.md`](deploy/cloudrun.md)) and service manifest ([`deploy/service.yaml`](deploy/service.yaml)) |
+| `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` | Security & privacy policy, contributor invariants/PR checklist, and Keep-a-Changelog release history |
+| `.github/` | 4-job CI with `pip-audit` & Markdown link verification ([`ci.yml`](.github/workflows/ci.yml)), GitHub Pages sandbox deployment ([`pages.yml`](.github/workflows/pages.yml)), tagged Release packaging + SHA-256 checksums ([`release.yml`](.github/workflows/release.yml)), and weekly Dependabot updates ([`dependabot.yml`](.github/dependabot.yml)) |
 
 ## License
 

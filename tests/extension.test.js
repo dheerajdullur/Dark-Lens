@@ -1177,3 +1177,60 @@ test("sidepanel-boot.js: chrome.storage.onChanged live hot-reload updates backen
   assert.equal(mockConfig.apiToken, "");
   assert.deepEqual(Object.assign({}, setConfigCalls[2]), { backendUrl: "http://127.0.0.1:8000", apiToken: "" });
 });
+
+test("parse.js handles multi-space and NBSP currency separators without crossing newlines", () => {
+  assert.deepEqual(
+    parse.findAmounts("Plan ₹  1,447 · Fee Rs.\u00a049 · Total INR   1,496").map((f) => [f.amount, f.paise]),
+    [
+      ["₹1,447", 144700],
+      ["₹49", 4900],
+      ["₹1,496", 149600]
+    ]
+  );
+  assert.equal(parse.amountToPaise("₹\u00a01,250"), 125000);
+  assert.deepEqual(parse.findAmounts("₹\n999"), [], "currency symbol must not bridge across a newline");
+});
+
+test("options.js probeBackend inspects /readyz, warns on missing auth token or Gemini key, and falls back to /healthz", async () => {
+  // 1. Healthy /readyz with Gemini ready
+  const ok = await optionsModule.probeBackend("https://darklens.a.run.app", "tok", async (url) => {
+    assert.equal(url, "https://darklens.a.run.app/readyz");
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ status: "ready", gemini: true, model: "gemini-helium", auth_required: true })
+    };
+  });
+  assert.equal(ok.tone, "ok");
+  assert.match(ok.message, /Healthy.*Gemini: ready.*gemini-helium/);
+
+  // 2. Warns immediately when backend requires an API token and user left it blank
+  const missingTok = await optionsModule.probeBackend("https://darklens.a.run.app", "", async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ status: "ready", gemini: true, model: "gemini-helium", auth_required: true })
+  }));
+  assert.equal(missingTok.tone, "warn");
+  assert.match(missingTok.message, /requires an API token/i);
+
+  // 3. Warns when GEMINI_API_KEY is not configured on backend
+  const noGemini = await optionsModule.probeBackend("http://127.0.0.1:8000", "", async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ status: "ready", gemini: false, model: "gemini-helium", auth_required: false })
+  }));
+  assert.equal(noGemini.tone, "warn");
+  assert.match(noGemini.message, /GEMINI_API_KEY/);
+
+  // 4. Falls back cleanly to /healthz when /readyz returns 404
+  const visited = [];
+  const fallback = await optionsModule.probeBackend("http://127.0.0.1:8000", "", async (url) => {
+    visited.push(url);
+    if (url.endsWith("/readyz")) {
+      return { ok: false, status: 404 };
+    }
+    return { ok: true, status: 200, json: async () => ({ status: "ok", gemini: true, model: "gemini-helium" }) };
+  });
+  assert.deepEqual(visited, ["http://127.0.0.1:8000/readyz", "http://127.0.0.1:8000/healthz"]);
+  assert.equal(fallback.tone, "ok");
+});

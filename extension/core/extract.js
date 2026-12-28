@@ -29,9 +29,9 @@
   const MAX_CONTROLS = 300;
   const MAX_TEXT = 200;
   const MAX_ROW_TEXT = 160;
-  const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b/i;
+  const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b|\bto\s+pay\b/i;
   const NON_TOTAL_RE = /\b(?:total\s+(?:savings?|discounts?|items?|mrp(?:\s+price)?)|you\s+save|saved?\s+in\s+total)\b/i;
-  const SUBTOTAL_RE = /\bsub\s*-?\s*total\b/i;
+  const SUBTOTAL_RE = /\b(?:sub\s*-?\s*total|items?\s+total)\b/i;
   const TIMER_CONTEXT_RE = /\b(?:ends?|left|remaining|hurry|closing|only|until|expire[sd]?)\b/i;
   const OFFER_ENDED_RE = /\b(?:offer|sale|deal)\s+(?:has\s+)?ended\b/i;
   const DEMO_TIME_RE = /demo\s*time/i;
@@ -125,7 +125,9 @@
       const amounts = P.findAmounts(text);
       if (!amounts.length) continue;
       const others = occurrences.filter((occ) => ctx.holds(ctx.parentOf(el), occ.el) && !ctx.holds(el, occ.el)).length;
-      if (!best || others > best.others) best = { el, amount: amounts[amounts.length - 1].amount, others };
+      if (!best || others > best.others || (others === best.others && others > 0 && !ctx.holds(best.el, el))) {
+        best = { el, amount: amounts[amounts.length - 1].amount, others };
+      }
     }
     return best;
   }

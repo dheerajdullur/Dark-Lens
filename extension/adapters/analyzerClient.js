@@ -46,9 +46,9 @@
       return "Gemini (" + (answer.model || "configured model") + ")";
     }
     if (answer && answer.gemini === "failed") {
-      return "Rules and arithmetic (Gemini failed)";
+      return "Deterministic checks only (Gemini unavailable)";
     }
-    return "Rules and arithmetic, Gemini not asked";
+    return "Deterministic checks, Gemini not asked";
   }
 
   /* Badges, by the rule that only says what we can stand behind: a ticked box or a print size read
@@ -248,7 +248,22 @@
     const fromGemini = Array.isArray(answer.findings) ? answer.findings : [];
     const findings = fromGemini.map((finding, index) => toFinding(finding, index, { request, page, verified }));
     if (timer && (timer.verdict === "suspicious" || timer.verdict === "contradicted")) {
-      findings.push(toFinding({ type: "false_urgency", control_id: page.timer_control || null, explanation: timer.reason }, fromGemini.length, { request, page, verified }));
+      const timerCtrl =
+        page && page.timer_control && Array.isArray(page.controls)
+          ? page.controls.find((own) => own.id === page.timer_control)
+          : null;
+      const timerQuote =
+        (timerCtrl && timerCtrl.text) ||
+        (page && typeof page.timer_seconds === "number" && page.timer_seconds > 0
+          ? "Countdown " + P.formatDuration(page.timer_seconds)
+          : "");
+      findings.push(
+        toFinding(
+          { type: "false_urgency", control_id: page.timer_control || null, quote: timerQuote, explanation: timer.reason },
+          fromGemini.length,
+          { request, page, verified }
+        )
+      );
     }
     // The costliest cards first; the order within a rank is the backend's.
     const rank = { high: 0, moderate: 1, info: 2 };
@@ -314,6 +329,14 @@
       BACKEND_UNAUTHORIZED: {
         title: "Backend API token required",
         message: "The checking service rejected this request (HTTP 401). Configure your API token in Extension Options.",
+        privacyNote: "The painted-over picture was not kept. You can continue with checks made on this device.",
+        primaryLabel: "Use Local-Only Mode",
+        secondaryLabel: "Retry Deep Scan",
+        canUseLocalFallback: true
+      },
+      BACKEND_RATE_LIMITED: {
+        title: "Too many checks right now",
+        message: "The checking service rate-limited this request (HTTP 429). Wait a moment and retry, or continue with Local-Only Mode.",
         privacyNote: "The painted-over picture was not kept. You can continue with checks made on this device.",
         primaryLabel: "Use Local-Only Mode",
         secondaryLabel: "Retry Deep Scan",
@@ -403,6 +426,8 @@
         let error;
         if (err && err.status === 401) {
           error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", scan);
+        } else if (err && err.status === 429) {
+          error = new DarkLensError("BACKEND_RATE_LIMITED", "the backend rate-limited this request (HTTP 429)", scan);
         } else if (err && err.status) {
           error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, scan);
         } else if (err instanceof Api.TimeoutError) {

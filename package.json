@@ -10,10 +10,10 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "test": "node --test",
-    "test:unit": "node --test tests/extension.test.js tests/adapters.test.js tests/ui.test.js",
+    "test:unit": "node --test tests/extension.test.js tests/adapters.test.js tests/ui.test.js tests/parity.test.js",
     "test:e2e": "node --test tests/e2e/shapes.test.js tests/e2e/real_checkout_fixtures.test.js tests/e2e/integrated.test.js",
     "typecheck": "npx --yes -p typescript tsc --noEmit -p tsconfig.json",
     "pack:extension": "node scripts/pack-extension.mjs",
-    "preview": "python -m http.server 8000"
+    "preview": "python -m http.server 8081"
   }
 }

@@ -59,7 +59,7 @@
       maskedToken: "[REDACTED_NAME]",
       optional: false,
       enabled: true,
-      boxPercent: { x: 4, y: 15, w: 46, h: 12 },
+      boxPercent: { x: 4, y: 31, w: 45, h: 10 },
     },
     {
       id: "mf_phone",
@@ -69,7 +69,7 @@
       maskedToken: "[REDACTED_PHONE]",
       optional: false,
       enabled: true,
-      boxPercent: { x: 52, y: 15, w: 44, h: 12 },
+      boxPercent: { x: 51, y: 31, w: 45, h: 10 },
     },
     {
       id: "mf_email",
@@ -79,7 +79,7 @@
       maskedToken: "[REDACTED_EMAIL]",
       optional: false,
       enabled: true,
-      boxPercent: { x: 4, y: 31, w: 62, h: 11 },
+      boxPercent: { x: 4, y: 44, w: 66, h: 10 },
     },
     {
       id: "mf_address",
@@ -89,7 +89,7 @@
       maskedToken: "[REDACTED_ADDRESS]",
       optional: false,
       enabled: true,
-      boxPercent: { x: 4, y: 46, w: 92, h: 12 },
+      boxPercent: { x: 4, y: 57, w: 92, h: 10 },
     },
     {
       id: "mf_card",
@@ -99,7 +99,7 @@
       maskedToken: "[EXCLUDED_INPUT]",
       optional: false,
       enabled: true,
-      boxPercent: { x: 4, y: 62, w: 92, h: 12 },
+      boxPercent: { x: 4, y: 70, w: 92, h: 10 },
     },
     {
       id: "mf_loyalty",
@@ -109,7 +109,7 @@
       maskedToken: "[REDACTED_NOTE]",
       optional: true,
       enabled: true,
-      boxPercent: { x: 4, y: 78, w: 72, h: 11 },
+      boxPercent: { x: 4, y: 83, w: 74, h: 10 },
     },
   ]);
 

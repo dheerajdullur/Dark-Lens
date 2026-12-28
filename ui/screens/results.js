@@ -131,7 +131,9 @@
           el("details", { className: "dl-details" }, [
             el("summary", { text: "▸ Why was this flagged?" }),
             el("div", { className: "dl-details-body" }, [
-              el("blockquote", { className: "dl-quote", text: `"${f.observed_quote}"` }),
+              f.observed_quote
+                ? el("blockquote", { className: "dl-quote", text: `"${f.observed_quote}"` })
+                : null,
               el("div", null, [
                 el("strong", { text: "Evidence IDs: " }),
                 el("span", { className: "dl-mono", text: f.evidence_ids.join(", ") }),

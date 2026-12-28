@@ -679,3 +679,60 @@ test("adapters.setConfig live-updates backendUrl and apiToken while satisfying D
   assert.equal(seen[2].url, "https://darklens-live.a.run.app/analyze");
   assert.equal("X-DarkLens-Token" in seen[2].headers, false);
 });
+
+test("recheck NO CHANGE keeps coupled_discount_delta_paise=0, HTTP 429 maps to BACKEND_RATE_LIMITED, and timer cards quote real text", async () => {
+  // 1. NO CHANGE must not report a false coupled discount delta
+  const page = checkoutPage();
+  const { bundle } = bundleFor(page, jsonFetch(planAnswer(true)));
+  await bundle.pageReader.readSnapshot({});
+  await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  const same = await bundle.comparisonProvider.getCheckoutRecheck("standard");
+  assert.equal(same.badge, "NO CHANGE");
+  assert.equal(same.coupled_discount_delta_paise, 0);
+  assert.ok(!/added ₹399/i.test(same.three_year_note), "NO CHANGE must never claim the page added ₹399");
+
+  // 2. HTTP 429 maps cleanly to BACKEND_RATE_LIMITED with local fallback enabled
+  const { bundle: limited } = bundleFor(page, async () => ({ ok: false, status: 429, text: async () => "Rate limit exceeded." }));
+  await limited.pageReader.readSnapshot({});
+  await assert.rejects(
+    limited.analyzerClient.analyze({ mode: "cloud-deep-scan" }),
+    (err) => err.code === "BACKEND_RATE_LIMITED" && err.kind === "network"
+  );
+  const limitedView = await limited.analyzerClient.getErrorSample("network");
+  assert.equal(limitedView.code, "BACKEND_RATE_LIMITED");
+  assert.equal(limitedView.canUseLocalFallback, true);
+  assert.match(limitedView.message, /HTTP 429/);
+
+  // 3. Honest model_label when Gemini fails (no misleading "Rules" claim)
+  const { bundle: failedGemini } = bundleFor(page, jsonFetch({ ...planAnswer(true), findings: [], gemini: "failed" }));
+  await failedGemini.pageReader.readSnapshot({});
+  const failedRes = await failedGemini.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(failedRes.model_label, "Deterministic checks only (Gemini unavailable)");
+
+  // 4. Timer finding card populates observed_quote from the real timer control text
+  const sale = {
+    page_type: "sale",
+    url: "http://127.0.0.1:8080/sale-b.html",
+    title: "Sale B",
+    time_ms: 1798436400000,
+    timer_seconds: 900,
+    timer_control: "c1",
+    price: "₹499",
+    displayed_total: null,
+    total_control: null,
+    controls: [{ id: "c1", text: "Offer ends in 15:00", kind: "text" }],
+    lines: [],
+    private_regions: [],
+    viewport: { width: 1000, height: 700 }
+  };
+  const { bundle: saleBundle } = bundleFor(sale, jsonFetch({
+    findings: [],
+    timer: { verdict: "suspicious", reason: "The end of the sale moved 6 min later." },
+    money: null,
+    gemini: "not_asked"
+  }));
+  await saleBundle.pageReader.readSnapshot({});
+  const saleRes = await saleBundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+  assert.equal(saleRes.findings.length, 1);
+  assert.equal(saleRes.findings[0].observed_quote, "Offer ends in 15:00");
+});

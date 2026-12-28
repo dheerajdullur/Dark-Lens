@@ -6,10 +6,15 @@ Core documentation and Architecture Decision Records (ADRs) for DarkLens.
 
 | Document | Purpose |
 |---|---|
-| [`README.md`](../README.md) | Overview, architecture diagram, quickstart (Windows / macOS / Linux), full HTTP API contract (`/healthz`, `/readyz`, `/analyze`), privacy model, and testing |
+| [`README.md`](../README.md) | Overview, animated walkthrough, visual showcase, architecture diagram, quickstart, full HTTP API contract, troubleshooting, limitations, and testing |
+| [`docs/MEDIA.md`](MEDIA.md) | Complete 14-screenshot gallery, animated walkthrough GIF, 1280×880 HD WebM video, capture provenance, and regeneration guide |
 | [`UI.md`](../UI.md) | Side Panel UI architecture, all 7 screens, standalone preview (`preview.html`), interactive sandbox (`demo-sandbox.html`), and Extension Options |
-| [`plan.md`](../plan.md) | Current production-hardened build state, verification summary, and honest known limits |
-| [`eval/RESULTS.md`](../eval/RESULTS.md) | 42-case dark-pattern evaluation benchmark methodology and results (offline rules baseline vs. Gemini) |
+| [`eval/RESULTS.md`](../eval/RESULTS.md) | 60-case dark-pattern evaluation benchmark methodology and live Gemini vs. rules results |
+| [`deploy/cloudrun.md`](../deploy/cloudrun.md) | Optional self-hosted Google Cloud Run deployment guide & Knative manifest ([`deploy/service.yaml`](../deploy/service.yaml)) |
+| [`SECURITY.md`](../SECURITY.md) | Threat model, local-first PII redaction guarantees, server hardening, honest boundaries, and vulnerability reporting |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Architectural invariants, dev workflow, required checks, and PR guidelines |
+| [`CHANGELOG.md`](../CHANGELOG.md) | Keep-a-Changelog release history (`v0.1.0` → `v0.2.0`) and release tag packaging |
+| [`plan.md`](../plan.md) | Current production-hardened build state, verification summary, and known limits |
 
 ## Architecture Decision Records (ADRs)
 

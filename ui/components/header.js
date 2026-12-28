@@ -4,7 +4,7 @@
 (function (global) {
   "use strict";
 
-  const { el, createBrandIcon } = global.DarkLensHelpers;
+  const { el, createBrandIcon, createSettingsIcon } = global.DarkLensHelpers;
   const { getStrings } = global.DarkLensI18n;
 
   const LOCALE_LABELS = Object.freeze([
@@ -45,14 +45,17 @@
             ),
           )
         : showSettings
-          ? el("button", {
-              type: "button",
-              className: "dl-icon-btn",
-              "aria-label": "Backend settings",
-              title: "Backend settings",
-              text: "⚙",
-              onclick: () => actions.openOptions(),
-            })
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "dl-icon-btn",
+                "aria-label": "Backend settings",
+                title: "Backend settings",
+                onclick: () => actions.openOptions(),
+              },
+              [createSettingsIcon()],
+            )
           : null,
     ]);
   }

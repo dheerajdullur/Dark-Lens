@@ -51,6 +51,53 @@
     }
   }
 
+  async function probeBackend(normalizedUrl, token, fetchImpl, signal) {
+    const fn = fetchImpl || root.fetch;
+    const headers = {};
+    if (token) {
+      headers["X-DarkLens-Token"] = token;
+    }
+    let endpoint = normalizedUrl + "/readyz";
+    let response = await fn(endpoint, { method: "GET", headers, signal });
+    if (response.status === 404 || response.status === 405) {
+      endpoint = normalizedUrl + "/healthz";
+      response = await fn(endpoint, { method: "GET", headers, signal });
+    }
+    if (!response.ok) {
+      if (response.status === 401) {
+        return { tone: "danger", message: "Connected, but the server returned HTTP 401 Unauthorized. Check your API token." };
+      }
+      return { tone: "danger", message: "Server responded with HTTP " + response.status + "." };
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (_) {
+      data = null;
+    }
+    if (data && data.auth_required === true && !token) {
+      return {
+        tone: "warn",
+        message: "Reachable, but this backend requires an API token (auth_required: true). Enter your API token above before scanning."
+      };
+    }
+    const parts = [];
+    if (data && data.status) parts.push("status: " + data.status);
+    if (data && typeof data.gemini === "boolean") parts.push("Gemini: " + (data.gemini ? "ready" : "not configured"));
+    if (data && data.model) parts.push("model: " + data.model);
+    if (data && typeof data.auth_required === "boolean") parts.push("auth: " + (data.auth_required ? "token required" : "open"));
+    if (data && data.gemini === false) {
+      return {
+        tone: "warn",
+        message: "Reachable (" + (parts.length ? parts.join(" · ") : "deterministic checks only") + "). Set GEMINI_API_KEY on the server for wording checks."
+      };
+    }
+    return {
+      tone: "ok",
+      message: parts.length ? "Healthy (" + parts.join(" · ") + ")." : "Connected to " + endpoint + "."
+    };
+  }
+
   async function saveToStorage(backendUrl, apiToken) {
     const storage = root.chrome && root.chrome.storage && root.chrome.storage.sync;
     if (storage && typeof storage.set === "function") {
@@ -171,7 +218,7 @@
       }
       const token = tokenInput.value.trim();
       testBtn.disabled = true;
-      setStatus("info", "Testing connection to " + normalized + "/healthz...");
+      setStatus("info", "Testing connection to " + normalized + "/readyz...");
       try {
         const perm = await ensureHostPermission(normalized);
         if (!perm.granted) {
@@ -185,44 +232,15 @@
         }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
-        const headers = {};
-        if (token) {
-          headers["X-DarkLens-Token"] = token;
-        }
         try {
-          const response = await fetch(normalized + "/healthz", {
-            method: "GET",
-            headers,
-            signal: controller.signal
-          });
-          if (!response.ok) {
-            if (response.status === 401) {
-              setStatus("danger", "Connected, but the server returned HTTP 401 Unauthorized. Check your API token.");
-            } else {
-              setStatus("danger", "Server responded with HTTP " + response.status + ".");
-            }
-            return;
-          }
-          let detail = "Connected to " + normalized + "/healthz.";
-          try {
-            const data = await response.json();
-            const parts = [];
-            if (data && data.status) parts.push("status: " + data.status);
-            if (data && typeof data.gemini === "boolean") parts.push("Gemini: " + (data.gemini ? "ready" : "not configured"));
-            if (data && data.model) parts.push("model: " + data.model);
-            if (parts.length) {
-              detail = "Healthy (" + parts.join(" · ") + ").";
-            }
-          } catch (_) {
-            // Non-JSON 200 response is still reachable.
-          }
-          setStatus("ok", detail);
+          const result = await probeBackend(normalized, token, root.fetch, controller.signal);
+          setStatus(result.tone, result.message);
         } finally {
           clearTimeout(timer);
         }
       } catch (err) {
         const detail = err && err.name === "AbortError" ? "Timed out after 8 seconds." : (err && err.message) || "Network error.";
-        setStatus("danger", "Could not reach " + normalized + "/healthz — " + detail);
+        setStatus("danger", "Could not reach " + normalized + "/readyz — " + detail);
       } finally {
         testBtn.disabled = false;
       }
@@ -259,7 +277,7 @@
     }
   }
 
-  const api = { isLocalhostUrl, originPatternFor, ensureHostPermission };
+  const api = { isLocalhostUrl, originPatternFor, ensureHostPermission, probeBackend };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   }

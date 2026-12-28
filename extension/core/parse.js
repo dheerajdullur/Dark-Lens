@@ -3,8 +3,8 @@
 (/** @param {any} root */ function (root) {
   "use strict";
 
-  // An amount as printed on a page: ₹1,447, Rs. 999, INR 1,048.50
-  const AMOUNT_SOURCE = "(?:₹|(?<![A-Za-z])(?:Rs\\.?|INR)(?![A-Za-z]))\\s?[\\d,]+(?:\\.\\d{1,2})?";
+  // An amount as printed on a page: ₹1,447, Rs. 999, INR 1,048.50 (tolerates extra spaces / NBSP)
+  const AMOUNT_SOURCE = "(?:₹|(?<![A-Za-z])(?:Rs\\.?|INR)(?![A-Za-z]))[ \\t\\u00a0]*[\\d,]+(?:\\.\\d{1,2})?";
   const AMOUNT_RE = new RegExp(AMOUNT_SOURCE, "gi");
   const WHOLE_AMOUNT_RE = new RegExp("^\\s*" + AMOUNT_SOURCE + "\\s*$", "i");
 

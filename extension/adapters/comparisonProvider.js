@@ -67,7 +67,21 @@
     const is = after.result.money;
     const predicted = was.estimated_reduction_paise || 0;
     const observed = was.due_now_paise - is.due_now_paise;
-    const delta = observed - predicted;
+    const delta = observed > 0 && predicted > 0 ? observed - predicted : 0;
+    let threeYearNote;
+    if (observed === 0) {
+      threeYearNote = "No total change observed yet — untick or change an option on the page, then compare again.";
+    } else if (observed < 0) {
+      threeYearNote = "The total increased by " + rupee(-observed) + " since the previous check.";
+    } else if (delta < 0) {
+      threeYearNote =
+        "Estimated " + rupee(predicted) + ", observed " + rupee(observed) + ": the page added " + rupee(-delta) + " when the extra was removed.";
+    } else if (delta > 0) {
+      threeYearNote =
+        "Estimated " + rupee(predicted) + ", observed " + rupee(observed) + ": you saved " + rupee(delta) + " more than estimated.";
+    } else {
+      threeYearNote = "The saving matches the estimate.";
+    }
     return {
       id: "recheck",
       label: "Checkout total recheck",
@@ -83,10 +97,7 @@
       predicted_reduction_paise: predicted,
       observed_reduction_paise: observed,
       coupled_discount_delta_paise: delta,
-      three_year_note:
-        delta < 0
-          ? "Estimated " + rupee(predicted) + ", observed " + rupee(observed) + ": the page added " + rupee(-delta) + " when the extra was removed."
-          : "The saving matches the estimate.",
+      three_year_note: threeYearNote,
       caveat: "Read on the checkout page before payment. Not a purchase receipt."
     };
   }
@@ -137,6 +148,8 @@
         let error;
         if (err && err.status === 401) {
           error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", session.scan);
+        } else if (err && err.status === 429) {
+          error = new DarkLensError("BACKEND_RATE_LIMITED", "the backend rate-limited this request (HTTP 429)", session.scan);
         } else if (err && err.status) {
           error = new DarkLensError("STALE_OR_INVALID_RESPONSE", "the backend answered HTTP " + err.status, session.scan);
         } else if (err instanceof Api.TimeoutError) {

@@ -96,6 +96,30 @@
         : null,
 
       el("div", { className: "dl-actions" }, [
+        empty && empty.scan_id && empty.scan_id !== "—"
+          ? el(
+              "div",
+              {
+                className: "dl-actions-row",
+                role: "group",
+                "aria-label": "Export evidence",
+              },
+              [
+                el("button", {
+                  type: "button",
+                  className: "dl-btn dl-btn-secondary dl-btn-sm",
+                  text: "Export JSON",
+                  onclick: () => actions.exportEvidence(),
+                }),
+                el("button", {
+                  type: "button",
+                  className: "dl-btn dl-btn-secondary dl-btn-sm",
+                  text: "Printable HTML",
+                  onclick: () => actions.exportEvidenceHtml(),
+                }),
+              ],
+            )
+          : null,
         el("button", {
           type: "button",
           className: "dl-btn dl-btn-primary",

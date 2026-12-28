@@ -13,7 +13,7 @@ demo-sandbox.html / -boot.js      # Zero-install interactive split-pane sandbox 
 preview.html / preview-boot.js    # Standalone browser-tab UI preview wrapper (320/360/380/420px frame)
 scripts/
   pack-extension.mjs              # Zero-dependency Chrome Web Store .zip packager (dist/darklens-extension-v0.2.0.zip)
-  capture-readme-media.mjs        # Headless Chrome media capture for docs/media/*.png
+  capture-readme-media.mjs        # Headless Chrome media capture for docs/media/*.png + darklens-demo.gif
 extension/
   background.js                   # Minimal MV3 service worker (opens side panel on toolbar click)
   sidepanel.html / -boot.js       # Production Chrome Side Panel entry (ships ZERO mock or dev-harness scripts)
@@ -61,8 +61,8 @@ ui/                               # Pure presentation layer — zero API, DOM-sc
 | 3 | **Masked Preview** (`masked-preview`) | Visual redacted crop preview (opaque `#111827` bars over private regions), list of detected fields with **optional mask toggle**, allowlisted facts kept visible, `store=False` disclosure, **Send redacted check**, and **Stay local only**. | Name `Aarav Sharma`, Phone `+91 98480 12345`, Email `aarav.sharma@example.in`, Address `Flat 402, Kondapur, Hyderabad 500084`, Card/UPI `•••• 4242 · aarav@okaxis`, toggleable `Member #DL-9042 · Gift wrap note`. Kept: `₹999`, `₹49`, `₹399/yr`, `₹1,447`, `Accept Risk`, `04:55`. |
 | 4 | **Results** (`results`) | Due-today vs. Fair Path **estimate** card, expandable finding cards (**Why was this flagged?** with verbatim quote, `evidence_ids`, missing context), separate **Observation / Assessment / Verification** badges, single economic-event grouping (no double-counting `₹399`), **Show Fair Path**, **Compare Before & After**, **Export redacted report** (`exportReport.js` JSON / printable HTML), and explicit scan limits. | `₹1,447` due today → `₹1,048` est. (`₹999/yr`). 5 sample notes: preselected `₹399/yr` protection (`OBSERVED / VERIFIED`), `8 px` faint `₹49` fee (`2.4:1`), `"Accept Risk"` refusal copy (`2.1:1`, `SUSPECTED`), `+6 min` reload timer shift (`SUSPECTED`, expiry unobserved), `"Only 2 left"` stock (`INSUFFICIENT / UNCERTAIN`). |
 | 5 | **Before and After** (`before-after`) | Supports **Side-by-side** (auto-stacks cleanly at `≤340px`) **and Toggle Before/After**, across two modes: **Checkout Total Recheck** (including the `−₹51` coupled bundle-discount loss case) and **PII Redaction Diff** (raw vs. `[REDACTED_*]`). | Standard `M1`: `₹1,447 → ₹1,048` (`−₹399` verified). Coupled variant: `₹1,447 → ₹1,099` (`−₹348` net; `₹51` bundle discount dropped). Renewal drops `₹1,398/yr → ₹999/yr`. Redaction diff maps all 5 private fields to `[REDACTED_*]`/`[EXCLUDED_INPUT]`. |
-| 6 | **Nothing Found** (`nothing-found`) | Calm empty state showing **what was checked** and **what was NOT covered** (never overstates silence as a legal guarantee), plus **Rescan page** and **Back to Start**. | `clean-store.local` · `Starter Kit — Checkout (Clean Control)`, `₹999.00` balanced, 0 preselected add-ons, 0 timers. Notes skipped iframe & no prior history. |
-| 7 | **Errors** (`errors`) | Clear error card, privacy status confirmation, expandable technical ref (`code`, `scan_id`, `revision` — zero page text), **Copy error ID**, and retry / **Use Local-Only Mode** fallback actions. Dev scenario tabs (`Permission \| Network \| Unexpected`) appear in `preview.html` only. | **Permission:** `TAB_ACCESS_DENIED` (`activeTab` revoked). **Network:** `BACKEND_TIMEOUT_8S` (offers **Use Local-Only Mode**). **Unexpected:** `STALE_OR_INVALID_RESPONSE` (rev 7 dropped vs rev 8). |
+| 6 | **Nothing Found** (`nothing-found`) | Calm empty state showing **what was checked**, **what was NOT covered** (never overstates silence as a legal guarantee), **Export JSON / Printable HTML** on completed scans, plus **Rescan page** and **Back to Start**. | `clean-store.local` · `Starter Kit — Checkout (Clean Control)`, `₹999.00` balanced, 0 preselected add-ons, 0 timers. Notes skipped iframe & no prior history. |
+| 7 | **Errors** (`errors`) | Clear error card, privacy status confirmation, expandable technical ref (`code`, `scan_id`, `revision` — zero page text), **Copy error ID**, direct **Open settings** recovery on backend/auth errors, and retry / **Use Local-Only Mode** fallback actions. Dev scenario tabs (`Permission \| Network \| Unexpected`) appear in `preview.html` only. | **Permission:** `TAB_ACCESS_DENIED` (`activeTab` revoked). **Network:** `BACKEND_TIMEOUT_8S` / `BACKEND_RATE_LIMITED` (offers **Use Local-Only Mode**). **Unexpected:** `STALE_OR_INVALID_RESPONSE` (rev 7 dropped vs rev 8). |
 
 ---
 
@@ -75,12 +75,12 @@ ui/                               # Pure presentation layer — zero API, DOM-sc
 ```bash
 cd Dark-Lens
 npm run preview
-# or: python -m http.server 8000
+# or: python -m http.server 8081
 ```
-Open **`http://localhost:8000/demo-sandbox.html`** in Chrome/Edge. *(Note: browsers block cross-origin `<iframe>` DOM inspection over `file://`, so always serve `demo-sandbox.html` over `http://localhost` or GitHub Pages.)*
+Open **`http://localhost:8081/demo-sandbox.html`** in Chrome/Edge *(uses port `8081` so it never collides with the local FastAPI backend on `:8000` or demo shops on `:8080`)*. *(Note: browsers block cross-origin `<iframe>` DOM inspection over `file://`, so always serve `demo-sandbox.html` over `http://localhost` or GitHub Pages.)*
 
 **Option C — Standalone 7-Screen UI Preview (`preview.html`):**
-- Open `http://localhost:8000/preview.html` (or double-click `preview.html` directly — zero build tools or npm packages required).
+- Open `http://localhost:8081/preview.html` (or double-click `preview.html` directly — zero build tools or npm packages required).
 
 **Quick URL query parameters on `preview.html`:**
 - `?screen=start|loading|masked-preview|results|before-after|nothing-found|errors`

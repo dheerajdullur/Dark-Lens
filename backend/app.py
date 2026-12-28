@@ -226,7 +226,11 @@ class AuthAndRateLimitMiddleware:
         if limit > 0 and method == "POST" and path == "/analyze":
             limiter = self.rate_limiter if self.rate_limiter is not None else _rate_limiter
             if not limiter.allow(_client_ip(scope), limit):
-                response = JSONResponse(status_code=429, content={"detail": "Rate limit exceeded."})
+                response = JSONResponse(
+                    status_code=429,
+                    content={"detail": "Rate limit exceeded."},
+                    headers={"Retry-After": str(int(_WINDOW_SECONDS))},
+                )
                 await response(scope, receive, send)
                 return
 
@@ -262,8 +266,13 @@ class RequestContextMiddleware:
             if message["type"] == "http.response.start":
                 status_code = int(message["status"])
                 headers = list(message.get("headers", ()))
-                if not any(name.lower() == b"x-request-id" for name, _ in headers):
+                lower_names = {name.lower() for name, _ in headers}
+                if b"x-request-id" not in lower_names:
                     headers.append((b"x-request-id", request_id.encode("ascii")))
+                if b"x-content-type-options" not in lower_names:
+                    headers.append((b"x-content-type-options", b"nosniff"))
+                if scope.get("path", "") in {"/analyze", "/healthz", "/readyz"} and b"cache-control" not in lower_names:
+                    headers.append((b"cache-control", b"no-store"))
                 message = {**message, "headers": headers}
             await send(message)
 
@@ -318,7 +327,7 @@ def create_app(
         allow_origin_regex=_cors_origin_regex(),
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "X-DarkLens-Token", "Authorization"],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
 
     @application.get("/healthz")

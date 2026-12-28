@@ -123,7 +123,8 @@
   padding: 8px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 5px;
   font-size: 10px;
   color: #64748b;
   user-select: none;
@@ -159,7 +160,7 @@
   align-items: center;
   justify-content: center;
   font-family: var(--dl-mono);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.02em;
   padding: 0 4px;
@@ -168,7 +169,15 @@
   text-overflow: ellipsis;
 }
 
-.dl-crop-mask-box.is-unmasked {
+/* When a real painted screenshot is shown, let the canvas #111827 bars show directly
+   without double-drawing opaque HTML overlays over them (keep hover titles & unmasked highlights). */
+.dl-crop-frame.has-image .dl-crop-mask-box {
+  background: transparent;
+  color: transparent;
+}
+
+.dl-crop-mask-box.is-unmasked,
+.dl-crop-frame.has-image .dl-crop-mask-box.is-unmasked {
   background: rgba(185, 28, 28, 0.12);
   color: var(--dl-danger-text);
   border: 1.5px dashed var(--dl-danger);
@@ -433,10 +442,10 @@
 .dl-line-item {
   display: flex;
   justify-content: space-between;
-  gap: 6px;
-  align-items: baseline;
+  gap: 8px;
+  align-items: flex-start;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .dl-line-item.is-removed .dl-line-name,
@@ -451,16 +460,35 @@
   font-weight: 700;
 }
 
+.dl-line-item.is-note {
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dl-line-item.is-note .dl-line-name {
+  color: var(--dl-text-muted);
+}
+
+.dl-line-item.is-note .dl-line-amt {
+  white-space: normal;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dl-text-subtle);
+}
+
 .dl-line-name {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   word-break: normal;
-  overflow-wrap: normal;
+  overflow-wrap: break-word;
   color: var(--dl-text);
 }
 
 .dl-line-amt {
   flex-shrink: 0;
+  white-space: nowrap;
+  text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: var(--dl-ink);
@@ -544,5 +572,19 @@
 
   .dl-money-v {
     font-size: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-step-item.is-active .dl-step-dot {
+    animation: none;
+  }
+
+  .dl-progress-fill,
+  .dl-btn,
+  .dl-seg-btn,
+  .dl-lang-btn,
+  .dl-icon-btn {
+    transition: none;
   }
 }

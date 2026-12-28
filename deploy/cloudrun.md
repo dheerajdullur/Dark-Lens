@@ -192,7 +192,7 @@ For DDoS and edge-level IP throttling before traffic hits Cloud Run:
 1. Right-click the **DarkLens** toolbar icon in Chrome → **Options** (opens `extension/options.html`).
 2. Paste your Cloud Run URL (`https://darklens-backend-xxxx.a.run.app`) into **Backend URL**.
 3. Paste the `DARKLENS_API_TOKEN` you generated in Step 2 into **API Token**.
-4. Click **Save & verify** — Chrome prompts to grant host permission for your Cloud Run origin on demand via `optional_host_permissions`, and the Options page verifies `/healthz`.
+4. Click **Test connection** — Chrome prompts once to grant host permission for your Cloud Run origin via `optional_host_permissions`, and the Options page verifies `/readyz` (falling back to `/healthz`). Then click **Save settings**.
 5. **(Strongly recommended)** Copy your 32-character Chrome Extension ID from `chrome://extensions` and lock backend CORS to your extension only:
 
 ```bash

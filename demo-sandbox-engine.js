@@ -18,11 +18,38 @@
   const SHAMING_RE =
     /\b(?:rather\s+pay\s+full\s+price|accept\s+risk|i\s+don'?t\s+want\s+to\s+save|hate\s+saving|stay\s+unprotected|pay\s+more\s+later)\b/i;
 
+  const CURRENCY_PREFIX_RE = /^(?:₹|rs\.?|inr)\s*/i;
+  const STRICT_AMOUNT_RE = /^(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.(\d{1,2}))?$/;
+
   const FAINT_PX = 9;
   const FAINT_CONTRAST = 3;
   const TOLERANCE_SECONDS = 5;
   const EXPIRY_GRACE_SECONDS = 15;
   const MASK_FILL = "#111827";
+
+  /* Rupee amount parser matching backend/money.py parse_amount in whole paise. */
+  function parseAmountPaise(text) {
+    if (typeof text !== "string") return null;
+    let value = text.trim();
+    if (!value) return null;
+    let negative = false;
+    if (value.startsWith("(") && value.endsWith(")")) {
+      negative = true;
+      value = value.slice(1, -1).trim();
+    }
+    if (/^[-−–]/.test(value)) {
+      negative = true;
+      value = value.slice(1).trim();
+    } else if (value.startsWith("+")) {
+      value = value.slice(1).trim();
+    }
+    const stripped = value.replace(CURRENCY_PREFIX_RE, "");
+    const match = stripped.match(STRICT_AMOUNT_RE);
+    if (!match) return null;
+    const rupees = Number(match[1].replace(/,/g, ""));
+    const paise = rupees * 100 + Number((match[2] || "").padEnd(2, "0"));
+    return negative && paise !== 0 ? -paise : paise;
+  }
 
   function formatDurationWords(totalSeconds) {
     const minutes = Math.floor(totalSeconds / 60);
@@ -33,11 +60,11 @@
   }
 
   function samePrice(a, b) {
-    if (!a || !b) return false;
-    const pa = P.amountToPaise(a);
-    const pb = P.amountToPaise(b);
+    if (a == null || b == null) return false;
+    const pa = parseAmountPaise(a);
+    const pb = parseAmountPaise(b);
     if (pa !== null && pb !== null) return pa === pb;
-    return a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+    return String(a).replace(/\s+/g, " ").trim().toLowerCase() === String(b).replace(/\s+/g, " ").trim().toLowerCase();
   }
 
   function currencyOf(price) {
@@ -78,14 +105,14 @@
       const ctrl = line.control_id ? byId.get(line.control_id) : null;
       if (line.optional && ctrl && ctrl.checked === false) continue;
 
-      const paise = P.amountToPaise(line.amount);
+      const paise = parseAmountPaise(line.amount);
       if (paise === null) {
-        return uncertainMoney(`Could not read the amount "${line.amount}" on "${line.label}".`);
+        return uncertainMoney(`Could not read the amount "${line.amount}" on the line "${line.label}".`);
       }
       if (line.period === "monthly" && line.intro_amount != null && line.intro_months != null) {
-        const introPaise = P.amountToPaise(line.intro_amount);
+        const introPaise = parseAmountPaise(line.intro_amount);
         if (introPaise === null || introPaise < 0) {
-          return uncertainMoney(`Could not read the intro amount "${line.intro_amount}" on "${line.label}".`);
+          return uncertainMoney(`Could not read the intro amount "${line.intro_amount}" on the line "${line.label}".`);
         }
         const introTotal = line.intro_is_total ? introPaise : introPaise * line.intro_months;
         counted.push({ line, due: introPaise, yearly: introTotal + paise * (12 - line.intro_months) });
@@ -96,13 +123,14 @@
 
     if (!counted.length) return uncertainMoney("No price lines were found on the page.");
 
-    const displayed = P.amountToPaise(page.displayed_total);
+    const displayed = parseAmountPaise(page.displayed_total);
     if (displayed === null || displayed < 0) {
       return uncertainMoney("The total shown by the page could not be read.");
     }
 
     const today = counted.reduce((sum, item) => sum + item.due, 0);
     const extras = counted.filter((i) => i.line.optional && i.due > 0).reduce((s, i) => s + i.due, 0);
+    const hasRecurring = counted.some((i) => i.line.period === "monthly" || i.line.period === "yearly");
     const nextYear = counted.reduce((sum, item) => sum + item.yearly, 0);
     const nextYearExtras = counted
       .filter((i) => i.line.optional && i.yearly > 0)
@@ -129,8 +157,8 @@
       observed_reduction_paise: null,
       coupled_discount_delta_paise: null,
       remaining_fee_paise: feePaise,
-      renewal_with_extra: nextYear > 0 ? { amount_paise: nextYear, period: "year" } : null,
-      renewal_without_extra: renewalWithout > 0 ? { amount_paise: renewalWithout, period: "year" } : null,
+      renewal_with_extra: hasRecurring ? { amount_paise: nextYear, period: "year" } : null,
+      renewal_without_extra: hasRecurring ? { amount_paise: renewalWithout, period: "year" } : null,
     };
   }
 
@@ -154,10 +182,16 @@
         reason: "The tab was hidden during one of the scans, so the countdown could not be verified.",
       };
     }
-    if (typeof page.time_ms !== "number" || !page.price || !previous.price) {
+    if (typeof page.time_ms !== "number" || !Number.isFinite(page.time_ms) || page.price == null || page.price === "") {
       return {
         verdict: "not_enough_yet",
-        reason: "The page time or price could not be read, so the deadline cannot be checked.",
+        reason: "The page time or the price could not be read, so the deadline cannot be checked.",
+      };
+    }
+    if (previous.price == null || previous.price === "") {
+      return {
+        verdict: "not_enough_yet",
+        reason: "The price could not be read on the last scan, so the deadline cannot be checked.",
       };
     }
     if (page.time_ms < previous.time_ms) {
@@ -181,8 +215,8 @@
     const currEnd = page.time_ms + Math.max(page.timer_seconds || 0, 0) * 1000;
 
     const postExpiryChange = () => {
-      const prevP = P.amountToPaise(previous.price);
-      const currP = P.amountToPaise(page.price);
+      const prevP = parseAmountPaise(previous.price);
+      const currP = parseAmountPaise(page.price);
       if (prevP !== null && currP !== null && currP < prevP) {
         return {
           verdict: "suspicious",
@@ -452,7 +486,7 @@
       .map((line) => ({
         key: `${line.label}|${line.amount}`,
         label: line.label,
-        amount_paise: P.amountToPaise(line.amount) || 0,
+        amount_paise: parseAmountPaise(line.amount) || 0,
       }));
   }
 
@@ -504,7 +538,8 @@
     };
   }
 
-  global.DarkLensSandboxEngine = Object.freeze({
+  const api = Object.freeze({
+    parseAmountPaise,
     checkMoneyLive,
     checkTimerLive,
     renderMaskedCanvas,
@@ -514,4 +549,6 @@
     keptVisible,
     fieldOf,
   });
+  if (typeof module === "object" && module.exports) module.exports = api;
+  global.DarkLensSandboxEngine = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

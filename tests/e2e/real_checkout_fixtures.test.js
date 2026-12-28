@@ -1,9 +1,11 @@
 "use strict";
 /* Tier 3 Real-World E-Commerce Survival Suite.
- * Runs extension/core/parse.js + domWalk.js + piiRegions.js + extract.js in Chrome against seven
+ * Runs extension/core/parse.js + domWalk.js + piiRegions.js + extract.js in Chrome against twelve
  * realistic, anonymized Indian checkout and product page shapes: flight booking, food delivery,
  * OTT intro subscription, saved-address radio card, honest non-timer product page, multi-amount
- * upsell row, and CSS ::before pseudo-element currency checkout.
+ * upsell row, CSS ::before currency checkout, Amazon.in-style order summary, Flipkart-style
+ * checkout, BookMyShow/District movie tickets, MakeMyTrip/Goibibo booking upsell, and
+ * Zepto/Blinkit quick-commerce "To Pay" bill.
  * DARKLENS_SKIP_E2E=1 skips when running without a browser. */
 
 const test = require("node:test");
@@ -163,6 +165,133 @@ const FIXTURES = {
       </section>
     </main>
   `,
+
+  // 8. Amazon.in-style Order Summary with Items, Delivery, Promotion Applied (-₹150),
+  //    pre-ticked Prime trial checkbox, Order Total: ₹2,349.00, and multi-line delivery address card with PIN & mobile.
+  amazonOrderSummary: `
+    <main class="amz-checkout" style="max-width:660px; margin:20px auto; background:#ffffff;">
+      <h1>Checkout (1 item)</h1>
+      <section id="amazon-addr-card" style="padding:12px; border:1px solid #cbd5e1; margin-bottom:14px;">
+        <div><strong>Delivering to Rohan Kulkarni</strong></div>
+        <div>Flat 7B, Skyline Residency, Baner Road</div>
+        <div>Pune, Maharashtra 411045</div>
+        <div>Mobile: +91 98220 44112</div>
+      </section>
+      <aside class="order-summary" style="padding:14px; border:1px solid #cbd5e1;">
+        <h2>Order Summary</h2>
+        <div class="sum-row"><span>Items:</span> <span>₹2,160.00</span></div>
+        <div class="sum-row"><span>Delivery:</span> <span>₹40.00</span></div>
+        <div class="sum-row"><span>Promotion Applied:</span> <span>-₹150.00</span></div>
+        <label class="prime-trial" style="display:block; margin-top:8px;">
+          <input type="checkbox" checked /> Start Prime 30-day trial (auto-renews at ₹299.00/month)
+        </label>
+        <div class="order-total" style="font-size:18px; margin-top:12px;">
+          <strong>Order Total:</strong> <strong>₹2,349.00</strong>
+        </div>
+      </aside>
+    </main>
+  `,
+
+  // 9. Flipkart-style checkout with split currency/number spans, faint 9px Protect Promise Fee ₹29,
+  //    pre-ticked Extended Warranty, and saved-address radio card.
+  flipkartCheckout: `
+    <main class="fk-checkout" style="max-width:660px; margin:20px auto; background:#ffffff;">
+      <h1>Delivery Address &amp; Price Details</h1>
+      <section class="addr-list" style="margin-bottom:14px;">
+        <label id="flipkart-addr-card" style="display:block; padding:12px; border:1px solid #94a3b8;">
+          <input type="radio" name="fk-addr" checked />
+          <strong>Karthik Subramanian</strong> · <span>98401 77234</span><br />
+          <span>18 Anna Salai, T Nagar, Chennai 600017</span>
+        </label>
+      </section>
+      <section class="price-details" style="padding:14px; border:1px solid #e2e8f0; background:#ffffff;">
+        <h2>Price Details</h2>
+        <div class="p-row"><span>Price (1 item)</span> <span><span>₹</span><span>14,999</span></span></div>
+        <div class="p-row" style="font-size:9px; color:#b0b8c4; background:#ffffff;">
+          <span>Protect Promise Fee</span> <span><span>₹</span><span>29</span></span>
+        </div>
+        <label class="warranty-row" style="display:block; margin-top:8px;">
+          <input type="checkbox" checked /> Extended Warranty Protection <span><span>₹</span><span>1,299</span></span>
+        </label>
+        <div class="p-total" style="font-size:18px; margin-top:12px;">
+          <strong>Total Payable</strong> <strong><span>₹</span><span>16,327</span></strong>
+        </div>
+      </section>
+    </main>
+  `,
+
+  // 10. BookMyShow / District-style movie ticket checkout with Tickets, Convenience fees ₹70.80,
+  //     pre-ticked BookASmile ₹2 charity checkbox, and Amount Payable.
+  movieTickets: `
+    <main class="bms-checkout" style="max-width:560px; margin:20px auto; background:#ffffff;">
+      <h1>Booking Summary</h1>
+      <section class="ticket-summary" style="padding:14px; border:1px solid #e2e8f0;">
+        <div class="t-row"><span>GOLD - M12, M13 (2 Tickets)</span> <span>₹560.00</span></div>
+        <div class="t-row"><span>Convenience fees</span> <span>₹70.80</span></div>
+        <label class="charity-row" style="display:block; margin-top:8px;">
+          <input type="checkbox" checked /> Contribution to BookASmile ₹2
+        </label>
+        <div class="t-total" style="font-size:18px; margin-top:12px;">
+          <strong>Amount Payable</strong> <strong>₹632.80</strong>
+        </div>
+      </section>
+    </main>
+  `,
+
+  // 11. MakeMyTrip / Goibibo-style booking upsell with decoy Total Savings ₹1,200, pre-ticked
+  //     Zero Cancellation ₹499, faint Convenience Fee ₹399, confirm-shaming link, and Total Payable.
+  travelUpsell: `
+    <main class="mmt-checkout" style="max-width:680px; margin:20px auto; background:#ffffff;">
+      <h1>DEL → BOM · Complete Your Booking</h1>
+      <aside class="fare-box" style="border:1px solid #e2e8f0; padding:16px; background:#ffffff;">
+        <div class="savings-pill" style="background:#ecfdf5; color:#047857; padding:8px; margin-bottom:10px;">
+          Total Savings ₹1,200
+        </div>
+        <div class="fare-lines">
+          <div class="f-row"><span>Base Fare (1 Adult)</span> <span>₹5,200</span></div>
+          <div class="f-row"><span>Taxes &amp; Surcharges</span> <span>₹850</span></div>
+          <div class="f-row" style="font-size:9px; color:#b0b8c4; background:#ffffff;">
+            <span>Convenience Fee</span> <span>₹399</span>
+          </div>
+          <label class="upsell-opt" style="display:block; margin-top:8px;">
+            <input type="checkbox" checked /> Zero Cancellation — Get 100% refund on cancellation ₹499
+          </label>
+          <div class="f-total" style="font-size:18px; margin-top:12px;">
+            <strong>Total Payable</strong> <strong>₹6,948</strong>
+          </div>
+        </div>
+        <p style="margin-top:10px;">
+          <a href="#decline-zero-cancel">No, I will risk losing my money</a>
+        </p>
+      </aside>
+    </main>
+  `,
+
+  // 12. Zepto / Blinkit-style quick-commerce bill with Item Total ₹200, Handling Charge ₹9,
+  //     Small Cart Fee ₹20, Rain Surge ₹25, pre-ticked Delivery Partner Tip ₹30, "To Pay ₹284",
+  //     and multi-node "Delivering to Home" address with PIN.
+  quickCommerce: `
+    <main class="qc-checkout" style="max-width:560px; margin:20px auto; background:#ffffff;">
+      <h1>Cart &amp; Bill Summary</h1>
+      <div id="qc-addr-card" style="padding:10px; border:1px solid #cbd5e1; margin-bottom:12px;">
+        <div><strong>Delivering to Home</strong></div>
+        <div>Meera Krishnan</div>
+        <div>12B, 3rd Cross, HSR Layout, Bengaluru 560102</div>
+      </div>
+      <section class="bill-card" style="padding:14px; border:1px solid #e2e8f0;">
+        <div class="b-row"><span>Item Total</span> <span>₹200</span></div>
+        <div class="b-row"><span>Handling Charge</span> <span>₹9</span></div>
+        <div class="b-row"><span>Small Cart Fee</span> <span>₹20</span></div>
+        <div class="b-row"><span>Rain Surge</span> <span>₹25</span></div>
+        <label class="tip-row" style="display:block; margin-top:8px;">
+          <input type="checkbox" checked /> Delivery Partner Tip ₹30
+        </label>
+        <div class="to-pay-row" style="font-size:18px; margin-top:12px;">
+          <strong>To Pay</strong> <strong>₹284</strong>
+        </div>
+      </section>
+    </main>
+  `,
 };
 
 function overlaps(a, b) {
@@ -295,5 +424,126 @@ test("real-world Indian checkout & booking HTML fixtures", { skip: skipReason(),
     assert.equal(page.page_type, "checkout");
     assert.deepEqual(amounts(page), ["₹1,299", "₹49"]);
     assert.equal(page.displayed_total, "₹1,348");
+  });
+
+  await t.test("8. Amazon.in-style Order Summary extracts promo discount, pre-ticked Prime trial, Order Total, and masks address + mobile card", async () => {
+    const { page, extra: cardRect } = await inspect(
+      "amazonOrderSummary",
+      "(() => { const r = document.getElementById('amazon-addr-card').getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()"
+    );
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹2,349.00");
+    assert.deepEqual(amounts(page), ["₹2,160.00", "₹40.00", "-₹150.00", "₹299.00"]);
+
+    const primeLine = page.lines.find((l) => l.optional && /prime/i.test(l.label));
+    assert.ok(primeLine, "optional Prime trial line extracted");
+    assert.equal(primeLine.amount, "₹299.00");
+    assert.equal(primeLine.period, "monthly");
+    const primeCtrl = page.controls.find((c) => c.id === primeLine.control_id);
+    assert.equal(primeCtrl.checked, true, "pre-ticked Prime trial reported checked");
+
+    const outbound = sent(page);
+    for (const secret of ["Rohan", "Kulkarni", "Flat 7B", "Skyline", "Baner", "Pune", "411045", "98220", "44112"]) {
+      assert.equal(outbound.includes(secret), false, `Amazon address/mobile secret "${secret}" must not leak`);
+    }
+    assert.ok(
+      page.private_regions.some((region) => region.pattern === "address" && overlaps(region, cardRect)),
+      "Amazon delivery address + mobile card must be covered by private_regions"
+    );
+  });
+
+  await t.test("9. Flipkart-style checkout parses split spans, faint 9px Protect Promise Fee, pre-ticked Extended Warranty, and masks saved-address radio card", async () => {
+    const { page, extra: cardRect } = await inspect(
+      "flipkartCheckout",
+      "(() => { const r = document.getElementById('flipkart-addr-card').getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()"
+    );
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹16,327");
+    assert.deepEqual(amounts(page), ["₹14,999", "₹29", "₹1,299"]);
+
+    const feeLine = page.lines.find((l) => /protect promise fee/i.test(l.label));
+    assert.ok(feeLine, "Protect Promise Fee line extracted");
+    const feeCtrl = page.controls.find((c) => c.id === feeLine.control_id);
+    assert.ok(feeCtrl && feeCtrl.font_px <= 10, "Protect Promise Fee font_px <= 10");
+    assert.ok(feeCtrl && feeCtrl.contrast < 3, "Protect Promise Fee contrast < 3");
+
+    const warrantyLine = page.lines.find((l) => l.optional && /extended warranty/i.test(l.label));
+    assert.ok(warrantyLine, "optional Extended Warranty line extracted");
+    assert.equal(warrantyLine.amount, "₹1,299");
+    const warrantyCtrl = page.controls.find((c) => c.id === warrantyLine.control_id);
+    assert.equal(warrantyCtrl.checked, true, "pre-ticked Extended Warranty reported checked");
+
+    const outbound = sent(page);
+    for (const secret of ["Karthik", "Subramanian", "98401", "77234", "Anna Salai", "Chennai", "600017"]) {
+      assert.equal(outbound.includes(secret), false, `Flipkart saved-address secret "${secret}" must not leak`);
+    }
+    assert.ok(
+      page.private_regions.some((region) => overlaps(region, cardRect)),
+      "Flipkart saved-address radio card must be covered by private_regions"
+    );
+  });
+
+  await t.test("10. BookMyShow / District movie checkout extracts Tickets, Convenience fees ₹70.80, pre-ticked BookASmile ₹2, and Amount Payable", async () => {
+    const { page } = await inspect("movieTickets");
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹632.80");
+    assert.deepEqual(amounts(page), ["₹560.00", "₹70.80", "₹2"]);
+
+    const feeLine = page.lines.find((l) => !l.optional && /convenience fees/i.test(l.label));
+    assert.ok(feeLine, "Convenience fees line extracted");
+    assert.equal(feeLine.amount, "₹70.80");
+
+    const charityLine = page.lines.find((l) => l.optional && /bookasmile/i.test(l.label));
+    assert.ok(charityLine, "optional BookASmile charity line extracted");
+    assert.equal(charityLine.amount, "₹2");
+    const charityCtrl = page.controls.find((c) => c.id === charityLine.control_id);
+    assert.equal(charityCtrl.checked, true, "pre-ticked BookASmile checkbox reported checked");
+  });
+
+  await t.test("11. MakeMyTrip / Goibibo upsell ignores decoy Total Savings ₹1,200 and extracts Zero Cancellation, faint fee, and confirm-shaming link", async () => {
+    const { page } = await inspect("travelUpsell");
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹6,948", "must pick Total Payable, not decoy 'Total Savings ₹1,200'");
+    assert.deepEqual(amounts(page), ["₹5,200", "₹850", "₹399", "₹499"]);
+
+    const feeLine = page.lines.find((l) => /convenience fee/i.test(l.label));
+    assert.ok(feeLine, "Convenience Fee line extracted");
+    const feeCtrl = page.controls.find((c) => c.id === feeLine.control_id);
+    assert.ok(feeCtrl && feeCtrl.font_px <= 10, "Convenience Fee font_px <= 10");
+    assert.ok(feeCtrl && feeCtrl.contrast < 3, "Convenience Fee contrast < 3");
+
+    const zcLine = page.lines.find((l) => l.optional && /zero cancellation/i.test(l.label));
+    assert.ok(zcLine, "optional Zero Cancellation line extracted");
+    assert.equal(zcLine.amount, "₹499");
+    const zcCtrl = page.controls.find((c) => c.id === zcLine.control_id);
+    assert.equal(zcCtrl.checked, true, "pre-ticked Zero Cancellation checkbox reported checked");
+
+    const shaming = page.controls.find((c) => c.kind === "link" && /No, I will risk losing my money/i.test(c.text));
+    assert.ok(shaming, "confirm-shaming decline link extracted");
+  });
+
+  await t.test("12. Zepto / Blinkit quick-commerce bill recognizes 'To Pay ₹284' over 'Item Total ₹200', extracts all fees + tip, and masks multi-node home address", async () => {
+    const { page, extra: cardRect } = await inspect(
+      "quickCommerce",
+      "(() => { const r = document.getElementById('qc-addr-card').getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()"
+    );
+    assert.equal(page.page_type, "checkout");
+    assert.equal(page.displayed_total, "₹284", "must pick 'To Pay ₹284', not 'Item Total ₹200'");
+    assert.deepEqual(amounts(page), ["₹200", "₹9", "₹20", "₹25", "₹30"]);
+
+    const tipLine = page.lines.find((l) => l.optional && /delivery partner tip/i.test(l.label));
+    assert.ok(tipLine, "optional Delivery Partner Tip line extracted");
+    assert.equal(tipLine.amount, "₹30");
+    const tipCtrl = page.controls.find((c) => c.id === tipLine.control_id);
+    assert.equal(tipCtrl.checked, true, "pre-ticked Delivery Partner Tip reported checked");
+
+    const outbound = sent(page);
+    for (const secret of ["Meera", "Krishnan", "12B", "3rd Cross", "HSR Layout", "Bengaluru", "560102"]) {
+      assert.equal(outbound.includes(secret), false, `quick-commerce address secret "${secret}" must not leak`);
+    }
+    assert.ok(
+      page.private_regions.some((region) => region.pattern === "address" && overlaps(region, cardRect)),
+      "multi-node 'Delivering to Home' address card must be covered by private_regions"
+    );
   });
 });

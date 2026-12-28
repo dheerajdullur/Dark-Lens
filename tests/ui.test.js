@@ -1075,7 +1075,7 @@ test("demo-sandbox.html loads demo-sandbox-engine.js before boot, and boot injec
   // Immediate file:// protocol guard
   assert.ok(bootJs.includes('window.location.protocol === "file:"'), "boot checks file:// protocol");
   assert.ok(
-    bootJs.includes("Run npm run preview (or python -m http.server 8000)"),
+    bootJs.includes("Run npm run preview (or python -m http.server 8081)"),
     "boot explains HTTP preview command for file://",
   );
 
@@ -1361,5 +1361,119 @@ test("assets/icons/* exist with valid PNG signatures and exact dimensions", () =
     assert.deepEqual(buf.subarray(0, 8), PNG_SIG, `icon${sz}.png has valid PNG signature`);
     assert.equal(buf.readUInt32BE(16), sz, `icon${sz}.png width === ${sz}`);
     assert.equal(buf.readUInt32BE(20), sz, `icon${sz}.png height === ${sz}`);
+  }
+});
+
+test("UI polish regressions: Open settings on backend errors, clean-scan export, no empty quote, no false NO CHANGE discount note, clear() on start", async () => {
+  const { ctx, document, downloads, cleanup } = createDomSandbox();
+  try {
+    const mountEl = document.createElement("div");
+    let optionsOpened = 0;
+    let clearedCount = 0;
+    const adapters = createLiveAdapters(ctx, {
+      pageReader: {
+        clear() {
+          clearedCount += 1;
+        },
+      },
+      analyzerClient: {
+        async analyze() {
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_q",
+            document_id: "doc_1",
+            revision: 1,
+            offer_ref: "doc_1",
+            mode: "cloud-deep-scan",
+            model_label: "Deterministic checks",
+            siteLabel: "shop.example.in",
+            pageTitle: "Sale Page",
+            coverage: ["visible_dom"],
+            limitations: [],
+            deadline_assessment: "CONTRADICTED",
+            money: null,
+            findings: [
+              {
+                id: "f1",
+                type: "false_urgency",
+                title: "Countdown contradicted",
+                summary: "Price did not change.",
+                categories: ["deadline_shift"],
+                control_id: null,
+                evidence_ids: [],
+                counterevidence_ids: [],
+                observed_quote: "",
+                assessment: "CONTRADICTED",
+                verification: "VERIFIED",
+                impact: "high",
+                missing: [],
+                action_label: null,
+                message_key: null,
+              },
+            ],
+          };
+        },
+      },
+      comparisonProvider: {
+        async getCheckoutRecheck() {
+          return {
+            id: "recheck",
+            label: "Checkout total recheck",
+            badge: "NO CHANGE",
+            userAction: "Total is still ₹1,447.",
+            before: { label: "Before", total_paise: 144700, lines: [], renewal_paise: 0 },
+            after: { label: "After", total_paise: 144700, lines: [], renewal_paise: 0 },
+            predicted_reduction_paise: 39900,
+            observed_reduction_paise: 0,
+            coupled_discount_delta_paise: -39900,
+            three_year_note: "No total change observed yet.",
+            caveat: "Observed before payment.",
+          };
+        },
+      },
+    });
+
+    const controller = ctx.DarkLensApp.createController({
+      mountEl,
+      adapters,
+      onOpenOptions: () => {
+        optionsOpened += 1;
+      },
+    });
+    await controller.init();
+
+    // 1. Results screen omits empty blockquote when observed_quote is ""
+    await controller.actions.goToScreen("results");
+    assert.equal(mountEl.findAll((n) => n.tagName === "BLOCKQUOTE").length, 0, "empty quote must not render empty blockquote");
+
+    // 2. Before & After NO CHANGE never renders "discount dropped"
+    await controller.actions.openBeforeAfter("checkout", "standard");
+    assert.equal(mountEl.textContent.includes("discount dropped"), false, "NO CHANGE must not show discount dropped warning");
+
+    // 3. Nothing Found renders Export JSON & Printable HTML for completed clean scans
+    await controller.actions.openEmptySample();
+    const jsonBtn = mountEl.findButton("Export JSON");
+    const htmlBtn = mountEl.findButton("Printable HTML");
+    assert.ok(jsonBtn && htmlBtn, "completed clean scan renders export buttons");
+    jsonBtn.click();
+    assert.equal(downloads.length, 1);
+
+    // 4. Backend error renders direct Open settings button when onOpenOptions is wired
+    await controller.actions.openError("network");
+    const settingsBtn = mountEl.findButton("Open settings");
+    assert.ok(settingsBtn, "backend error renders Open settings recovery button");
+    settingsBtn.click();
+    assert.equal(optionsOpened, 1);
+
+    // 5. Loading screen progressbar has accessible aria-label
+    await controller.actions.goToScreen("loading");
+    const pb = mountEl.findAll((n) => n.getAttribute("role") === "progressbar")[0];
+    assert.ok(pb && pb.getAttribute("aria-label"), "progressbar must expose an aria-label");
+
+    // 6. Returning to Start clears active page highlights
+    await controller.actions.goToScreen("start");
+    assert.equal(clearedCount, 1, "goToScreen('start') calls pageReader.clear()");
+  } finally {
+    cleanup();
   }
 });

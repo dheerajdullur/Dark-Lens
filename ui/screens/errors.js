@@ -119,6 +119,18 @@
                   }
                 },
               }),
+              typeof actions.openOptions === "function" &&
+              (err.code === "BACKEND_UNAUTHORIZED" ||
+                err.code === "BACKEND_UNREACHABLE" ||
+                err.code === "BACKEND_TIMEOUT_8S" ||
+                err.code === "BACKEND_RATE_LIMITED")
+                ? el("button", {
+                    type: "button",
+                    className: "dl-btn dl-btn-secondary",
+                    text: "Open settings",
+                    onclick: () => actions.openOptions(),
+                  })
+                : null,
               el("button", {
                 type: "button",
                 className: "dl-btn dl-btn-ghost",

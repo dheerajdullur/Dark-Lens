@@ -59,6 +59,11 @@
         clearInterval(stepTimer);
         stepTimer = null;
       }
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      state.toast = null;
       if (activeAbort) {
         activeAbort.abort();
         activeAbort = null;
@@ -241,6 +246,9 @@
 
         try {
           if (state.screen === SCREENS.START) {
+            if (adapters.pageReader && typeof adapters.pageReader.clear === "function") {
+              Promise.resolve(adapters.pageReader.clear()).catch(() => {});
+            }
             // A fresh look at the active tab: new context, and nothing left over from the last page.
             state.context = await adapters.pageReader.getContext();
             state.preview = null;

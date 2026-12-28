@@ -18,9 +18,9 @@
   }
 
   const MAX_SENSITIVE_CONTAINER_TEXT = 220;
-  const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b/i;
+  const TOTAL_LABEL_RE = /\b(?:grand\s+)?total\b|\bamount\s+due\b|\bamount\s+payable\b|\byou\s+pay\b|\bto\s+pay\b/i;
   const NON_TOTAL_RE = /\b(?:total\s+(?:savings?|discounts?|items?|mrp(?:\s+price)?)|you\s+save|saved?\s+in\s+total)\b/i;
-  const SUBTOTAL_RE = /\bsub\s*-?\s*total\b/i;
+  const SUBTOTAL_RE = /\b(?:sub\s*-?\s*total|items?\s+total)\b/i;
   const SENSITIVE_CONTAINER_SELECTOR = "label, [role=radio], address, p, div, li, section";
   const SEMANTIC_ADDRESS_CONTAINER_SELECTOR = "label, [role=radio], address";
   const EXPLICIT_ADDRESS_HEADING_RE = /\b(?:deliver(?:y|ing)?\s+(?:to|address)|shipping\s+address|billing\s+address)\b/i;
@@ -126,11 +126,17 @@
       (/** @type {Element} */ el) => el !== document.body && ctx.isVisible(el)
     );
     /** @type {WeakMap<Element, string>} */ const candidatePattern = new WeakMap();
+    /** @type {WeakSet<Element>} */ const candidateAddress = new WeakSet();
     for (const el of candidates) {
       const clean = P.cleanText(ctx.textOf(el));
       if (clean && clean.length <= MAX_SENSITIVE_CONTAINER_TEXT) {
         const pattern = P.sensitiveKind(clean);
-        if (pattern) candidatePattern.set(el, pattern);
+        if (pattern) {
+          candidatePattern.set(el, pattern);
+          if (pattern === "address" || P.maskSensitiveText(clean).startsWith("[hidden address]")) {
+            candidateAddress.add(el);
+          }
+        }
       }
     }
 
@@ -147,6 +153,7 @@
       if (matchedInside.length === insideNodes.length) continue;
 
       const isSemantic = el.matches(SEMANTIC_ADDRESS_CONTAINER_SELECTOR);
+      const isAddressCard = candidateAddress.has(el);
       const matchingDescendant = candidates.some((other) => other !== el && candidatePattern.has(other) && ctx.holds(el, other));
 
       let shouldPromote = false;
@@ -157,22 +164,27 @@
         shouldPromote = !hasNestedSemantic;
       } else if (!matchingDescendant) {
         // Minimal block container: split PII/address or address block with uncovered sibling inline text (e.g. name).
-        shouldPromote = matchedInside.length === 0 || pattern === "address";
-      } else if (pattern === "address") {
-        // Multi-line address card wrapped in a div with an explicit "Deliver to:" / "Shipping address" heading.
+        shouldPromote = matchedInside.length === 0 || isAddressCard;
+      } else if (isAddressCard) {
+        // Multi-line address card wrapped in a div/section with an explicit "Delivering to" / "Shipping address" heading
+        // (including delivery cards that also print a phone number alongside the street and PIN).
+        const hasSemanticDescendant = candidates.some(
+          (other) => other !== el && other.matches(SEMANTIC_ADDRESS_CONTAINER_SELECTOR) && candidatePattern.has(other) && ctx.holds(el, other)
+        );
         const uncoveredHasHeading = insideNodes.some((item) => !matchedNodes.has(item.node) && EXPLICIT_ADDRESS_HEADING_RE.test(item.node.data));
         const childHasHeading = candidates.some(
-          (other) => other !== el && ctx.holds(el, other) && candidatePattern.get(other) === "address" && EXPLICIT_ADDRESS_HEADING_RE.test(P.cleanText(ctx.textOf(other)))
+          (other) => other !== el && ctx.holds(el, other) && candidateAddress.has(other) && EXPLICIT_ADDRESS_HEADING_RE.test(P.cleanText(ctx.textOf(other)))
         );
-        shouldPromote = uncoveredHasHeading && !childHasHeading;
+        shouldPromote = !hasSemanticDescendant && uncoveredHasHeading && !childHasHeading;
       }
       if (!shouldPromote) continue;
 
+      const regionPattern = isAddressCard ? "address" : pattern;
       // Deduplicate any child text-node rects already inside this promoted container.
       textRegions = textRegions.filter((region) => !region._el || !ctx.holds(el, region._el));
       textRegions.push({
         x: rect.left, y: rect.top, width: rect.width, height: rect.height,
-        kind: "text", label: LABELS[pattern], pattern, toggleable: true, _el: el
+        kind: "text", label: LABELS[regionPattern], pattern: regionPattern, toggleable: true, _el: el
       });
       promotedContainers.push(el);
     }

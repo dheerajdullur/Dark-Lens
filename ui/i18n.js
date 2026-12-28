@@ -13,7 +13,7 @@
       appSub: "Offer & Checkout Check · Beta",
       mockBanner: "Mock / Sample Data — no backend required",
       reviewBtn: "Review this offer",
-      privacyNote: "Checkouts show a masked preview before sending. Sale pages send the price, the countdown and the page's visible text, no picture.",
+      privacyNote: "Checkouts show a masked preview before sending. Sale pages send only the price, countdown, and timestamp — no picture or page text.",
       startTitle: "Check before you buy",
       startBody:
         "See what is pressuring you to act, review masked info before any cloud check, and verify checkout changes after you choose.",

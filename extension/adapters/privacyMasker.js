@@ -113,10 +113,10 @@
         optional: text,
         enabled: !shown,
         boxPercent: {
-          x: (region.x / viewport.width) * 100,
-          y: (region.y / viewport.height) * 100,
-          w: (region.width / viewport.width) * 100,
-          h: (region.height / viewport.height) * 100
+          x: (region.x / Math.max(viewport.width || 0, 1)) * 100,
+          y: (region.y / Math.max(viewport.height || 0, 1)) * 100,
+          w: (region.width / Math.max(viewport.width || 0, 1)) * 100,
+          h: (region.height / Math.max(viewport.height || 0, 1)) * 100
         }
       };
     }
@@ -126,7 +126,6 @@
       const signal = options && options.signal;
       checkAborted(signal);
       const page = session.page;
-      // A sale page sends no picture, so none is taken.
       // A sale page sends no picture, so none is taken and nothing is measured.
       const sale = Boolean(page && page.page_type === "sale");
       const image = sale ? null : await maskedImage(signal);

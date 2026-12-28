@@ -977,3 +977,31 @@ def test_real_fastapi_e2e_mock_backend_modes_and_cli() -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=5.0)
+
+
+def test_security_headers_and_retry_after_on_429() -> None:
+    from backend.ratelimit import InMemoryRateLimiter
+
+    isolated = TestClient(create_app(rate_limit=1, rate_limiter=InMemoryRateLimiter()))
+    health = isolated.get("/healthz")
+    assert health.headers.get("x-content-type-options") == "nosniff"
+    assert health.headers.get("cache-control") == "no-store"
+
+    ready = isolated.get("/readyz")
+    assert ready.headers.get("x-content-type-options") == "nosniff"
+    assert ready.headers.get("cache-control") == "no-store"
+
+    first = isolated.post("/analyze", json=SALE, headers={"Origin": EXTENSION_ORIGIN})
+    assert first.status_code == 200
+    assert first.headers.get("x-content-type-options") == "nosniff"
+    assert first.headers.get("cache-control") == "no-store"
+
+    throttled = isolated.post("/analyze", json=SALE, headers={"Origin": EXTENSION_ORIGIN})
+    assert throttled.status_code == 429
+    assert throttled.headers.get("retry-after") == "60"
+    assert throttled.headers.get("x-content-type-options") == "nosniff"
+    assert throttled.headers.get("cache-control") == "no-store"
+    assert throttled.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+    exposed = (throttled.headers.get("access-control-expose-headers") or "").lower()
+    assert "retry-after" in exposed
+    assert "x-request-id" in exposed

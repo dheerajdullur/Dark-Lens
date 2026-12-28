@@ -40,6 +40,7 @@
             {
               className: "dl-progress-track",
               role: "progressbar",
+              "aria-label": "Scan progress",
               "aria-valuemin": "0",
               "aria-valuemax": "100",
               "aria-valuenow": String(pct),

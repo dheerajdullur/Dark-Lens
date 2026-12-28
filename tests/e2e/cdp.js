@@ -71,7 +71,16 @@ function buildChromeCandidates() {
   }
 
   // Platform fallbacks when Chrome for Testing is not installed locally.
-  if (process.platform === "darwin") {
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+    const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+    const localAppData = process.env.LOCALAPPDATA || "";
+    pushUnique(path.join(programFiles, "Google", "Chrome", "Application", "chrome.exe"));
+    pushUnique(path.join(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"));
+    if (localAppData) {
+      pushUnique(path.join(localAppData, "Google", "Chrome", "Application", "chrome.exe"));
+    }
+  } else if (process.platform === "darwin") {
     pushUnique("/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
     pushUnique("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
     pushUnique("/Applications/Chromium.app/Contents/MacOS/Chromium");

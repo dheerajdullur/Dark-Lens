@@ -259,11 +259,14 @@
         style: { marginTop: "4px", color: "var(--dl-ink)" },
         text: cmp.userAction,
       }),
-      cmp.coupled_discount_delta_paise
+      !isZeroOrEmpty && !isIncrease && cmp.coupled_discount_delta_paise
         ? el("p", {
             className: "dl-subtitle",
             style: { marginTop: "4px", fontWeight: "600", color: "var(--dl-warn-text)" },
-            text: `Predicted ${formatINR(cmp.predicted_reduction_paise)} → Observed ${formatINR(cmp.observed_reduction_paise)} (${formatINR(cmp.coupled_discount_delta_paise)} discount dropped).`,
+            text:
+              cmp.coupled_discount_delta_paise < 0
+                ? `Predicted ${formatINR(cmp.predicted_reduction_paise)} → Observed ${formatINR(cmp.observed_reduction_paise)} (${formatINR(cmp.coupled_discount_delta_paise)} discount dropped).`
+                : `Predicted ${formatINR(cmp.predicted_reduction_paise)} → Observed ${formatINR(cmp.observed_reduction_paise)} (+${formatINR(cmp.coupled_discount_delta_paise)} extra saving).`,
           })
         : null,
       el("p", {
