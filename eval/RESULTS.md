@@ -84,3 +84,15 @@ python -m eval.run --offline --markdown-out eval/RESULTS.md
 # Live Gemini benchmark (requires GEMINI_API_KEY):
 python -m eval.run --repeat 5 --markdown-out eval/RESULTS.md
 ```
+
+## Independent scarcity test
+
+Run `python -m eval.external_scarcity` with Python 3.12+ and Node 22+. The command fetches a checksum-pinned CSV from [Mathur et al., Dark Patterns at Scale](https://github.com/aruneshmathur/dark-patterns/tree/f458f19c4814419acd691f2842d7e1123f14097c). For an offline run, pass the path to that exact CSV as the last argument. The script prints aggregate metrics only.
+
+Each distinct nonempty message becomes one text control passed to the extension's unmodified `pageReader.localFindings`. We collapse whitespace and case, remove duplicates and exclude one message with conflicting binary labels. Low-stock and high-demand messages count as positives. Other labeled patterns serve as negatives.
+
+| Messages | True positives | False positives | False negatives | True negatives | Precision | Recall |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,090 | 198 | 27 | 151 | 714 | 88.0% | 56.7% |
+
+The study collected historical shopping-site copy. Its other pattern types may also mention scarcity. This test measures agreement with the study labels for isolated text. It cannot estimate false alarms on clean pages, extraction accuracy, or performance on current Indian checkouts. No Gemini calls or live merchant sessions are involved.

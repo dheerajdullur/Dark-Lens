@@ -269,17 +269,27 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
 
   /* The panel must fit its width without sideways scrolling, and no visible text smaller than 11 px. */
   async function assertReadable(label) {
-    const layout = await panel.evaluate(`(() => {
-      const root = document.documentElement;
-      let smallest = 99;
-      for (const node of document.querySelectorAll("#dl-panel-root *")) {
-        if (!node.childNodes.length || [...node.childNodes].every((child) => child.nodeType !== 3 || !child.textContent.trim())) { continue; }
-        const style = getComputedStyle(node);
-        if (style.display === "none" || style.visibility === "hidden" || node.getBoundingClientRect().width === 0) { continue; }
-        smallest = Math.min(smallest, parseFloat(style.fontSize));
-      }
-      return { clientWidth: root.clientWidth, scrollWidth: root.scrollWidth, smallest };
-    })()`);
+    // A CDP target can already contain text while Chrome is still animating its viewport.
+    // Require three consecutive rendered samples. Never retry a failed readability assertion.
+    let previousWidth = 0;
+    let stableSamples = 0;
+    const layout = await waitFor(async () => {
+      const sample = await panel.evaluate(`(() => {
+        const root = document.documentElement;
+        let smallest = 99;
+        for (const node of document.querySelectorAll("#dl-panel-root *")) {
+          if (!node.childNodes.length || [...node.childNodes].every((child) => child.nodeType !== 3 || !child.textContent.trim())) { continue; }
+          const style = getComputedStyle(node);
+          if (style.display === "none" || style.visibility === "hidden" || node.getBoundingClientRect().width === 0) { continue; }
+          smallest = Math.min(smallest, parseFloat(style.fontSize));
+        }
+        return { clientWidth: root.clientWidth, scrollWidth: root.scrollWidth, smallest };
+      })()`);
+      const drawn = sample.clientWidth > 0 && sample.smallest !== 99;
+      stableSamples = drawn ? (previousWidth === sample.clientWidth ? stableSamples + 1 : 1) : 0;
+      previousWidth = sample.clientWidth;
+      return stableSamples >= 3 && sample;
+    }, { interval: 120, timeout: 10000, what: label + ": visible text and stable, nonzero panel width" });
     assert.ok(layout.scrollWidth <= layout.clientWidth + 1, label + ": the panel fits its width (" + layout.scrollWidth + " > " + layout.clientWidth + ")");
     assert.ok(layout.smallest >= 11, label + ": smallest text " + layout.smallest + " px");
     return layout.clientWidth;
@@ -399,9 +409,8 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     panel = await browser.attach(panelTarget.targetId, "page");
     await browser.closeTab(opener.targetId);
     await waitPanel(START);
-    // Let the window finish resizing around the newly opened panel, so a picture and its measurements agree.
-    await sleep(1200);
     const panelWidth = await assertReadable("start");
+    assert.ok(panelWidth >= 320 && panelWidth <= 480, "expected Chrome's default panel width, got " + panelWidth + " px");
     await shot("01-start");
 
     // ---- Phase 2: the checkout, masked picture, Gemini's findings ----
@@ -684,7 +693,6 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     assert.equal(sale.previous.tab_hidden, false);
     await shot("19-panel-reopened");
 
-    assert.equal(panelWidth >= 320 && panelWidth <= 480, true, "the side panel has Chrome's default width (" + panelWidth + " px)");
   } catch (err) {
     if (process.env.DARKLENS_E2E_DEBUG) {
       console.error("targets:", (await browser.targets()).map((t) => t.type + " " + t.url).join(" | "));

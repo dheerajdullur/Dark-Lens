@@ -1,0 +1,25 @@
+name: Checkout feedback
+description: Report an incorrect warning, missed issue or inaccurate total with invented details.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Use invented prices and labels. Leave out merchant links, screenshots, reports, contact details, credentials, order IDs and payment details.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Which mode did you use?
+      options:
+        - Offline
+        - Backend
+        - Public demo
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: What did you expect and what happened?
+      description: Include the extension and Chrome versions if known. Describe a minimal example with fictional data.
+      placeholder: An unchecked ₹20 add-on appeared in the total for a ₹100 item. I expected ₹100 and saw ₹120.
+    validations:
+      required: true
