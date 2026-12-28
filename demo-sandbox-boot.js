@@ -296,16 +296,29 @@
           const page = session.page;
           if (!page) throw Object.assign(new Error("Read the page first."), { kind: ERROR_KINDS.PERMISSION });
           const sale = page.page_type === "sale";
+          const saleFacts = sale
+            ? [
+                page.price ? `Price: ${page.price}` : null,
+                page.timer_seconds > 0
+                  ? `Countdown: ${P.formatDuration(page.timer_seconds)}`
+                  : page.has_timer
+                    ? "Countdown: 00:00 (ended)"
+                    : null,
+                "No screenshot or page text",
+              ].filter(Boolean)
+            : Engine.keptVisible(page);
           return {
             summary: Object.assign({}, session.scan || {}, {
               imageDataUrl: sale ? null : Engine.renderMaskedCanvas(iframe, page, session.regions),
               pageType: page.page_type,
-              cropMeta: `Live masked preview · ${page.viewport.width} × ${page.viewport.height} · painted over locally`,
-              allowlistedControls: page.controls.length,
-              excludedInputs: session.regions.filter((r) => r.kind !== "text").length,
+              cropMeta: sale
+                ? "No screenshot captured on countdown pages · price, timer, and timestamp only"
+                : `Live masked preview · ${page.viewport.width} × ${page.viewport.height} · painted over locally`,
+              allowlistedControls: sale ? 0 : page.controls.length,
+              excludedInputs: sale ? 0 : session.regions.filter((r) => r.kind !== "text").length,
               apiDisclosure:
                 "Sandbox mode: nothing leaves your browser. Deterministic paise & timer checks run live here alongside recorded Gemini wording replay.",
-              keptVisible: Engine.keptVisible(page),
+              keptVisible: saleFacts,
             }),
             fields: sale ? [] : session.regions.map((r) => Engine.fieldOf(r, page.viewport)),
           };

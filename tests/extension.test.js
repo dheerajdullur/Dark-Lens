@@ -566,6 +566,7 @@ test("extract.js: NON_TOTAL_RE, multi-amount lines, intro rates, offer ended, ar
 
     const sandbox = {
       Node,
+      URL,
       HTMLElement: MockEl,
       document: doc,
       window: { innerWidth: 1200, innerHeight: 800 },
@@ -989,6 +990,7 @@ test("domWalk.js + extract.js: CSS ::before currency symbols (₹, \\20b9, \\u20
     let beforeLookups = 0;
     const sandbox = {
       Node,
+      URL,
       HTMLElement: MockEl,
       document: doc,
       window: { innerWidth: 1200, innerHeight: 800 },
@@ -1282,4 +1284,150 @@ test("verify.js loads standalone via CommonJS fallback, exposes all deterministi
   const sbVerifyIdx = sandboxHtml.indexOf('./extension/core/verify.js');
   const sbPayloadIdx = sandboxHtml.indexOf('./extension/core/payload.js');
   assert.ok(sbParseIdx !== -1 && sbVerifyIdx > sbParseIdx && sbVerifyIdx < sbPayloadIdx, "demo-sandbox.html loads verify.js right after parse.js");
+});
+
+test("extract.js ignores page-supplied Demo time on live shopping origins while preserving it on local/sandbox demo origins", () => {
+  function runSaleAt(href) {
+    const Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+    class MockText {
+      constructor(data) {
+        this.nodeType = Node.TEXT_NODE;
+        this.data = data;
+        this.parentElement = null;
+        this.childNodes = [];
+        this.isConnected = true;
+        this._rect = { left: 10, top: 10, right: 190, bottom: 28, width: 180, height: 18 };
+      }
+    }
+    class MockEl {
+      constructor(tag, children = []) {
+        this.nodeType = Node.ELEMENT_NODE;
+        this.tagName = tag.toUpperCase();
+        this.children = [];
+        this.childNodes = [];
+        this.parentElement = null;
+        this.isConnected = true;
+        this._rect = { left: 10, top: 10, right: 230, bottom: 34, width: 220, height: 24 };
+        this._style = {
+          display: "block",
+          visibility: "visible",
+          opacity: "1",
+          fontSize: "16px",
+          color: "rgb(15, 23, 42)",
+          backgroundColor: "rgb(255, 255, 255)",
+          textDecorationLine: "none"
+        };
+        for (const c of children) {
+          const child = typeof c === "string" ? new MockText(c) : c;
+          child.parentElement = this;
+          this.childNodes.push(child);
+          if (child.nodeType === Node.ELEMENT_NODE) this.children.push(child);
+        }
+      }
+      getRootNode() {
+        return doc;
+      }
+      closest() {
+        return null;
+      }
+      get textContent() {
+        return this.childNodes.map((c) => (c.nodeType === Node.TEXT_NODE ? c.data : c.textContent)).join("");
+      }
+      get parentNode() {
+        return this.parentElement;
+      }
+      get firstChild() {
+        return this.childNodes[0] || null;
+      }
+      get nextSibling() {
+        if (!this.parentElement) return null;
+        const siblings = this.parentElement.childNodes;
+        return siblings[siblings.indexOf(this) + 1] || null;
+      }
+      get previousElementSibling() {
+        return null;
+      }
+      getAttribute() {
+        return null;
+      }
+      matches() {
+        return false;
+      }
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      }
+      getBoundingClientRect() {
+        return this._rect;
+      }
+      compareDocumentPosition() {
+        return 4;
+      }
+      querySelectorAll() {
+        return [];
+      }
+    }
+    const body = new MockEl("body", [
+      new MockEl("p", ["Demo time: 01:02:03"]),
+      new MockEl("p", ["Flash sale ends in ", new MockEl("span", ["14:59"])]),
+      new MockEl("p", ["₹499"])
+    ]);
+    const doc = {
+      title: "Sale",
+      hidden: false,
+      body,
+      documentElement: body,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      createRange: () => {
+        let target = null;
+        return {
+          selectNodeContents(n) {
+            target = n;
+          },
+          getClientRects() {
+            return target ? [target._rect] : [];
+          }
+        };
+      }
+    };
+    const sandbox = {
+      Node,
+      URL,
+      HTMLElement: MockEl,
+      document: doc,
+      window: { innerWidth: 1200, innerHeight: 800 },
+      location: { href },
+      getComputedStyle: (el, pseudo) => (pseudo === "::before" ? { content: "none" } : el._style),
+      DarkLensParse: parse
+    };
+    sandbox.globalThis = sandbox;
+    for (const file of ["domWalk.js", "piiRegions.js", "extract.js"]) {
+      vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../extension/core/", file), "utf8"), sandbox);
+    }
+    return JSON.parse(JSON.stringify(sandbox.darklens.describe()));
+  }
+
+  const beforeNow = Date.now();
+  const liveSite = runSaleAt("https://evil-shop.example/flash-sale");
+  const afterNow = Date.now();
+  assert.equal(liveSite.page_type, "sale");
+  assert.equal(liveSite.demo_time, null, "live site cannot spoof Demo time");
+  assert.ok(
+    liveSite.time_ms >= beforeNow - 50 && liveSite.time_ms <= afterNow + 50,
+    "live site time_ms comes strictly from Date.now()"
+  );
+
+  const localDemo = runSaleAt("http://127.0.0.1:8081/demo/sale-a.html");
+  assert.equal(localDemo.demo_time, "01:02:03", "localhost demo retains Demo time");
+
+  const ghPagesDemo = runSaleAt("https://dheerajdullur.github.io/Dark-Lens/demo/sale-a.html");
+  assert.equal(ghPagesDemo.demo_time, "01:02:03", "GitHub Pages /demo/ retains Demo time");
+
+  const ghPagesNonDemo = runSaleAt("https://someuser.github.io/store/checkout");
+  assert.equal(ghPagesNonDemo.demo_time, null, "arbitrary github.io non-demo page cannot spoof Demo time");
 });

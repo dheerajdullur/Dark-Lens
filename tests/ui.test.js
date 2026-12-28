@@ -2010,3 +2010,111 @@ test("local-only verified checkout shows Compare Before & After and Local-Only �
     cleanup();
   }
 });
+
+test("sale pages never auto-send to backend: startLocalScan pauses at consent preview and startLocalOnlyScan runs 1-click offline", async () => {
+  const { ctx, document, cleanup } = createDomSandbox();
+  try {
+    let analyzeModes = [];
+    const mount = document.createElement("div");
+    const adapters = createLiveAdapters(ctx, {
+      pageReader: {
+        async getContext() {
+          return {
+            isMock: false,
+            siteLabel: "sale.example.in",
+            pageTitle: "Flash Sale",
+            stage: "SALE",
+            currency: "INR",
+            locale: "en-IN",
+            document_id: "doc_sale_ux",
+            revision: 1,
+            offer_ref: "doc_sale_ux",
+            scan_id: "scan_sale_ux",
+            coverageNote: "Active tab · INR",
+          };
+        },
+        async readSnapshot() {
+          return {
+            scan_id: "scan_sale_ux",
+            document_id: "doc_sale_ux",
+            revision: 1,
+            offer_ref: "doc_sale_ux",
+            stage: "SALE",
+            currency: "INR",
+            controlsCount: 2,
+            excludedInputs: 0,
+          };
+        },
+      },
+      privacyMasker: {
+        async buildMaskedPreview() {
+          return {
+            summary: {
+              scan_id: "scan_sale_ux",
+              document_id: "doc_sale_ux",
+              revision: 1,
+              offer_ref: "doc_sale_ux",
+              pageType: "sale",
+              imageDataUrl: null,
+              cropMeta: "No screenshot captured on countdown pages · price, timer, and timestamp only",
+              allowlistedControls: 0,
+              excludedInputs: 0,
+              apiDisclosure: "Countdown checks can run 100% locally on this device.",
+              keptVisible: ["Price: ₹499", "Countdown: 14:59", "No screenshot or page text"],
+            },
+            fields: [],
+          };
+        },
+      },
+      analyzerClient: {
+        async analyze(opts) {
+          analyzeModes.push(opts && opts.mode);
+          return {
+            schema_version: "1.0",
+            scan_id: "scan_sale_ux",
+            document_id: "doc_sale_ux",
+            revision: 1,
+            offer_ref: "doc_sale_ux",
+            mode: opts && opts.mode === "local-only" ? "local-only" : "cloud-deep-scan",
+            siteLabel: "sale.example.in",
+            pageTitle: "Flash Sale",
+            coverage: ["visible_dom", "countdown_compared"],
+            limitations: [],
+            deadline_assessment: "CONSISTENT",
+            page_facts: { page_type: "sale" },
+            checkedItems: ["The end time did not move since the last scan"],
+            notCovered: [],
+            money: null,
+            findings: [],
+          };
+        },
+      },
+    });
+    const controller = ctx.DarkLensApp.createController({ mountEl: mount, adapters });
+    await controller.init();
+
+    // Start screen exposes 1-click offline button
+    assert.ok(mount.findButton("Verify locally (offline)"), "Start exposes 1-click offline check");
+
+    // startLocalScan on sale page stops on masked-preview consent screen with 0 backend calls
+    await controller.actions.startLocalScan();
+    assert.equal(controller.getPublicState().screen, "masked-preview");
+    assert.deepEqual(analyzeModes, [], "sale page never auto-calls analyzerClient.analyze");
+    assert.ok(mount.textContent.includes("Review before checking countdown"));
+    assert.ok(mount.findButton("Verify locally (offline)"));
+    assert.ok(mount.findButton("Send countdown check"));
+
+    // Choosing offline verifies locally with zero cloud call
+    await controller.actions.runLocalOnly();
+    assert.deepEqual(analyzeModes, ["local-only"]);
+    assert.equal(controller.getPublicState().screen, "nothing-found");
+
+    // 1-click startLocalOnlyScan from Start runs directly in local-only mode
+    await controller.actions.goToScreen("start");
+    await controller.actions.startLocalOnlyScan();
+    assert.deepEqual(analyzeModes, ["local-only", "local-only"]);
+    assert.equal(controller.getPublicState().screen, "nothing-found");
+  } finally {
+    cleanup();
+  }
+});

@@ -273,6 +273,26 @@
     return best ? best.amount : null;
   }
 
+  /**
+   * Only allow page-supplied demo clock text to override `Date.now()` on explicit local demo
+   * or GitHub Pages demo origins so live stores can never spoof countdown timestamps.
+   * @returns {boolean}
+   */
+  function isDemoClockAllowed() {
+    try {
+      const parsed = new URL(String((location && location.href) || ""));
+      const protocol = parsed.protocol.toLowerCase();
+      const host = parsed.hostname.toLowerCase();
+      const pathname = parsed.pathname.toLowerCase();
+      if (protocol === "file:") return true;
+      if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") return true;
+      if (host.endsWith(".github.io") && pathname.includes("/demo/")) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /** @param {any} ctx @param {Array<{ node: Text, el: Element }>} textNodes @param {number} now @returns {number | null} */
   function findDemoTime(ctx, textNodes, now) {
     for (const { node, el } of textNodes) {
@@ -431,7 +451,7 @@
       elements.set(entry.control.id, entry.el);
     });
 
-    const demoTime = findDemoTime(ctx, textNodes, now);
+    const demoTime = isDemoClockAllowed() ? findDemoTime(ctx, textNodes, now) : null;
     const hasTimer = Boolean(foundTimer || offerEnded);
     const hasPrice = occurrences.length > 0;
     return Object.assign(base, {

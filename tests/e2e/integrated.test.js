@@ -584,12 +584,20 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     // The countdown runs while the page loads, so a busy laptop reads it a few seconds later.
     const assertFreshCountdown = (body) => assert.ok(body.timer_seconds > 885 && body.timer_seconds <= 900, "about 15:00 on the clock: " + body.timer_seconds);
 
+    const scanSaleBackend = async () => {
+      const beforeCount = await sent();
+      await scan();
+      await waitPanel("Review before checking countdown");
+      assert.equal(await sent(), beforeCount, "sale preview never auto-sends before user consent");
+      await clickPanel("Send countdown check");
+    };
+
     await goTo(demo.url + "/sale-a.html");
     const before = await sent();
-    await scan();
+    await scanSaleBackend();
     await waitPanel(CLEAN);
     log = await requests();
-    assert.equal(log.length, before + 1, "a sale page is checked with one press: no Send step");
+    assert.equal(log.length, before + 1, "a sale page sends only after explicit user consent");
     let sale = log.at(-1).body;
     assert.equal(sale.page_type, "sale");
     assert.equal(sale.use_gemini, false);
@@ -607,7 +615,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await page.reload();
     await waitPanel(START);
     await sleep(400);
-    await scan();
+    await scanSaleBackend();
     await waitPanel("The end time did not move");
     log = await requests();
     sale = log.at(-1).body;
@@ -621,7 +629,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
 
     await page.clickSelector("#skip-end");
     await waitFor(() => page.evaluate("document.getElementById('price').textContent === '₹699' && document.getElementById('countdown').textContent === 'This offer has ended'"), { what: "sale A to end" });
-    await scan();
+    await scanSaleBackend();
     await waitPanel("₹699");
     log = await requests();
     assert.deepEqual(log.at(-1).body.controls, [], "sale A ended scan sends zero page controls/text");
@@ -631,7 +639,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
 
     // The panel is closed and reopened between the two scans: the previous scan must come back from storage.
     await goTo(demo.url + "/sale-b.html");
-    await scan();
+    await scanSaleBackend();
     await waitPanel(CLEAN);
     log = await requests();
     assert.deepEqual(log.at(-1).body.controls, [], "sale B first scan sends zero page controls/text");
@@ -644,7 +652,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await waitFor(() => page.evaluate("document.getElementById('clock').textContent === '15:00'"), { what: "sale B to restart at 15:00" });
     await waitPanel(START);
     await sleep(400);
-    await scan();
+    await scanSaleBackend();
     await waitPanel("The end of the sale moved");
     log = await requests();
     sale = log.at(-1).body;
@@ -659,7 +667,7 @@ test("Side panel end to end in Chrome for Testing: five demo pages, phases 2 to 
     await page.clickSelector("#skip-end");
     await waitFor(() => page.evaluate("document.getElementById('clock').textContent === '00:00'"), { what: "sale B's countdown to hit zero" });
     assert.equal(await page.evaluate("document.getElementById('price').textContent"), "₹499", "sale B keeps its price after the end");
-    await scan();
+    await scanSaleBackend();
     await waitPanel("The countdown ended");
     log = await requests();
     sale = log.at(-1).body;

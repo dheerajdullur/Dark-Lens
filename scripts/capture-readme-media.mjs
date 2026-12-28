@@ -1101,11 +1101,13 @@ async function main() {
       await clickShopTab(tab, "Sale A (Honest Timer)");
       await waitIframeText(tab, "Aurel Buds Pro");
       await waitPanelText(tab, "Check before you buy");
-      await clickPanelButton(tab, "Review this offer");
+      await clickPanelButton(tab, "Verify locally (offline)");
       await waitPanelText(tab, "First scan on this page");
       await clickInIframe(tab, "#skip-end");
       await waitIframeText(tab, "This offer has ended");
       await clickPanelButton(tab, "Rescan page");
+      await waitPanelText(tab, "Review before checking countdown");
+      await clickPanelButton(tab, "Verify locally (offline)");
       await waitPanelText(tab, "₹699");
       await sleep(250);
       await saveShot(tab, "08-sale-a-honest-timer.png", { x: 0, y: 0, width: 1280, height: 840 });
@@ -1115,14 +1117,14 @@ async function main() {
       await clickShopTab(tab, "Sale B (Resetting Timer)");
       await waitIframeText(tab, "Aurel Buds Air");
       await waitPanelText(tab, "Check before you buy");
-      await clickPanelButton(tab, "Review this offer");
+      await clickPanelButton(tab, "Verify locally (offline)");
       await waitPanelText(tab, "First scan on this page");
       await clickInIframe(tab, "#skip");
       await sleep(250);
       await tab.evaluate("document.getElementById('dl-sandbox-reload').click()");
       await waitIframeText(tab, "15:00");
       await waitPanelText(tab, "Check before you buy");
-      await clickPanelButton(tab, "Review this offer");
+      await clickPanelButton(tab, "Verify locally (offline)");
       await waitPanelText(tab, "The end of the sale moved");
       await tab.evaluate(`(() => {
         const d = document.querySelector("#dl-panel-root article.dl-finding details");
@@ -1135,6 +1137,8 @@ async function main() {
       await clickInIframe(tab, "#skip-end");
       await waitIframeText(tab, "00:00");
       await clickPanelButton(tab, "Rescan page");
+      await waitPanelText(tab, "Review before checking countdown");
+      await clickPanelButton(tab, "Verify locally (offline)");
       await waitPanelText(tab, "The countdown ended but the price is still");
       await tab.evaluate(`(() => {
         const d = document.querySelector("#dl-panel-root article.dl-finding details");

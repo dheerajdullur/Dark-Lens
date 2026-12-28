@@ -13,7 +13,9 @@
       appSub: "Offer & Checkout Check · Beta",
       mockBanner: "Mock / Sample Data — no backend required",
       reviewBtn: "Review this offer",
-      privacyNote: "Checkouts show a masked preview before sending. Sale pages send only the price, countdown, and timestamp — no picture or page text.",
+      verifyLocallyBtn: "Verify locally (offline)",
+      sendCountdownBtn: "Send countdown check",
+      privacyNote: "Nothing is uploaded automatically. Review what would leave your browser first, or verify totals and countdowns 100% locally.",
       startTitle: "Check before you buy",
       startBody:
         "See what is pressuring you to act, review masked info before any cloud check, and verify checkout changes after you choose.",
@@ -52,6 +54,8 @@
       appSub: "ऑफ़र व चेकआउट जांच · बीटा",
       mockBanner: "मॉक / नमूना डेटा — बैकएंड की ज़रूरत नहीं",
       reviewBtn: "इस ऑफ़र की जांच करें",
+      verifyLocallyBtn: "केवल स्थानीय जांच (ऑफ़लाइन)",
+      sendCountdownBtn: "काउंटडाउन जांच भेजें",
       privacyNote: "पहले स्थानीय जांच। आपकी मंज़ूरी के बिना कुछ भी अपलोड नहीं होगा।",
       startTitle: "खरीदने से पहले जांचें",
       startBody:
@@ -91,6 +95,8 @@
       appSub: "ఆఫర్ & చెకౌట్ తనిఖీ · బీటా",
       mockBanner: "మాక్ / నమూనా డేటా — బ్యాకెండ్ అవసరం లేదు",
       reviewBtn: "ఈ ఆఫర్‌ను తనిఖీ చేయండి",
+      verifyLocallyBtn: "లోకల్‌గా తనిఖీ చేయండి (ఆఫ్‌లైన్)",
+      sendCountdownBtn: "కౌంట్‌డౌన్ తనిఖీ పంపండి",
       privacyNote: "మొదట లోకల్ తనిఖీ. మీ అనుమతి లేకుండా ఏదీ అప్‌లోడ్ కాదు.",
       startTitle: "కొనే ముందు తనిఖీ చేయండి",
       startBody:

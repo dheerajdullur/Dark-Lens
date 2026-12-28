@@ -18,6 +18,8 @@ jobs:
   build:
     name: Stage static interactive sandbox
     runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -47,10 +49,63 @@ jobs:
           </html>
           HTML
 
+      - name: Check whether GitHub Pages is configured for Actions
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/pages",
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {token}",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              },
+          )
+          enabled = False
+          reason = ""
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+                  build_type = data.get("build_type")
+                  if build_type == "workflow":
+                      enabled = True
+                  else:
+                      reason = f"Pages build_type is {build_type!r} instead of 'workflow'."
+          except urllib.error.HTTPError as exc:
+              reason = f"GitHub Pages API returned HTTP {exc.code} (Pages not enabled in repository Settings yet)."
+          except Exception as exc:  # noqa: BLE001
+              reason = f"Could not query GitHub Pages status ({exc})."
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"enabled={'true' if enabled else 'false'}\n")
+          if not enabled:
+              msg = (
+                  "### GitHub Pages deploy skipped\n\n"
+                  f"{reason}\n\n"
+                  "Static sandbox staging in `_site/` succeeded. To publish automatically on push:\n"
+                  "1. Open **Settings → Pages** in this repository.\n"
+                  "2. Under **Build and deployment → Source**, choose **GitHub Actions**.\n"
+                  "3. Re-run this workflow (or push a commit to `main`).\n"
+              )
+              print(msg)
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as fh:
+                      fh.write(msg)
+          PY
+
       - name: Setup Pages
+        if: steps.check.outputs.enabled == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: steps.check.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
@@ -62,6 +117,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     needs: build
+    if: needs.build.outputs.enabled == 'true'
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

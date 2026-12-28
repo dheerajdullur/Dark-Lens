@@ -291,12 +291,36 @@
           await adapters.pageReader.readSnapshot({ signal: ctrl.signal });
           state.preview = await adapters.privacyMasker.buildMaskedPreview({ signal: ctrl.signal });
           clearTimers();
-          // A sale page has no picture to approve: its countdown check goes out at once.
-          if (state.preview.summary.pageType === "sale") {
-            await this.approveDeepScan();
-            return;
-          }
+          // Never send automatically to the backend (including on sale pages): let the shopper
+          // choose offline local verification or backend verification explicitly.
           state.screen = SCREENS.MASKED_PREVIEW;
+          render();
+        } catch (err) {
+          await transitionToError(err, ERROR_KINDS.PERMISSION);
+        }
+      },
+
+      async startLocalOnlyScan() {
+        clearTimers();
+        const ctrl = new AbortController();
+        activeAbort = ctrl;
+        state.screen = SCREENS.LOADING;
+        beginStepTicker("local", 900);
+        render();
+
+        try {
+          await adapters.pageReader.readSnapshot({ signal: ctrl.signal });
+          state.results = await adapters.analyzerClient.analyze({
+            mode: "local-only",
+            signal: ctrl.signal,
+          });
+          clearTimers();
+          if (!state.results.findings.length) {
+            state.emptyResult = state.results;
+            state.screen = SCREENS.NOTHING_FOUND;
+          } else {
+            state.screen = SCREENS.RESULTS;
+          }
           render();
         } catch (err) {
           await transitionToError(err, ERROR_KINDS.PERMISSION);

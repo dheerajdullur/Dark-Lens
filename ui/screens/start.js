@@ -59,6 +59,14 @@
           text: t.reviewBtn,
           onclick: () => actions.startLocalScan(),
         }),
+        typeof actions.startLocalOnlyScan === "function"
+          ? el("button", {
+              type: "button",
+              className: "dl-btn dl-btn-secondary",
+              text: t.verifyLocallyBtn || "Verify locally (offline)",
+              onclick: () => actions.startLocalOnlyScan(),
+            })
+          : null,
         state.isMock
           ? el("button", {
               type: "button",

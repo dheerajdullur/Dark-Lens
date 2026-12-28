@@ -1108,3 +1108,105 @@ test("Local-Only mode verifies checkout totals, Year-1 vs ongoing annual renewal
   assert.equal(scan3.findings[0].verification, "VERIFIED");
   assert.match(scan3.findings[0].verification_basis, /expired while the price stayed unchanged/i);
 });
+
+test("privacyMasker re-measures on capture retry, revalidates post-capture drift, unions persistent jitter, and fails closed on viewport resize", async () => {
+  const page = checkoutPage();
+  function makeMockChrome(onRegions, onCapture) {
+    return {
+      runtime: { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      tabs: {
+        query: async () => [{ id: 7, windowId: 3, url: page.url, title: page.title }],
+        captureVisibleTab: onCapture
+      },
+      scripting: {
+        executeScript: async (options) => {
+          if (options.files) return [{}];
+          const src = String(options.func);
+          if (src.includes("Boolean(globalThis.darklens)")) return [{ result: true }];
+          if (src.includes("describe()")) return [{ result: JSON.parse(JSON.stringify(page)) }];
+          if (src.includes("regions()")) return [{ result: onRegions() }];
+          return [{}];
+        }
+      }
+    };
+  }
+
+  // 1. Mid-capture layout drift on attempt 1 settles on attempt 2 -> retries and masks fresh coordinates
+  let measureIdx = 0;
+  let captureCount = 0;
+  const snapshots = [
+    // Attempt 1 before -> after (drifted +80px vertically during capture!)
+    { viewport: { width: 1000, height: 800 }, regions: [{ kind: "input", label: "Card", x: 10, y: 100, width: 200, height: 30 }] },
+    { viewport: { width: 1000, height: 800 }, regions: [{ kind: "input", label: "Card", x: 10, y: 180, width: 200, height: 30 }] },
+    // Attempt 2 before -> after (settled at y=180!)
+    { viewport: { width: 1000, height: 800 }, regions: [{ kind: "input", label: "Card", x: 10, y: 180, width: 200, height: 30 }] },
+    { viewport: { width: 1000, height: 800 }, regions: [{ kind: "input", label: "Card", x: 10, y: 180, width: 200, height: 30 }] }
+  ];
+  let maskedRegions = null;
+  const driftChrome = makeMockChrome(
+    () => snapshots[Math.min(measureIdx++, snapshots.length - 1)],
+    async () => {
+      captureCount++;
+      return "data:image/png;base64,RAW" + captureCount;
+    }
+  );
+  const driftBundle = create({
+    chrome: driftChrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: memoryStorage(),
+    maskImpl: async (_raw, regions) => {
+      maskedRegions = regions;
+      return "data:image/png;base64,MASKED";
+    }
+  });
+  await driftBundle.pageReader.readSnapshot({});
+  await driftBundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(captureCount, 2, "retried capture after mid-capture layout drift");
+  assert.equal(maskedRegions[0].y, 180, "masked settled post-drift coordinates");
+
+  // 2. Persistent same-viewport jitter on final attempt paints conservative union covering both before and after rects
+  let jitterToggle = 0;
+  let unionRegions = null;
+  const jitterChrome = makeMockChrome(
+    () => {
+      const y = jitterToggle++ % 2 === 0 ? 100 : 140;
+      return { viewport: { width: 1000, height: 800 }, regions: [{ kind: "text", pattern: "email", label: "Email", x: 20, y, width: 180, height: 24 }] };
+    },
+    async () => "data:image/png;base64,RAW"
+  );
+  const jitterBundle = create({
+    chrome: jitterChrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: memoryStorage(),
+    maskImpl: async (_raw, regions) => {
+      unionRegions = regions;
+      return "data:image/png;base64,UNION";
+    }
+  });
+  await jitterBundle.pageReader.readSnapshot({});
+  await jitterBundle.privacyMasker.buildMaskedPreview({});
+  assert.equal(unionRegions[0].y, 100, "conservative union starts at min(before.y, after.y)");
+  assert.equal(unionRegions[0].height, 64, "conservative union spans from y=100 to y=164");
+  assert.equal(unionRegions[0].visible, false, "drifted region is forced masked");
+
+  // 3. Persistent viewport resize fails closed with STALE_OR_INVALID_RESPONSE rather than sending misaligned mask
+  let resizeToggle = 0;
+  const resizeChrome = makeMockChrome(
+    () => {
+      const width = resizeToggle++ % 2 === 0 ? 1000 : 840;
+      return { viewport: { width, height: 800 }, regions: [{ kind: "input", label: "Card", x: 10, y: 100, width: 200, height: 30 }] };
+    },
+    async () => "data:image/png;base64,RAW"
+  );
+  const resizeBundle = create({
+    chrome: resizeChrome,
+    backendUrl: "http://127.0.0.1:8000",
+    storage: memoryStorage(),
+    maskImpl: async () => "data:image/png;base64,SHOULD_NOT_RUN"
+  });
+  await resizeBundle.pageReader.readSnapshot({});
+  await assert.rejects(
+    resizeBundle.privacyMasker.buildMaskedPreview({}),
+    (err) => err.code === "STALE_OR_INVALID_RESPONSE"
+  );
+});

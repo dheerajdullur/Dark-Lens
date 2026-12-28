@@ -28,6 +28,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Documented `RATE_LIMIT_REDIS_URL`, `RATE_LIMIT_FAIL_CLOSED`, `TRUST_PROXY_HOPS`, and `UVICORN_WORKERS` in [`.env.example`](.env.example).
 
 ### Fixed
+- **Offline sale-timer consent UX (`ui/app.js`, `ui/screens/start.js`, `ui/screens/maskedPreview.js`):** Removed automatic backend submission on sale pages so users always review allowed facts and can choose **Verify locally (offline)** (or 1-click from Start) before anything leaves the browser.
+- **Screenshot masking layout-shift race (`extension/adapters/privacyMasker.js`):** Re-measure PII regions before every `captureVisibleTab` attempt and revalidate immediately after capture—retrying on drift, painting the conservative union of before/after rectangles on persistent same-viewport jitter, and failing closed (`STALE_OR_INVALID_RESPONSE`) on viewport resize.
+- **Demo-clock origin gate (`extension/core/extract.js`):** Restricted page-supplied `Demo time:` overrides strictly to local (`localhost`/`127.0.0.1`/`file:`) and GitHub Pages `/demo/` origins so live shopping sites can never spoof countdown timestamps.
+- **GitHub Pages conditional deploy guard ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)):** Probe the repository's Pages `workflow` status before running `actions/configure-pages@v5`, preventing failure emails until **Settings → Pages → Source: GitHub Actions** is enabled while deploying automatically once turned on.
 - **Per-scan privacy mask isolation:** Reset optional text mask overrides automatically on every new scan and page change so an unmasked region never carries over to another tab or checkout.
 - Kept `coupled_discount_delta_paise` at `0` when Before & After rechecks observe no total change (`NO CHANGE`).
 - Populated real observed countdown quotes on timer-driven `false_urgency` finding cards instead of empty quotes.

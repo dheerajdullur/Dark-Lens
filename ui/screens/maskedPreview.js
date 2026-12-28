@@ -21,6 +21,71 @@
     const maskedCount = preview.fields.filter((f) => f.enabled).length;
     const totalCount = preview.fields.length;
     const picture = preview.summary.imageDataUrl;
+    const isSale = preview.summary.pageType === "sale";
+
+    if (isSale) {
+      return [
+        renderFlowBar(1),
+        el("section", { className: "dl-card" }, [
+          el("div", { className: "dl-badge-row", style: { marginBottom: "8px" } }, [
+            el("span", {
+              className: "dl-badge dl-badge-ok",
+              text: "✓ No screenshot · No page text",
+            }),
+            el("span", { className: "dl-meta-inline", text: "Choose offline or backend" }),
+          ]),
+          el("h1", { className: "dl-title", text: "Review before checking countdown" }),
+          el("p", {
+            className: "dl-subtitle",
+            text: "Countdown verification runs 100% locally on this device. Nothing is sent unless you choose the backend check.",
+          }),
+          el("div", {
+            className: "dl-subtitle",
+            style: { marginTop: "8px", fontSize: "11px" },
+            text: preview.summary.cropMeta,
+          }),
+        ]),
+
+        el("section", { className: "dl-card dl-card-muted" }, [
+          el("p", { className: "dl-section-label", text: "Included allowlisted facts" }),
+          el(
+            "div",
+            { className: "dl-chip-list" },
+            (preview.summary.keptVisible || []).map((item) =>
+              el("span", { className: "dl-chip", text: item }),
+            ),
+          ),
+          el("p", {
+            className: "dl-subtitle",
+            style: { marginTop: "8px", fontSize: "11px" },
+            text: preview.summary.apiDisclosure,
+          }),
+        ]),
+
+        el("div", { className: "dl-actions" }, [
+          el("button", {
+            type: "button",
+            className: "dl-btn dl-btn-primary",
+            text: t.verifyLocallyBtn || "Verify locally (offline)",
+            onclick: () => actions.runLocalOnly(),
+          }),
+          el("div", { className: "dl-actions-row" }, [
+            el("button", {
+              type: "button",
+              className: "dl-btn dl-btn-secondary",
+              text: t.sendCountdownBtn || "Send countdown check",
+              onclick: () => actions.approveDeepScan(),
+            }),
+            el("button", {
+              type: "button",
+              className: "dl-btn dl-btn-ghost",
+              text: t.cancelBtn,
+              onclick: () => actions.goToScreen("start"),
+            }),
+          ]),
+        ]),
+      ];
+    }
 
     return [
       renderFlowBar(1),
