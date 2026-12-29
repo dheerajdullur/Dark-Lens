@@ -357,6 +357,14 @@ def test_rate_limiter_returns_429_when_exceeded(monkeypatch: pytest.MonkeyPatch)
     app_mod._hits.clear()
 
 
+def test_rate_limit_env_is_read_dynamically(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_mod._hits.clear()
+    monkeypatch.setenv("RATE_LIMIT_PER_MIN", "1")
+    assert client.post("/analyze", json=SALE).status_code == 200
+    assert client.post("/analyze", json=SALE).status_code == 429
+    app_mod._hits.clear()
+
+
 def test_response_populates_model_when_gemini_is_requested(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
     _use_gemini(monkeypatch, answer=GeminiAnswer(findings=[]))
@@ -967,6 +975,19 @@ def test_body_limit_middleware_rejects_bad_content_encoding_and_content_type_bef
         assert resp.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
         assert resp.headers.get("x-request-id")
         assert read_attempted is False
+
+    # Missing Content-Type on /analyze must also be rejected with 415 BEFORE reading body chunks.
+    read_attempted = False
+    missing_ct = client.post(
+        "/analyze",
+        content=exploding_stream(),
+        headers={"Origin": EXTENSION_ORIGIN},
+    )
+    assert missing_ct.status_code == 415
+    assert missing_ct.json() == {"detail": "Content-Type must be application/json."}
+    assert missing_ct.headers.get("access-control-allow-origin") == EXTENSION_ORIGIN
+    assert missing_ct.headers.get("x-request-id")
+    assert read_attempted is False
 
     # application/json with charset parameter is allowed cleanly.
     ok_charset = client.post(

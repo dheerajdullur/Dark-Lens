@@ -11,9 +11,10 @@ Core documentation and Architecture Decision Records (ADRs) for DarkLens.
 | [`UI.md`](../UI.md) | Side Panel UI architecture, all 7 screens, standalone preview (`preview.html`), interactive sandbox (`demo-sandbox.html`), and Extension Options |
 | [`eval/RESULTS.md`](../eval/RESULTS.md) | 60-case dark-pattern evaluation benchmark methodology and live Gemini vs. rules results |
 | [`deploy/cloudrun.md`](../deploy/cloudrun.md) | Optional self-hosted Google Cloud Run deployment guide & Knative manifest ([`deploy/service.yaml`](../deploy/service.yaml)) |
+| [`PRIVACY.md`](../PRIVACY.md) | Concise user-facing privacy notice covering scan data flow, local/sync storage, and controls |
 | [`SECURITY.md`](../SECURITY.md) | Threat model, local-first PII redaction guarantees, server hardening, honest boundaries, and vulnerability reporting |
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Architectural invariants, dev workflow, required checks, and PR guidelines |
-| [`CHANGELOG.md`](../CHANGELOG.md) | Keep-a-Changelog release history (`v0.1.0` → `v0.2.0`) and release tag packaging |
+| [`CHANGELOG.md`](../CHANGELOG.md) | Keep-a-Changelog release history (`v0.1.0` → `v0.2.1`) and release tag packaging |
 | [`plan.md`](../plan.md) | Current production-hardened build state, verification summary, and known limits |
 
 ## Architecture Decision Records (ADRs)

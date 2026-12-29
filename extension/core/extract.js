@@ -362,7 +362,7 @@
     // 2. Price rows: every amount before the total, inside the box that holds the total.
     let summaryRoot = total ? ctx.parentOf(total.el) : null;
     if (total && summaryRoot) {
-      for (let depth = 0; depth < 3 && summaryRoot && summaryRoot !== document.body; depth++) {
+      for (let depth = 0; depth < 6 && summaryRoot && summaryRoot !== document.body; depth++) {
         const hasSiblingPrice = occurrences.some(
           (occ) => !occ.struck && !ctx.isAfter(occ.el, total.el) && ctx.holds(summaryRoot, occ.el) && !ctx.holds(total.el, occ.el)
         );

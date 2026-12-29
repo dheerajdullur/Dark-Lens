@@ -1,6 +1,6 @@
 # DarkLens privacy notice
 
-This notice covers the DarkLens 0.2.0 Chrome extension and the reference backend in this repository.
+This notice covers the DarkLens 0.2.1 Chrome extension and the reference backend in this repository.
 
 ## What happens during a scan
 
@@ -15,7 +15,7 @@ DarkLens reads visible page text, prices, checkbox states, layout and timer info
 
 DarkLens keeps up to 40 recent page records in local extension storage for comparisons. Records include scan identifiers, timestamps, prices, totals and timer state. Keys include the site and path and may include a short hash of query parameters. A path can itself contain personal details. The history excludes screenshots and full control text. Removing the extension clears local extension storage.
 
-Chrome sync storage holds the configured backend address and optional access token. These settings can sync across devices. Reset them in Options before removing the extension. Connection tests contact the configured backend and include the token if entered. Use only a backend you trust.
+Chrome sync storage holds the configured backend address, which can sync across devices. Any optional access token is stored in device-local extension storage (`chrome.storage.local`) and is not synced across devices (legacy synced tokens are migrated automatically on load). Remote backend URLs must use `https://` (`http://` is restricted to localhost / `127.0.0.1`). Reset settings in Options before removing the extension. Connection tests contact the configured backend and include the token if entered. Use only a backend you trust.
 
 The reference backend has no scan database. It logs request and performance metadata and uses client IP addresses for rate limiting. Hosting providers and custom backend operators control their own logs and retention. Exported reports are under your control and can contain page text or images. Review them before sharing and delete unwanted copies yourself.
 

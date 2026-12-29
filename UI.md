@@ -1,18 +1,18 @@
 # DarkLens Side Panel — UI Guide (`UI.md`)
 
-Presentation layer for the **DarkLens Chrome Extension Side Panel** (`v0.2.0`, narrow vertical layout `320px–420px` wide, zero horizontal overflow). Works both as a live Chrome MV3 Side Panel and standalone with sample data via `preview.html` or the interactive split-pane `demo-sandbox.html` (**no backend required**).
+Presentation layer for the **DarkLens Chrome Extension Side Panel** (`v0.2.1`, narrow vertical layout `320px–420px` wide, zero horizontal overflow). Works both as a live Chrome MV3 Side Panel and standalone with sample data via `preview.html` or the interactive split-pane `demo-sandbox.html` (**no backend required**).
 
 ---
 
 ## 1. Architecture (Strict UI vs. Logic Separation)
 
 ```text
-manifest.json                     # Chrome MV3 manifest (v0.2.0, icons, options_ui, host + optional_host_permissions)
+manifest.json                     # Chrome MV3 manifest (v0.2.1, icons, options_ui, host + optional_host_permissions)
 assets/icons/                     # Extension toolbar & manifest icons (icon.svg, icon16/32/48/128.png)
 demo-sandbox.html / -boot.js      # Zero-install interactive split-pane sandbox (simulated shop + live side panel)
 preview.html / preview-boot.js    # Standalone browser-tab UI preview wrapper (320/360/380/420px frame)
 scripts/
-  pack-extension.mjs              # Zero-dependency Chrome Web Store .zip packager (dist/darklens-extension-v0.2.0.zip)
+  pack-extension.mjs              # Zero-dependency Chrome Web Store .zip packager (dist/darklens-extension-v0.2.1.zip)
   capture-readme-media.mjs        # Headless Chrome media capture for docs/media/*.png + darklens-demo.gif
 extension/
   background.js                   # Minimal MV3 service worker (opens side panel on toolbar click)

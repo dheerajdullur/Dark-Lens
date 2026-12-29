@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DarkLens",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Checks a shop page for sneaky design before you pay, and never clicks anything for you.",
   "icons": {
     "16": "assets/icons/icon16.png",

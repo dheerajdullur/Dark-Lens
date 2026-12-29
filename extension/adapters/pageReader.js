@@ -18,13 +18,19 @@
   const TabReader = root.DarkLensTabReader;
   const Store = root.DarkLensStore;
   const Payload = root.DarkLensPayload;
+  const cjsRequire =
+    typeof module === "object" && module && typeof /** @type {any} */ (module).require === "function"
+      ? /** @type {any} */ (module).require.bind(module)
+      : null;
+  const Verify = root.DarkLensVerify || (cjsRequire ? cjsRequire("../core/verify.js") : null);
   const { DarkLensError, abortError } = root.DarkLensErrors;
 
   // Print this small or this faint is a fact about the page, read on the device.
-  const FAINT_PX = 9;
-  const FAINT_CONTRAST = 3;
+  const FAINT_PX = (Verify && Verify.FAINT_PX) || 10;
+  const FAINT_CONTRAST = (Verify && Verify.FAINT_CONTRAST) || 3;
   // Claims about scarcity that a page cannot prove: noted, never called fake.
   const STOCK_CLAIM_RE =
+    (Verify && Verify.STOCK_CLAIM_RE) ||
     /\bonly\s+\d+\s+(?:items?|pieces?|left|remaining|in stock)\b|\b\d+\s+(?:people|others|shoppers|customers)\s+(?:are\s+)?(?:viewing|looking|browsing|bought\s+this)\b|\b(?:almost\s+gone|limited\s+stock|filling\s+up\s+fast|selling\s+fast)\b/i;
 
   function create(session) {

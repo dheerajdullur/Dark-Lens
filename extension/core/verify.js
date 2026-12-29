@@ -21,6 +21,11 @@
 
   const TOLERANCE_SECONDS = 5;
   const EXPIRY_GRACE_SECONDS = 15;
+  const FAINT_PX = 10;
+  const FAINT_CONTRAST = 3;
+  // Claims about scarcity that a page cannot prove: noted, never called fake.
+  const STOCK_CLAIM_RE =
+    /\bonly\s+\d+\s+(?:items?|pieces?|left|remaining|in stock)\b|\b\d+\s+(?:people|others|shoppers|customers)\s+(?:are\s+)?(?:viewing|looking|browsing|bought\s+this)\b|\b(?:almost\s+gone|limited\s+stock|filling\s+up\s+fast|selling\s+fast)\b/i;
 
   /**
    * @typedef {Object} MoneyRawResult
@@ -451,6 +456,68 @@
     };
   }
 
+  /* The lines the page's total is made of, by label and due-today amount so two scans line up. */
+  /** @param {any} page @returns {Array<{ key: string, label: string, amount_paise: number }>} */
+  function countedLines(page) {
+    /** @type {Map<string, any>} */
+    const byId = new Map();
+    for (const control of Array.isArray(page && page.controls) ? page.controls : []) {
+      if (control && control.id) {
+        byId.set(control.id, control);
+      }
+    }
+    return (Array.isArray(page && page.lines) ? page.lines : [])
+      .filter((/** @type {any} */ line) => {
+        if (!line.optional) {
+          return true;
+        }
+        const ctrl = line.control_id ? byId.get(line.control_id) : null;
+        return Boolean(ctrl && ctrl.checked === true);
+      })
+      .map((/** @type {any} */ line) => {
+        const dueAmount =
+          line.period === "monthly" && line.intro_amount != null && line.intro_months != null
+            ? line.intro_amount
+            : line.amount;
+        return {
+          key: `${line.label}|${dueAmount}`,
+          label: line.label,
+          amount_paise: parseAmountPaise(dueAmount) || 0
+        };
+      });
+  }
+
+  /* role "before": a line that is gone later was removed. role "after": a line that was not there before was added. */
+  /** @param {string} label @param {any} page @param {any} money @param {any} other @param {"before" | "after"} role */
+  function buildCompareColumn(label, page, money, other, role) {
+    const mine = countedLines(page);
+    const otherLines = countedLines(other);
+    const theirs = new Set(otherLines.map((line) => line.key));
+    /** @type {Array<{ label: string, amount_paise: number, state: string, note?: string }>} */
+    const lines = mine.map((line) => ({
+      label: line.label,
+      amount_paise: line.amount_paise,
+      state: theirs.has(line.key) ? "kept" : role === "after" ? "added" : "removed"
+    }));
+    for (const line of otherLines) {
+      if (!mine.some((own) => own.key === line.key)) {
+        lines.push({
+          label: line.label,
+          amount_paise: 0,
+          state: "note",
+          note: "Not on the bill " + label.toLowerCase()
+        });
+      }
+    }
+    return {
+      label,
+      total_paise: money && money.due_now_paise !== null && money.due_now_paise !== undefined ? money.due_now_paise : 0,
+      lines,
+      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null,
+      first_year_paise: money && money.first_year_with_extra ? money.first_year_with_extra.amount_paise : null
+    };
+  }
+
   const api = {
     parseAmountPaise,
     formatDurationWords,
@@ -459,6 +526,11 @@
     checkMoneyRaw,
     checkMoney,
     checkTimer,
+    countedLines,
+    buildCompareColumn,
+    FAINT_PX,
+    FAINT_CONTRAST,
+    STOCK_CLAIM_RE,
     TOLERANCE_SECONDS,
     EXPIRY_GRACE_SECONDS
   };

@@ -7,12 +7,16 @@
   const TEST_TIMEOUT_MS = 8000;
 
   function isLocalhostUrl(normalizedUrl) {
+    if (Config && typeof Config.isLocalhostUrl === "function") {
+      return Config.isLocalhostUrl(normalizedUrl);
+    }
     try {
       const parsed = new URL(normalizedUrl);
       return (
         parsed.hostname === "127.0.0.1" ||
         parsed.hostname === "localhost" ||
-        parsed.hostname === "[::1]"
+        parsed.hostname === "[::1]" ||
+        parsed.hostname === "::1"
       );
     } catch (_) {
       return false;
@@ -99,9 +103,16 @@
   }
 
   async function saveToStorage(backendUrl, apiToken) {
-    const storage = root.chrome && root.chrome.storage && root.chrome.storage.sync;
-    if (storage && typeof storage.set === "function") {
-      await storage.set({ backendUrl, apiToken });
+    const syncStorage = root.chrome && root.chrome.storage && root.chrome.storage.sync;
+    const localStorage = root.chrome && root.chrome.storage && root.chrome.storage.local;
+    if (syncStorage && typeof syncStorage.set === "function") {
+      await syncStorage.set({ backendUrl });
+      if (typeof syncStorage.remove === "function") {
+        await syncStorage.remove("apiToken");
+      }
+    }
+    if (localStorage && typeof localStorage.set === "function") {
+      await localStorage.set({ apiToken });
     }
     if (Config) {
       Config.backendUrl = backendUrl;
@@ -142,9 +153,20 @@
     }
 
     function readValidatedUrl() {
-      const normalized = Config.normalizeBackendUrl(urlInput.value);
+      const raw = urlInput.value.trim();
+      const normalized = Config.normalizeBackendUrl(raw);
       if (!normalized) {
-        setStatus("danger", "Enter a valid http:// or https:// backend URL.");
+        if (/^http:\/\//i.test(raw) && !isLocalhostUrl(raw)) {
+          setStatus(
+            "danger",
+            "Remote backend URLs must use https:// (http:// is allowed only for localhost / 127.0.0.1)."
+          );
+        } else {
+          setStatus(
+            "danger",
+            "Enter a valid https:// backend URL (or http://127.0.0.1 / http://localhost for local dev)."
+          );
+        }
         urlInput.focus();
         return null;
       }

@@ -54,7 +54,16 @@ def _is_truthy_env(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-_RATE_LIMIT_PER_MIN = _parse_int_env("RATE_LIMIT_PER_MIN", 60)
+_INITIAL_RATE_LIMIT_PER_MIN = _parse_int_env("RATE_LIMIT_PER_MIN", 60)
+_RATE_LIMIT_PER_MIN = _INITIAL_RATE_LIMIT_PER_MIN
+
+
+def _effective_rate_limit(override: int | None) -> int:
+    if override is not None:
+        return override
+    if _RATE_LIMIT_PER_MIN != _INITIAL_RATE_LIMIT_PER_MIN:
+        return _RATE_LIMIT_PER_MIN
+    return _parse_int_env("RATE_LIMIT_PER_MIN", _RATE_LIMIT_PER_MIN)
 
 
 def _cors_origin_regex() -> str:
@@ -156,15 +165,14 @@ class BodyLimitMiddleware:
 
         if scope.get("path", "") == "/analyze":
             content_type = _header(scope, b"content-type")
-            if content_type is not None:
-                media_type = content_type.split(";", 1)[0].strip().lower()
-                if media_type != "application/json":
-                    response = JSONResponse(
-                        status_code=415,
-                        content={"detail": "Content-Type must be application/json."},
-                    )
-                    await response(scope, receive, send)
-                    return
+            media_type = content_type.split(";", 1)[0].strip().lower() if content_type is not None else ""
+            if media_type != "application/json":
+                response = JSONResponse(
+                    status_code=415,
+                    content={"detail": "Content-Type must be application/json."},
+                )
+                await response(scope, receive, send)
+                return
 
         total = 0
         chunks: list[bytes] = []
@@ -227,7 +235,7 @@ class AuthAndRateLimitMiddleware:
         path = scope.get("path", "")
         method = scope.get("method", "").upper()
 
-        limit = self.rate_limit if self.rate_limit is not None else _RATE_LIMIT_PER_MIN
+        limit = _effective_rate_limit(self.rate_limit)
         if limit > 0 and method == "POST" and path == "/analyze":
             limiter = self.rate_limiter if self.rate_limiter is not None else _rate_limiter
             try:

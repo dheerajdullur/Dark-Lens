@@ -1,6 +1,6 @@
 {
   "name": "darklens",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Local-first Chrome MV3 side panel and FastAPI backend that checks checkout and sale pages for dark patterns.",
   "license": "MIT",

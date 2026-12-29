@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
 ### Added
+- **Independent scarcity benchmark & feedback template (`eval/external_scarcity.py`, `.github/ISSUE_TEMPLATE/checkout-feedback.yml`, `PRIVACY.md`):** Published a SHA-256-pinned offline scarcity evaluation against Mathur et al. (1,090 unique messages: 88.0% precision, 56.7% recall), a public issue template for synthetic checkout feedback, and a concise user-facing privacy notice.
 - **True Offline Local-Only Mode (`extension/core/verify.js`):** Runs deterministic integer-paise total verification, Year-1 vs. ongoing annual renewal calculation, cross-reload countdown comparison (persisted via `chrome.storage.local`), and offline Before & After rechecks directly in the browser with zero network requests. Only Gemini wording/visual checks require Deep Scan (**Send redacted check**).
 - **Truthful intro-rate renewal math:** Extended `MoneyResult` to expose both `first_year` (Year 1 including intro rate, e.g., `₹8,888`) and `ongoing_annual` (Year 2+ recurring annual rate, e.g., `₹9,588/yr`), and updated the UI to render `"Year 1: ₹8,888 · then ₹9,588/yr"` whenever an intro rate differs from the ongoing rate.
 - **Evidence-backed `VERIFIED` verdicts & explainability:** Restricted `VERIFIED` badges on `basket_sneaking` and `drip_pricing` findings so they require linkage to an actually counted charge line on a reconciled checkout bill (never from overall bill balance alone), and displayed each finding's `Verdict basis` inside *"Why was this flagged?"*.
@@ -33,10 +36,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Demo-clock origin gate (`extension/core/extract.js`):** Restricted page-supplied `Demo time:` overrides strictly to local (`localhost`/`127.0.0.1`/`file:`) and GitHub Pages `/demo/` origins so live shopping sites can never spoof countdown timestamps.
 - **GitHub Pages conditional deploy guard ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)):** Probe the repository's Pages `workflow` status before running `actions/configure-pages@v5`, preventing failure emails until **Settings → Pages → Source: GitHub Actions** is enabled while deploying automatically once turned on.
 - **Per-scan privacy mask isolation:** Reset optional text mask overrides automatically on every new scan and page change so an unmasked region never carries over to another tab or checkout.
+- **Missing `Content-Type` enforcement & dynamic rate-limit env (`backend/app.py`):** Rejected `POST /analyze` requests that omit `Content-Type` with HTTP `415` before buffering, and evaluated `RATE_LIMIT_PER_MIN` dynamically at request time.
+- **Consistent faint-font threshold & shared verification helpers (`extension/core/verify.js`, `extension/adapters/pageReader.js`, `extension/adapters/comparisonProvider.js`, `demo-sandbox-engine.js`):** Aligned `FAINT_PX` to `10` across local, sandbox, rules, and Gemini checks, and deduplicated `countedLines`, `buildCompareColumn`, and `STOCK_CLAIM_RE` into `extension/core/verify.js`.
+- **Cancellable Before & After rechecks (`extension/adapters/comparisonProvider.js`):** Forwarded `AbortSignal` through `getCheckoutRecheck` and `getRedactionDiff` so cancelling mid-recheck immediately aborts the in-flight `/analyze` request.
+- **Deeper checkout container discovery (`extension/core/extract.js`):** Expanded upward `summaryRoot` ancestor search from 3 to 6 levels to handle nested React/Next.js checkout total wrappers.
 - Kept `coupled_discount_delta_paise` at `0` when Before & After rechecks observe no total change (`NO CHANGE`).
 - Populated real observed countdown quotes on timer-driven `false_urgency` finding cards instead of empty quotes.
 
 ### Security
+- **HTTPS-only remote backends & device-local API token storage (`extension/core/config.js`, `extension/options.js`, `extension/sidepanel-boot.js`):** Rejected cleartext `http://` for non-localhost backend URLs, moved `apiToken` from `chrome.storage.sync` to device-local `chrome.storage.local` with automatic one-way migration of legacy synced tokens, and updated hot-reload listeners accordingly.
 - Added `X-Content-Type-Options: nosniff` on all backend responses and `Cache-Control: no-store` on `/analyze`, `/healthz`, and `/readyz`, exposing `Retry-After` alongside `X-Request-ID` in CORS headers.
 
 ## [0.2.0] - 2026-12-28
@@ -68,6 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - Resolved 4-second timer sampling gaps, tab-switch state wipes, double-minus formatting, mock data leaks, non-fee item misclassification, and error-swallowing in the evaluation runner.
 
-[Unreleased]: https://github.com/dheerajdullur/Dark-Lens/compare/afc029b...HEAD
+[Unreleased]: https://github.com/dheerajdullur/Dark-Lens/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/dheerajdullur/Dark-Lens/compare/afc029b...v0.2.1
 [0.2.0]: https://github.com/dheerajdullur/Dark-Lens/compare/ee80c55...afc029b
 [0.1.0]: https://github.com/dheerajdullur/Dark-Lens/compare/43b342c...ee80c55

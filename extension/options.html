@@ -316,7 +316,8 @@
             required
           />
           <p id="backend-url-help" class="dl-opt-help">
-            Must start with <code>http://</code> or <code>https://</code>. For non-localhost endpoints,
+            Use <code>https://</code> for remote servers (<code>http://</code> is allowed for
+            <code>localhost</code> / <code>127.0.0.1</code> only). For non-default endpoints,
             Chrome will prompt once to grant host access to that origin.
           </p>
         </div>
@@ -355,9 +356,10 @@
       <section class="dl-opt-card" aria-label="Privacy note">
         <p class="dl-opt-section-label">Privacy</p>
         <p class="dl-opt-privacy">
-          Settings are stored in Chrome sync storage. DarkLens never reads text typed into form inputs and
-          only contacts your configured backend when you explicitly approve a check. Reopen or refresh the
-          side panel after changing the backend URL.
+          The backend URL is stored in Chrome sync storage; any optional API token is kept in
+          device-local extension storage and is never synced across devices. DarkLens never reads
+          text typed into form inputs and only contacts your configured backend when you explicitly
+          approve a check.
         </p>
       </section>
     </main>

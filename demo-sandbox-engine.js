@@ -21,14 +21,22 @@
     return mod;
   }
 
-  const STOCK_CLAIM_RE =
-    /\bonly\s+\d+\s+(?:items?|pieces?|left|remaining|in stock)\b|\b\d+\s+(?:people|others|shoppers|customers)\s+(?:are\s+)?(?:viewing|looking|browsing|bought\s+this)\b|\b(?:almost\s+gone|limited\s+stock|filling\s+up\s+fast|selling\s+fast)\b/i;
   const SHAMING_RE =
     /\b(?:rather\s+pay\s+full\s+price|accept\s+risk|i\s+don'?t\s+want\s+to\s+save|hate\s+saving|stay\s+unprotected|pay\s+more\s+later)\b/i;
 
-  const FAINT_PX = 9;
-  const FAINT_CONTRAST = 3;
   const MASK_FILL = "#111827";
+
+  function getStockClaimRe() {
+    return getVerify().STOCK_CLAIM_RE;
+  }
+
+  function getFaintPx() {
+    return getVerify().FAINT_PX;
+  }
+
+  function getFaintContrast() {
+    return getVerify().FAINT_CONTRAST;
+  }
 
   function parseAmountPaise(text) {
     return getVerify().parseAmountPaise(text);
@@ -163,7 +171,7 @@
           });
         } else if (
           !line.optional &&
-          ((ctrl.font_px && ctrl.font_px <= FAINT_PX) || (ctrl.contrast && ctrl.contrast < FAINT_CONTRAST))
+          ((ctrl.font_px && ctrl.font_px <= getFaintPx()) || (ctrl.contrast && ctrl.contrast < getFaintContrast()))
         ) {
           findings.push({
             id: `f${findings.length + 1}`,
@@ -216,8 +224,9 @@
       }
     }
 
+    const stockClaimRe = getStockClaimRe();
     for (const ctrl of page.controls || []) {
-      const match = ctrl.text && ctrl.text.match(STOCK_CLAIM_RE);
+      const match = ctrl.text && ctrl.text.match(stockClaimRe);
       if (match) {
         findings.push({
           id: `f${findings.length + 1}`,
@@ -273,40 +282,11 @@
   }
 
   function countedLines(page) {
-    const byId = new Map((page.controls || []).map((c) => [c.id, c]));
-    return (page.lines || [])
-      .filter((line) => !line.optional || (byId.get(line.control_id) && byId.get(line.control_id).checked === true))
-      .map((line) => {
-        const dueAmount =
-          line.period === "monthly" && line.intro_amount != null && line.intro_months != null
-            ? line.intro_amount
-            : line.amount;
-        return {
-          key: `${line.label}|${dueAmount}`,
-          label: line.label,
-          amount_paise: parseAmountPaise(dueAmount) || 0,
-        };
-      });
+    return getVerify().countedLines(page);
   }
 
   function buildCompareColumn(label, page, money, other, role) {
-    const mine = countedLines(page);
-    const theirs = new Set(countedLines(other).map((l) => l.key));
-    const lines = mine.map((line) =>
-      Object.assign({}, line, { state: theirs.has(line.key) ? "kept" : role === "after" ? "added" : "removed" }),
-    );
-    for (const line of countedLines(other)) {
-      if (!mine.some((own) => own.key === line.key)) {
-        lines.push({ label: line.label, amount_paise: 0, state: "note", note: `Not on the bill ${label.toLowerCase()}` });
-      }
-    }
-    return {
-      label,
-      total_paise: money && money.due_now_paise !== null ? money.due_now_paise : 0,
-      lines,
-      renewal_paise: money && money.renewal_with_extra ? money.renewal_with_extra.amount_paise : null,
-      first_year_paise: money && money.first_year_with_extra ? money.first_year_with_extra.amount_paise : null,
-    };
+    return getVerify().buildCompareColumn(label, page, money, other, role);
   }
 
   function keptVisible(page) {

@@ -64,7 +64,7 @@ All screenshots, the animated GIF, and the WebM video are rendered by headless G
 
 ## Key Features
 
-- **Modular DOM & Shadow DOM Reader (`extension/core/`):** Handles open & closed Shadow DOM, split rupee nodes (`₹` + `1,447` + `.50`), CSS `::before` pseudo-element currency symbols, trailing-minus coupon discounts, introductory monthly subscription rates (`₹99 for 1st month, then ₹799/month`), multi-amount upsell rows (`Protect+ ₹399 (save ₹100)`), `"To Pay"` / `"Order Total"` / `"Amount Payable"` headers (excluding `"Item Total"` / `"Total savings"` decoys), and computed WCAG contrast ratios — tested in Chrome E2E against **12 synthetic HTML reproductions** modeling Indian checkout DOM patterns (`tests/e2e/real_checkout_fixtures.test.js`: Amazon.in, Flipkart, BookMyShow, MakeMyTrip, Zepto/Blinkit, flight, food delivery, OTT, and CSS `::before` shapes — not live authenticated captures).
+- **Modular DOM & Shadow DOM Reader (`extension/core/`):** Handles open & closed Shadow DOM, split rupee nodes (`₹` + `1,447` + `.50`), CSS `::before` pseudo-element currency symbols, split-node minus coupon discounts, introductory monthly subscription rates (`₹99 for 1st month, then ₹799/month`), multi-amount upsell rows (`Protect+ ₹399 (save ₹100)`), `"To Pay"` / `"Order Total"` / `"Amount Payable"` headers (excluding `"Item Total"` / `"Total savings"` decoys), and computed WCAG contrast ratios — tested in Chrome E2E against **12 synthetic HTML reproductions** modeling Indian checkout DOM patterns (`tests/e2e/real_checkout_fixtures.test.js`: Amazon.in, Flipkart, BookMyShow, MakeMyTrip, Zepto/Blinkit, flight, food delivery, OTT, and CSS `::before` shapes — not live authenticated captures).
 - **True Offline Local-Only Mode (`extension/core/verify.js`):** Runs deterministic integer-paise total verification, Year-1 vs. ongoing annual renewal calculation, cross-reload countdown comparison (via `chrome.storage.local`), and offline Before & After rechecks directly inside the browser with **zero network requests**. Only Gemini wording and visual checks require Deep Scan (**Send redacted check**).
 - **Truthful Intro-Rate Renewal Math:** `MoneyResult` exposes both `first_year` (Year 1 including the intro rate, e.g., `₹8,888`) and `ongoing_annual` (Year 2+ recurring annual rate, e.g., `₹9,588/yr`), and the Side Panel renders `"Year 1: ₹8,888 · then ₹9,588/yr"` whenever an intro rate differs from the ongoing annual rate.
 - **Indian-First PII Redactor & Per-Scan Mask Isolation (`extension/core/parse.js`, `piiRegions.js`, `mask.js`):** Masks form fields, iframes, saved-address radio cards, multi-node Tier-1/Tier-2 Indian addresses & PIN codes (preserving nearby delivery fees like `₹40`), emails, phone numbers, Indian UPI PSP handles (`@ok*`, `@ybl`, `@waaxis`, `@ptsbi`, etc.), OTPs/PINs, Luhn/grouped cards (exempting `ORDER`/`AWB`/`TRACKING` IDs), Aadhaar, PAN, and GSTIN. Optional text mask overrides reset automatically on every scan and page change.
@@ -163,7 +163,7 @@ Set `GEMINI_API_KEY` in your shell session before starting the backend (never co
 | Variable | Default | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | *(unset)* | Gemini API key from Google AI Studio (required for live wording/vision checks) |
-| `GEMINI_MODEL` | `gemini-helium` | Model override (e.g. `gemini-2.5-flash`) |
+| `GEMINI_MODEL` | `gemini-helium` | Model override (set e.g. `gemini-2.5-flash` if `gemini-helium` is not enabled on your API key) |
 | `GEMINI_DISABLE_THINKING` | `1` | Disables thinking budget for `<3 s` median latency (auto-retries without it if unsupported) |
 | `DARKLENS_API_TOKEN` | *(unset)* | Optional shared secret required on `POST /analyze` (`X-DarkLens-Token` or `Authorization: Bearer`) |
 | `ALLOWED_EXTENSION_ID` | *(any MV3 ext)* | Optional 32-char Chrome extension ID (`a–p`) to lock CORS to one extension |
@@ -207,7 +207,7 @@ Starts both the FastAPI backend (`http://127.0.0.1:8000/healthz`, OpenAPI at `/d
 ```bash
 npm run pack:extension
 ```
-Writes `dist/darklens-extension-v0.2.0.zip` containing only production MV3 extension files and verifies zero dev, mock, backend, or test files entered the archive.
+Writes `dist/darklens-extension-v0.2.1.zip` containing only production MV3 extension files and verifies zero dev, mock, backend, or test files entered the archive.
 
 ---
 

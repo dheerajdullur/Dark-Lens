@@ -412,18 +412,55 @@ test("store strips expanded e-commerce tracking parameters from page keys", asyn
   assert.equal(await store.get("https://shop.in/p/buds?pid=456&qid=11"), null);
 });
 
-test("config.load reads and validates backendUrl and apiToken from sync storage", async () => {
+test("config.load reads backendUrl from sync, enforces HTTPS for remote hosts, and migrates apiToken to local storage", async () => {
+  // Legacy single-storage override still works cleanly
   const saved = { backendUrl: "https://darklens.a.run.app///", apiToken: "  tok_abc  " };
   const loaded = await config.load({ get: async () => saved });
   assert.deepEqual(loaded, { backendUrl: "https://darklens.a.run.app", apiToken: "tok_abc" });
   assert.equal(config.backendUrl, "https://darklens.a.run.app");
   assert.equal(config.apiToken, "tok_abc");
 
-  // Rejects invalid schemes and falls back cleanly
+  // Two-area load: migrates legacy sync apiToken into local storage and removes it from sync
+  const syncData = new Map([
+    ["backendUrl", "https://migrated.a.run.app/"],
+    ["apiToken", "  tok_legacy  "]
+  ]);
+  const localData = new Map();
+  const mockSync = {
+    get: async (keys) => Object.fromEntries([].concat(keys).map((k) => [k, syncData.get(k)])),
+    remove: async (key) => syncData.delete(key)
+  };
+  const mockLocal = {
+    get: async (keys) => Object.fromEntries([].concat(keys).map((k) => [k, localData.get(k)])),
+    set: async (obj) => Object.entries(obj).forEach(([k, v]) => localData.set(k, v))
+  };
+  config.backendUrl = config.DEFAULT_BACKEND_URL;
+  config.apiToken = "";
+  const migrated = await config.load(mockSync, mockLocal);
+  assert.deepEqual(migrated, { backendUrl: "https://migrated.a.run.app", apiToken: "tok_legacy" });
+  assert.equal(localData.get("apiToken"), "tok_legacy", "apiToken migrated to device-local storage");
+  assert.equal(syncData.has("apiToken"), false, "legacy apiToken removed from sync storage");
+
+  // Device-local apiToken takes precedence over sync
+  localData.set("apiToken", "tok_local_only");
+  syncData.set("apiToken", "tok_stale_sync");
+  const localWins = await config.load(mockSync, mockLocal);
+  assert.equal(localWins.apiToken, "tok_local_only");
+  assert.equal(syncData.has("apiToken"), false);
+
+  // Rejects invalid schemes and non-localhost cleartext http:// URLs, falling back cleanly
+  assert.equal(config.normalizeBackendUrl("http://remote.example:8000"), null);
+  assert.equal(config.normalizeBackendUrl("http://127.0.0.1:8000/"), "http://127.0.0.1:8000");
+  assert.equal(config.normalizeBackendUrl("http://localhost:8000/"), "http://localhost:8000");
+  assert.equal(config.normalizeBackendUrl("http://[::1]:8000/"), "http://[::1]:8000");
+  assert.equal(config.normalizeBackendUrl("https://darklens.a.run.app/"), "https://darklens.a.run.app");
+
   config.backendUrl = config.DEFAULT_BACKEND_URL;
   config.apiToken = "";
   const rejected = await config.load({ get: async () => ({ backendUrl: "javascript:alert(1)", apiToken: "" }) });
   assert.equal(rejected.backendUrl, "http://127.0.0.1:8000");
+  const rejectedHttp = await config.load({ get: async () => ({ backendUrl: "http://evil.example", apiToken: "" }) });
+  assert.equal(rejectedHttp.backendUrl, "http://127.0.0.1:8000");
 
   // Options helper checks localhost vs Cloud Run host permission origin
   assert.equal(optionsModule.isLocalhostUrl("http://127.0.0.1:8000"), true);
@@ -1068,7 +1105,7 @@ test("domWalk.js + extract.js: CSS ::before currency symbols (₹, \\20b9, \\u20
   assert.equal(safeFallback.displayed_total, "₹500");
 });
 
-test("sidepanel-boot.js: chrome.storage.onChanged live hot-reload updates backendUrl/apiToken on sync only and shows notice", async () => {
+test("sidepanel-boot.js: chrome.storage.onChanged live hot-reload reads backendUrl from sync and apiToken from local", async () => {
   const bootSrc = fs.readFileSync(path.join(__dirname, "../extension/sidepanel-boot.js"), "utf8");
   const setConfigCalls = [];
   const notices = [];
@@ -1142,42 +1179,46 @@ test("sidepanel-boot.js: chrome.storage.onChanged live hot-reload updates backen
 
   assert.equal(typeof onStorageChanged, "function", "subscribed to chrome.storage.onChanged");
 
-  // 1. Ignores areaName === "local"
+  // 1. Ignores backendUrl written to local storage and apiToken written to sync storage
   onStorageChanged({ backendUrl: { newValue: "https://ignored.run.app" } }, "local");
-  assert.equal(setConfigCalls.length, 0, "local storage writes never trigger adapter config update");
+  onStorageChanged({ apiToken: { newValue: "tok_ignored_sync" } }, "sync");
+  assert.equal(setConfigCalls.length, 0, "mismatched storage area keys never trigger adapter config update");
   assert.equal(notices.length, 0);
   assert.equal(mockConfig.backendUrl, "http://127.0.0.1:8000");
+  assert.equal(mockConfig.apiToken, "");
 
   // 2. Ignores unrelated sync keys
   onStorageChanged({ someOtherPref: { newValue: true } }, "sync");
   assert.equal(setConfigCalls.length, 0);
   assert.equal(notices.length, 0);
 
-  // 3. Updates backendUrl and apiToken on areaName === "sync" and displays notice
+  // 3. Updates backendUrl on areaName === "sync" and apiToken on areaName === "local"
   onStorageChanged(
-    {
-      backendUrl: { oldValue: "http://127.0.0.1:8000", newValue: "https://darklens-prod.a.run.app///" },
-      apiToken: { oldValue: "", newValue: "  tok_live_42  " }
-    },
+    { backendUrl: { oldValue: "http://127.0.0.1:8000", newValue: "https://darklens-prod.a.run.app///" } },
     "sync"
+  );
+  onStorageChanged(
+    { apiToken: { oldValue: "", newValue: "  tok_live_42  " } },
+    "local"
   );
   assert.equal(mockConfig.backendUrl, "https://darklens-prod.a.run.app");
   assert.equal(mockConfig.apiToken, "tok_live_42");
-  assert.deepEqual(Object.assign({}, setConfigCalls[0]), { backendUrl: "https://darklens-prod.a.run.app", apiToken: "tok_live_42" });
-  assert.deepEqual(notices, ["Backend settings updated"]);
+  assert.deepEqual(Object.assign({}, setConfigCalls[0]), { backendUrl: "https://darklens-prod.a.run.app", apiToken: "" });
+  assert.deepEqual(Object.assign({}, setConfigCalls[1]), { backendUrl: "https://darklens-prod.a.run.app", apiToken: "tok_live_42" });
+  assert.deepEqual(notices, ["Backend settings updated", "Backend settings updated"]);
 
-  // 4. Invalid backendUrl in sync storage falls back to DEFAULT_BACKEND_URL cleanly while keeping apiToken
-  onStorageChanged({ backendUrl: { newValue: "javascript:alert(1)" } }, "sync");
+  // 4. Invalid or non-HTTPS remote backendUrl in sync storage falls back to DEFAULT_BACKEND_URL cleanly while keeping local apiToken
+  onStorageChanged({ backendUrl: { newValue: "http://insecure.example" } }, "sync");
   assert.equal(mockConfig.backendUrl, "http://127.0.0.1:8000");
   assert.equal(mockConfig.apiToken, "tok_live_42");
-  assert.deepEqual(Object.assign({}, setConfigCalls[1]), { backendUrl: "http://127.0.0.1:8000", apiToken: "tok_live_42" });
-  assert.equal(notices.length, 2);
+  assert.deepEqual(Object.assign({}, setConfigCalls[2]), { backendUrl: "http://127.0.0.1:8000", apiToken: "tok_live_42" });
+  assert.equal(notices.length, 3);
 
-  // 5. Clearing apiToken only preserves backendUrl and clears token
-  onStorageChanged({ apiToken: { newValue: "" } }, "sync");
+  // 5. Clearing apiToken in local storage preserves backendUrl and clears token
+  onStorageChanged({ apiToken: { newValue: "" } }, "local");
   assert.equal(mockConfig.backendUrl, "http://127.0.0.1:8000");
   assert.equal(mockConfig.apiToken, "");
-  assert.deepEqual(Object.assign({}, setConfigCalls[2]), { backendUrl: "http://127.0.0.1:8000", apiToken: "" });
+  assert.deepEqual(Object.assign({}, setConfigCalls[3]), { backendUrl: "http://127.0.0.1:8000", apiToken: "" });
 });
 
 test("parse.js handles multi-space and NBSP currency separators without crossing newlines", () => {

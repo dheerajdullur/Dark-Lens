@@ -42,6 +42,9 @@
 
   /* The lines the page's total is made of, by label and amount so two scans of the same page line up. */
   function countedLines(page) {
+    if (Verify && typeof Verify.countedLines === "function") {
+      return Verify.countedLines(page);
+    }
     const control = (id) => page.controls.find((own) => own.id === id) || null;
     const parse = (text) => (Verify ? Verify.parseAmountPaise(text) : P.amountToPaise(text));
     return page.lines
@@ -57,6 +60,9 @@
 
   /* role "before": a line that is gone later was removed. role "after": a line that was not there before was added. */
   function column(label, page, money, other, role) {
+    if (Verify && typeof Verify.buildCompareColumn === "function") {
+      return Verify.buildCompareColumn(label, page, money, other, role);
+    }
     const mine = countedLines(page);
     const theirs = new Set(countedLines(other).map((line) => line.key));
     const lines = mine.map((line) => Object.assign({}, line, { state: theirs.has(line.key) ? "kept" : role === "after" ? "added" : "removed" }));
@@ -135,7 +141,18 @@
     const { chrome } = session;
     const Analyzer = root.DarkLensAnalyzerClient;
 
-    async function getCheckoutRecheck() {
+    function checkAborted(signal) {
+      if (signal && signal.aborted) {
+        throw abortError();
+      }
+    }
+
+    async function getCheckoutRecheck(variantOrOptions, maybeOptions) {
+      const options =
+        maybeOptions ||
+        (variantOrOptions && typeof variantOrOptions === "object" ? variantOrOptions : null);
+      const signal = options && options.signal;
+      checkAborted(signal);
       const before = session.lastScan;
       const page = session.page || (before && before.page);
       if (!before || !before.result.money || before.result.money.due_now_paise === null || !session.tab) {
@@ -149,6 +166,7 @@
         session.lastError = error;
         throw error;
       }
+      checkAborted(signal);
       const request = Payload.build(fresh, { previous: null, useGemini: false, screenshot: null });
       let after;
       if (before.result.mode === "local-only") {
@@ -171,9 +189,13 @@
           answer = await Api.analyze(session.backendUrl, request, {
             timeoutMs: session.timeoutMs,
             apiToken: session.apiToken,
-            fetchImpl: session.fetchImpl
+            fetchImpl: session.fetchImpl,
+            signal
           });
         } catch (err) {
+          if ((err && err.name === "AbortError") || (signal && signal.aborted)) {
+            throw abortError();
+          }
           let error;
           if (err && err.status === 401) {
             error = new DarkLensError("BACKEND_UNAUTHORIZED", "the backend rejected the API token (HTTP 401)", session.scan);
@@ -189,6 +211,7 @@
           session.lastError = error;
           throw error;
         }
+        checkAborted(signal);
         after = { page: fresh, result: Analyzer.toResult(answer, { request, page: fresh, scan: session.scan, mode: "cloud-deep-scan", tab: session.tab }) };
       }
       if (!after.result.money || after.result.money.due_now_paise === null) {
@@ -200,7 +223,8 @@
       return recheckOf(before, after);
     }
 
-    async function getRedactionDiff() {
+    async function getRedactionDiff(options) {
+      checkAborted(options && options.signal);
       const page = session.page;
       if (!page) {
         return { beforeLabel: "On the page", afterLabel: "Before anything is sent", rows: [{ field: "Nothing read yet", before: "—", after: "—", changed: false }] };

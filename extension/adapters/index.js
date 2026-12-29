@@ -24,7 +24,12 @@
     }
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      const isLocal =
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "[::1]" ||
+        parsed.hostname === "::1";
+      if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
         return null;
       }
       return parsed.origin + parsed.pathname.replace(/\/+$/, "");

@@ -1210,3 +1210,53 @@ test("privacyMasker re-measures on capture retry, revalidates post-capture drift
     (err) => err.code === "STALE_OR_INVALID_RESPONSE"
   );
 });
+
+test("aligned 10px faint-font threshold and cancellable Before/After recheck AbortSignal", async () => {
+  // 1. 10px fee line is caught locally by pageReader.localFindings (aligned with analyzerClient, rules.py, and Gemini)
+  const tenPxFindings = globalThis.DarkLensPageReader.localFindings({
+    controls: [
+      { id: "c1", text: "Item ₹500", kind: "text", font_px: 15, contrast: 14 },
+      { id: "c2", text: "Platform fee ₹10", kind: "text", font_px: 10, contrast: 7.5 }
+    ],
+    lines: [
+      { control_id: "c1", label: "Item", amount: "₹500", period: "once", optional: false },
+      { control_id: "c2", label: "Platform fee", amount: "₹10", period: "once", optional: false }
+    ]
+  }, null);
+  assert.deepEqual(
+    tenPxFindings.map((f) => [f.type, f.control_id]),
+    [["drip_pricing", "c2"]]
+  );
+
+  // 2. comparisonProvider.getCheckoutRecheck forwards AbortSignal to fetch and rejects with AbortError on cancel
+  const page = checkoutPage();
+  let callCount = 0;
+  let recheckSignal = null;
+  const fetchImpl = async (_url, opts) => {
+    callCount++;
+    if (callCount === 1) {
+      return { ok: true, status: 200, json: async () => planAnswer(true), text: async () => "" };
+    }
+    recheckSignal = opts.signal;
+    return await new Promise((_resolve, reject) => {
+      if (opts.signal && opts.signal.aborted) {
+        reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        return;
+      }
+      if (opts.signal) {
+        opts.signal.addEventListener("abort", () => {
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+      }
+    });
+  };
+  const { bundle } = bundleFor(page, fetchImpl);
+  await bundle.pageReader.readSnapshot({});
+  await bundle.analyzerClient.analyze({ mode: "cloud-deep-scan" });
+
+  const ctrl = new AbortController();
+  const pending = bundle.comparisonProvider.getCheckoutRecheck("standard", { signal: ctrl.signal });
+  setTimeout(() => ctrl.abort(), 15);
+  await assert.rejects(pending, (err) => err && err.name === "AbortError");
+  assert.ok(recheckSignal && recheckSignal.aborted, "AbortSignal was forwarded to /analyze fetch");
+});

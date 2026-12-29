@@ -12,6 +12,7 @@ DarkLens inspects live checkout and flash-sale web pages that frequently display
 - **Explicit consent & local-only fallback:** On checkout pages, nothing is transmitted until the shopper inspects the Masked Preview and clicks **Send redacted check**. Clicking **Stay local only** runs device-side checks with zero network upload.
 - **Zero-text sale timer payloads (`extension/core/payload.js`):** On flash-sale countdown checks (`use_gemini: false`), `screenshot` is `null` and `controls` is `[]` — zero visible page copy leaves the browser.
 - **Redacted evidence export (`ui/components/exportReport.js`):** JSON and printable HTML exports strictly exclude raw preview field samples and raw redaction-diff values, escape all dynamic text against HTML/XSS injection, and validate image data URLs.
+- **HTTPS remote backend enforcement & device-local token storage (`extension/core/config.js`, `extension/options.js`):** Remote custom backend URLs must use `https://` (`http://` is permitted only for `localhost` / `127.0.0.1` / `[::1]`). Optional `X-DarkLens-Token` credentials are stored exclusively in device-local `chrome.storage.local` (never synced via `chrome.storage.sync`, with automatic one-way migration for older installs).
 
 ### 2. Server-Side Hardening (`backend/`)
 - **Stateless & non-retaining:** The FastAPI backend maintains no database and never logs request bodies, page text, screenshots, or API keys. Structured logs contain metadata only (`request_id`, HTTP method/path, status code, latency, token counts, and finding counts). Every Gemini call passes `store=False` when supported by `google-genai>=2.33.0`.
@@ -19,7 +20,7 @@ DarkLens inspects live checkout and flash-sale web pages that frequently display
   - Untrusted page data is serialized inside `<page_data>...</page_data>` with literal `</page_data` tags escaped (`<\/page_data`), and `SYSTEM_INSTRUCTION` treats all page/screenshot content strictly as untrusted data.
   - `ground_findings()` drops any model output that fails to cite an existing `control_id`, lacks a verbatim normalized quote (`>= 4` chars unless matching full control text), or claims `basket_sneaking` on an unticked control.
 - **Transport & abuse protections (`backend/app.py`, `backend/ratelimit.py`):**
-  - Pure ASGI streaming `BodyLimitMiddleware` enforces a hard `5 MiB` body cap (`413`), rejects non-`identity` `Content-Encoding` (`415`), and requires `application/json` on `POST /analyze` (`415`) before buffering.
+  - Pure ASGI streaming `BodyLimitMiddleware` enforces a hard `5 MiB` body cap (`413`), rejects non-`identity` `Content-Encoding` (`415`), and requires `Content-Type: application/json` (rejecting missing or non-JSON headers with `415`) on `POST /analyze` before buffering.
   - Optional constant-time shared-secret authentication (`DARKLENS_API_TOKEN` via `hmac.compare_digest`).
   - Per-IP rate limiting (`RATE_LIMIT_PER_MIN`, `Retry-After` header on `429`), with right-to-left proxy hop extraction (`TRUST_PROXY_HEADERS` + `TRUST_PROXY_HOPS`) and optional shared Redis (`RATE_LIMIT_REDIS_URL`).
   - Strict CORS (`^chrome-extension://[a-p]{32}$`, lockable to one extension via `ALLOWED_EXTENSION_ID`) plus `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
